@@ -1,0 +1,21 @@
+export type DerivedRuntimeState =
+	| 'stopped'
+	| 'starting'
+	| 'running'
+	| 'unhealthy'
+	| 'stopping'
+	| 'inconsistent'
+	| 'missing';
+
+export interface ContainerObservation {
+	containerName: string;
+	state: 'created' | 'running' | 'stopped' | 'exited' | 'paused';
+	status: string;
+	labels: Record<string, string>;
+}
+
+export interface CurrentStats {
+	cpuPercent: number;
+	memoryMb: number;
+	memoryPercent: number;
+}

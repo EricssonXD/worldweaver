@@ -1,0 +1,177 @@
+import { describe, it, expect } from 'bun:test';
+import {
+	validateSlug,
+	validateDisplayName,
+	validateDriver,
+	validateMemoryMb,
+	validateCpuLimit,
+	validatePort,
+	validatePortMapping,
+	collectFirstError
+} from '../../../src/lib/server/core/policies/validation';
+
+describe('validateSlug', () => {
+	it('accepts valid slugs', () => {
+		expect(validateSlug('my-world').success).toBe(true);
+		expect(validateSlug('a').success).toBe(true);
+		expect(validateSlug('abc123').success).toBe(true);
+		expect(validateSlug('0abc').success).toBe(true);
+	});
+
+	it('rejects empty slug', () => {
+		const r = validateSlug('');
+		expect(r.success).toBe(false);
+	});
+
+	it('rejects slug with uppercase', () => {
+		expect(validateSlug('My-World').success).toBe(false);
+	});
+
+	it('rejects slug with underscore', () => {
+		expect(validateSlug('my_world').success).toBe(false);
+	});
+
+	it('rejects slug with spaces', () => {
+		expect(validateSlug('my world').success).toBe(false);
+	});
+
+	it('rejects slug starting with hyphen', () => {
+		expect(validateSlug('-my-world').success).toBe(false);
+	});
+
+	it('rejects non-string input', () => {
+		expect(validateSlug(123).success).toBe(false);
+		expect(validateSlug(null).success).toBe(false);
+	});
+});
+
+describe('validateDisplayName', () => {
+	it('accepts valid names', () => {
+		expect(validateDisplayName('My Server').success).toBe(true);
+		expect(validateDisplayName('A').success).toBe(true);
+	});
+
+	it('trims whitespace', () => {
+		const r = validateDisplayName('  My Server  ');
+		expect(r.success).toBe(true);
+		expect(r.value).toBe('My Server');
+	});
+
+	it('rejects empty after trim', () => {
+		expect(validateDisplayName('  ').success).toBe(false);
+	});
+
+	it('rejects non-string', () => {
+		expect(validateDisplayName(123).success).toBe(false);
+	});
+});
+
+describe('validateDriver', () => {
+	it('accepts known drivers', () => {
+		expect(validateDriver('minecraft.paper').success).toBe(true);
+		expect(validateDriver('minecraft.vanilla').success).toBe(true);
+		expect(validateDriver('minecraft.modrinth').success).toBe(true);
+		expect(validateDriver('corekeeper').success).toBe(true);
+	});
+
+	it('rejects unknown driver', () => {
+		const r = validateDriver('fabric');
+		expect(r.success).toBe(false);
+		expect(r.issues[0].message).toContain('Unknown driver');
+	});
+
+	it('rejects non-string', () => {
+		expect(validateDriver(null).success).toBe(false);
+	});
+});
+
+describe('validateMemoryMb', () => {
+	it('accepts valid memory', () => {
+		expect(validateMemoryMb(1024).success).toBe(true);
+		expect(validateMemoryMb(256).success).toBe(true);
+		expect(validateMemoryMb(65536).success).toBe(true);
+	});
+
+	it('rejects too low', () => {
+		expect(validateMemoryMb(64).success).toBe(false);
+	});
+
+	it('rejects too high', () => {
+		expect(validateMemoryMb(100000).success).toBe(false);
+	});
+
+	it('rejects non-integer', () => {
+		expect(validateMemoryMb(1024.5).success).toBe(false);
+	});
+});
+
+describe('validateCpuLimit', () => {
+	it('accepts valid limits', () => {
+		expect(validateCpuLimit(2).success).toBe(true);
+		expect(validateCpuLimit(64).success).toBe(true);
+	});
+
+	it('rejects zero', () => {
+		expect(validateCpuLimit(0).success).toBe(false);
+	});
+
+	it('rejects negative', () => {
+		expect(validateCpuLimit(-1).success).toBe(false);
+	});
+});
+
+describe('validatePort', () => {
+	it('accepts valid ports', () => {
+		expect(validatePort(25565).success).toBe(true);
+		expect(validatePort(1).success).toBe(true);
+		expect(validatePort(65535).success).toBe(true);
+	});
+
+	it('rejects out of range', () => {
+		expect(validatePort(0).success).toBe(false);
+		expect(validatePort(65536).success).toBe(false);
+	});
+
+	it('rejects non-integer', () => {
+		expect(validatePort(25565.5).success).toBe(false);
+	});
+});
+
+describe('validatePortMapping', () => {
+	it('accepts valid mapping', () => {
+		const r = validatePortMapping({
+			name: 'game',
+			hostPort: 25565,
+			containerPort: 25565,
+			protocol: 'tcp'
+		});
+		expect(r.success).toBe(true);
+	});
+
+	it('rejects invalid protocol', () => {
+		const r = validatePortMapping({
+			name: 'game',
+			hostPort: 25565,
+			containerPort: 25565,
+			protocol: 'quic'
+		});
+		expect(r.success).toBe(false);
+	});
+
+	it('rejects non-object', () => {
+		expect(validatePortMapping(null).success).toBe(false);
+		expect(validatePortMapping('string').success).toBe(false);
+	});
+});
+
+describe('collectFirstError', () => {
+	it('returns null on success', () => {
+		expect(collectFirstError(validateSlug('valid-slug'))).toBeNull();
+	});
+
+	it('returns first issue message on failure', () => {
+		const msg = collectFirstError(validateSlug('INVALID'));
+		expect(msg).toBeTruthy();
+		expect(typeof msg).toBe('string');
+	});
+});
