@@ -43,7 +43,7 @@ beforeAll(async () => {
 	const port = 5199;
 	baseUrl = `http://127.0.0.1:${port}`;
 
-	server = spawn('bun', ['.svelte-kit/adapter-bun/server.js'], {
+	server = spawn('bun', ['./build/index.js'], {
 		cwd: PROJECT_ROOT,
 		env: {
 			...process.env,

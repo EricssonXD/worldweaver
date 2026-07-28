@@ -25,6 +25,21 @@ describe('resolveRoot', () => {
 		expect(r).toBe(TEST_ROOT);
 	});
 
+	it('uses a writable default in development', () => {
+		const previousNodeEnv = process.env.NODE_ENV;
+		const previousRoot = process.env.WORLDWEAVER_ROOT;
+		process.env.NODE_ENV = 'development';
+		delete process.env.WORLDWEAVER_ROOT;
+		try {
+			expect(resolveRoot()).toBe('/tmp/worldweaver-dev');
+		} finally {
+			if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+			else process.env.NODE_ENV = previousNodeEnv;
+			if (previousRoot === undefined) delete process.env.WORLDWEAVER_ROOT;
+			else process.env.WORLDWEAVER_ROOT = previousRoot;
+		}
+	});
+
 	it('rejects relative paths', () => {
 		expect(() => resolveRoot('relative/path')).toThrow(WorldweaverError);
 	});
