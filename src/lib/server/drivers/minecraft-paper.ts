@@ -154,6 +154,8 @@ export class PaperDriver implements ServerDriver<PaperCreateInput> {
 				VERSION: mcVersion,
 				ENABLE_RCON: 'true',
 				RCON_PASSWORD: secrets.rconPassword ?? crypto.randomUUID(),
+				// Skip chown on bind mount — we ensure the dir is 777 on the host
+				FORCE_WORLD_OWNERSHIP: 'FALSE',
 				...(onlineMode ? { ONLINE_MODE: 'TRUE' } : { ONLINE_MODE: 'FALSE' }),
 				...(whitelist ? { ENABLE_WHITELIST: 'true' } : {})
 			},

@@ -33,7 +33,7 @@ export function renderCompose(input: RenderComposeInput): string {
 	return `name: ${runtime.projectName}
 
 services:
-  ${manifest.slug}:
+  "${manifest.slug}":
     image: ${spec.image}
     container_name: ${runtime.containerName}
     restart: unless-stopped

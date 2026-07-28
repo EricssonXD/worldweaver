@@ -111,6 +111,13 @@ async function executeCreate(
 	updateOperationStage(db, op.id, 'validate-spec', 'Validating deployment spec');
 	validateDeploymentSpec(spec);
 
+	// Stage: create data directory (writable by container UID 1000)
+	updateOperationStage(db, op.id, 'create-data-dir', 'Creating data directory');
+	const dataDir = join(shardRoot, 'data');
+	if (!existsSync(dataDir)) {
+		mkdirSync(dataDir, { recursive: true, mode: 0o777 });
+	}
+
 	// Stage: create temp workspace
 	updateOperationStage(db, op.id, 'create-workspace', 'Creating workspace');
 	const tmpDir = join(root, 'tmp', op.id);

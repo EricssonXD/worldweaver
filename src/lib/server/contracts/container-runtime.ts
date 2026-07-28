@@ -9,6 +9,7 @@ export interface CommandResult {
 export interface ContainerRuntime {
 	validateCompose(composePath: string, projectName: string): Promise<void>;
 	pull(composePath: string, projectName: string): Promise<void>;
+	streamPull(composePath: string, projectName: string, signal: AbortSignal): ReadableStream<Uint8Array>;
 	up(composePath: string, projectName: string, signal?: AbortSignal): Promise<void>;
 	stop(composePath: string, projectName: string, timeoutSeconds: number): Promise<void>;
 	down(composePath: string, projectName: string): Promise<void>;

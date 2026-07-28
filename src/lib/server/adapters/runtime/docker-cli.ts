@@ -213,6 +213,16 @@ export class DockerCliRuntime implements ContainerRuntime {
 		}
 	}
 
+	/** Stream `docker compose pull` stderr progress lines to the client. */
+	streamPull(composePath: string, projectName: string, signal: AbortSignal): ReadableStream<Uint8Array> {
+		const args = makePullArgs(composePath, projectName);
+		return spawnProcess({
+			executable: this.dockerExecutable,
+			args,
+			signal
+		});
+	}
+
 	async up(composePath: string, projectName: string, signal?: AbortSignal): Promise<void> {
 		const args = makeUpArgs(composePath, projectName);
 		const result = await runProcess({

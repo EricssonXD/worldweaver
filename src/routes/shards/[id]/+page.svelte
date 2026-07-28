@@ -15,38 +15,56 @@
 	let logConnected = $state(false);
 	let commandInput = $state('');
 	let commandOutput = $state('');
-	let eventSource: EventSource | null = null;
-	let refreshTimer: ReturnType<typeof setInterval> | null = null;
+	let logEventSource: EventSource | null = null;
+	let pullEventSource: EventSource | null = null;
+	let pullProgress = $state<string[]>([]);
+	let pullError = $state<string | null>(null);
 
 	function connectLogs() {
 		logLines = [];
 		logConnected = true;
-		eventSource = new EventSource(`/shards/${shard.id}/logs`);
-		eventSource.onmessage = (event) => {
+		logEventSource = new EventSource(`/shards/${shard.id}/logs`);
+		logEventSource.onmessage = (event) => {
 			logLines = [...logLines, event.data].slice(-500);
 		};
-		eventSource.onerror = () => {
+		logEventSource.onerror = () => {
 			// Server closed or unavailable — stop retrying after a few
 		};
 	}
 
 	function disconnectLogs() {
-		eventSource?.close();
-		eventSource = null;
+		logEventSource?.close();
+		logEventSource = null;
 		logConnected = false;
+	}
+
+	function connectPullProgress() {
+		pullEventSource = new EventSource(`/shards/${shard.id}/pull`);
+		pullEventSource.onmessage = (event: MessageEvent) => {
+			pullProgress = [...pullProgress, event.data].slice(-200);
+		};
+		pullEventSource.addEventListener('done', () => {
+			pullEventSource?.close();
+			window.location.reload();
+		});
+		pullEventSource.addEventListener('error', (event: Event) => {
+			const msgEvent = event as MessageEvent;
+			pullError = msgEvent.data || 'Startup failed';
+			pullEventSource?.close();
+		});
 	}
 
 	onMount(() => {
 		if (runtimeState === 'running') {
 			connectLogs();
 		} else if (runtimeState === 'starting') {
-			refreshTimer = setInterval(() => window.location.reload(), 1000);
+			connectPullProgress();
 		}
 	});
 
 	onDestroy(() => {
-		eventSource?.close();
-		if (refreshTimer) clearInterval(refreshTimer);
+		logEventSource?.close();
+		pullEventSource?.close();
 	});
 </script>
 
@@ -58,13 +76,25 @@
 			{form.message}
 		</div>
 	{/if}
-	{#if startup?.status === 'starting'}
-		<div class="mb-4 p-3 rounded-md bg-muted text-sm" role="status">
-			{startup.message}. This can take a few minutes while Docker pulls the Minecraft image.
+	{#if pullError}
+		<div class="mb-4 p-3 rounded-md bg-destructive/10 text-destructive text-sm" role="alert">
+			Startup failed: {pullError}
 		</div>
-	{:else if startup?.status === 'failed'}
+	{:else if startup?.status === 'failed' && !pullError}
 		<div class="mb-4 p-3 rounded-md bg-destructive/10 text-destructive text-sm" role="alert">
 			Startup failed: {startup.message}
+		</div>
+	{/if}
+
+	{#if runtimeState === 'starting'}
+		<div class="mb-4 p-3 rounded-md bg-muted text-sm" role="status">
+			<p class="font-medium mb-1">Starting shard — pulling Docker images...</p>
+			{#if pullProgress.length > 0}
+				<pre class="text-xs overflow-auto max-h-48 whitespace-pre-wrap">{#each pullProgress as line}{line}
+{/each}</pre>
+			{:else}
+				<p class="text-muted-foreground">Waiting for progress...</p>
+			{/if}
 		</div>
 	{/if}
 

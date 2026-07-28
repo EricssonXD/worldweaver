@@ -4,7 +4,8 @@ import { resolveRoot } from '$lib/server/adapters/filesystem/root';
 import { scanManifests, readManifest } from '$lib/server/adapters/filesystem/manifest-repo';
 import { writeTextAtomic } from '$lib/server/adapters/filesystem/atomic';
 import { renderCompose } from '$lib/server/adapters/compose/render';
-import { DockerCliRuntime } from '$lib/server/adapters/runtime/docker-cli';
+import { DockerCliRuntime, makePullArgs } from '$lib/server/adapters/runtime/docker-cli';
+import { spawnProcess } from '$lib/server/adapters/runtime/process-runner';
 import { getAppServices } from '$lib/server/composition';
 import type { DerivedRuntimeState } from '$lib/server/core/runtime-state';
 import type { ShardManifestV1 } from '$lib/server/core/shard';
@@ -17,17 +18,9 @@ import {
 	getLatestOperation,
 	updateOperationStage
 } from '$lib/server/adapters/persistence/operation-store';
-import { join } from 'node:path';
-import { existsSync } from 'node:fs';
-
-interface StartTask {
-	operationId: string;
-	controller: AbortController;
-	composeFile: string;
-	projectName: string;
-}
-
-const startTasks = new Map<string, StartTask>();
+import { startupProgressMap } from '$lib/server/startup-state';
+import { join, dirname } from 'node:path';
+import { existsSync, mkdirSync } from 'node:fs';
 
 export async function load({ params }) {
 	const root = resolveRoot();
@@ -43,7 +36,8 @@ export async function load({ params }) {
 	const activeStart = latestOperation?.kind === 'START_SHARD' &&
 		(latestOperation.status === 'queued' || latestOperation.status === 'running');
 
-	const startupInProgress = activeStart && startTasks.has(entry.manifest.id);
+	const progress = startupProgressMap.get(entry.manifest.id);
+	const startupInProgress = activeStart && progress !== undefined && !progress.done;
 
 	// A process-local task disappears on restart; don't leave the UI stuck on starting.
 	if (activeStart && !startupInProgress) {
@@ -62,6 +56,12 @@ export async function load({ params }) {
 			}
 		} catch {
 			// Docker unavailable
+		}
+	} else {
+		// Check if startup already completed or failed
+		const progress = startupProgressMap.get(entry.manifest.id);
+		if (progress?.done) {
+			runtimeState = progress.error ? 'stopped' : 'running';
 		}
 	}
 
@@ -103,7 +103,6 @@ export const actions = {
 
 		const services = getAppServices();
 		const driver = services.drivers.get(entry.manifest.driver);
-		const runtime = new DockerCliRuntime();
 		const composeFile = join(entry.shardRoot, 'compose.yaml');
 
 		// Generate compose.yaml on the fly if missing (e.g. created via UI without worker)
@@ -130,32 +129,37 @@ export const actions = {
 		const latestOperation = getLatestOperation(db, entry.manifest.id);
 		if (latestOperation?.kind === 'START_SHARD' &&
 			(latestOperation.status === 'queued' || latestOperation.status === 'running')) {
-			if (startTasks.has(entry.manifest.id)) redirect(303, `/shards/${params.id}`);
+			const existing = startupProgressMap.get(entry.manifest.id);
+			if (existing && !existing.done) redirect(303, `/shards/${params.id}`);
 			completeOperation(db, latestOperation.id, 'failed', 'Startup interrupted by server restart', 'INTERNAL_ERROR');
 		}
 
 		const operationId = crypto.randomUUID();
 		createOperation(db, operationId, 'START_SHARD', entry.manifest.id, entry.manifest.driver, entry.manifest.slug);
 		claimOperation(db, operationId);
-		updateOperationStage(db, operationId, 'starting', 'Starting Docker container');
+		updateOperationStage(db, operationId, 'pulling', 'Pulling Docker images');
 
 		const controller = new AbortController();
-		startTasks.set(entry.manifest.id, {
-			operationId,
-			controller,
-			composeFile,
-			projectName: entry.manifest.runtime.projectName
-		});
+		const progress: import('$lib/server/startup-state').StartupProgress = {
+			lines: [],
+			done: false,
+			error: null,
+			controller
+		};
+		startupProgressMap.set(entry.manifest.id, progress);
+
+		const runtime = new DockerCliRuntime();
 		void runStart({
 			shardId: entry.manifest.id,
 			shardSlug: entry.manifest.slug,
 			containerName: entry.manifest.runtime.containerName,
+			projectName: entry.manifest.runtime.projectName,
+			composeFile,
 			runtime,
 			db,
 			operationId,
-			controller,
-			composeFile,
-			projectName: entry.manifest.runtime.projectName
+			progress,
+			controller
 		});
 
 		redirect(303, `/shards/${params.id}`);
@@ -175,9 +179,9 @@ export const actions = {
 		}
 
 		updateOperationStage(db, operation.id, 'cancelling', 'Stopping startup');
-		const task = startTasks.get(entry.manifest.id);
-		if (task) {
-			task.controller.abort();
+		const progress = startupProgressMap.get(entry.manifest.id);
+		if (progress) {
+			progress.controller.abort();
 		} else {
 			completeOperation(db, operation.id, 'failed', 'Startup cancelled', 'CANCELLED');
 		}
@@ -238,6 +242,9 @@ export const actions = {
 
 		try {
 			await runtime.stop(composeFile, entry.manifest.runtime.projectName, 30);
+			// Ensure data dir is writable by container before restarting
+			const dataDir = join(entry.shardRoot, 'data');
+			if (!existsSync(dataDir)) mkdirSync(dataDir, { recursive: true, mode: 0o777 });
 			await runtime.up(composeFile, entry.manifest.runtime.projectName);
 		} catch (err) {
 			return fail(500, { message: err instanceof Error ? err.message : 'Failed to restart' });
@@ -271,19 +278,59 @@ export const actions = {
 	}
 };
 
-interface StartRun extends StartTask {
+interface StartRun {
 	shardId: string;
 	shardSlug: string;
 	containerName: string;
+	projectName: string;
+	composeFile: string;
 	runtime: DockerCliRuntime;
 	db: ReturnType<typeof getDatabaseSync>;
+	operationId: string;
+	progress: import('$lib/server/startup-state').StartupProgress;
+	controller: AbortController;
+}
+
+/** Write a line to the shared progress buffer and update the DB stage. */
+function writeProgress(progress: StartRun['progress'], db: ReturnType<typeof getDatabaseSync>, operationId: string, stage: string, msg: string): void {
+	progress.lines.push(msg);
+	updateOperationStage(db, operationId, stage, msg);
 }
 
 async function runStart(task: StartRun): Promise<void> {
 	try {
-		updateOperationStage(task.db, task.operationId, 'starting', 'Starting Docker container');
+		// Ensure data dir is writable by container UID 1000
+		const dataDir = join(dirname(task.composeFile), 'data');
+		if (!existsSync(dataDir)) {
+			mkdirSync(dataDir, { recursive: true, mode: 0o777 });
+		} else {
+			// Ensure it stays writable even if permissions got locked
+			mkdirSync(dataDir, { recursive: true, mode: 0o777 });
+		}
+
+		// Phase 1: Pull images
+		writeProgress(task.progress, task.db, task.operationId, 'pulling', 'Pulling Docker images...');
+		const pullArgs = makePullArgs(task.composeFile, task.projectName);
+		const pullStream = spawnProcess({
+			executable: 'docker',
+			args: pullArgs,
+			signal: task.controller.signal
+		});
+		const pullReader = pullStream.getReader();
+		while (true) {
+			const { done, value } = await pullReader.read();
+			if (done) break;
+			const text = new TextDecoder().decode(value);
+			for (const line of text.split('\n')) {
+				if (line.trim()) task.progress.lines.push(line.trim());
+			}
+		}
+		pullReader.releaseLock();
+
+		// Phase 2: Start container
+		writeProgress(task.progress, task.db, task.operationId, 'starting', 'Starting Docker container');
 		await task.runtime.up(task.composeFile, task.projectName, task.controller.signal);
-		updateOperationStage(task.db, task.operationId, 'waiting', 'Waiting for Minecraft container');
+		writeProgress(task.progress, task.db, task.operationId, 'waiting', 'Waiting for Minecraft container');
 
 		const deadline = Date.now() + 120_000;
 		while (Date.now() < deadline) {
@@ -292,6 +339,8 @@ async function runStart(task: StartRun): Promise<void> {
 			if (observation?.state === 'running') {
 				completeOperation(task.db, task.operationId, 'succeeded', 'Minecraft server is running');
 				writeAuditEvent(task.db, 'shard.start', task.shardSlug, { shardId: task.shardId });
+				writeProgress(task.progress, task.db, task.operationId, 'running', 'Minecraft server is running');
+				task.progress.done = true;
 				return;
 			}
 			await new Promise(resolve => setTimeout(resolve, 1000));
@@ -306,6 +355,7 @@ async function runStart(task: StartRun): Promise<void> {
 				console.error(`[shard.start] cleanup failed for ${task.shardSlug}`, cleanupError);
 			}
 			completeOperation(task.db, task.operationId, 'failed', 'Startup cancelled', 'CANCELLED');
+			task.progress.error = 'Startup cancelled';
 		} else {
 			const message = err instanceof Error ? err.message : String(err);
 			console.error(`[shard.start] ${task.shardSlug}`, err);
@@ -315,9 +365,10 @@ async function runStart(task: StartRun): Promise<void> {
 				stage: 'start-container',
 				error: message
 			});
+			task.progress.error = message;
 		}
-	} finally {
-		startTasks.delete(task.shardId);
+		task.progress.lines.push(`[error] ${task.progress.error}`);
+		task.progress.done = true;
 	}
 }
 
