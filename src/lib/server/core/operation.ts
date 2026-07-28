@@ -2,6 +2,7 @@ export type OperationId = string;
 
 export type OperationKind =
 	| 'CREATE_SHARD'
+	| 'START_SHARD'
 	| 'DELETE_SHARD'
 	| 'BACKUP'
 	| 'RESTORE'

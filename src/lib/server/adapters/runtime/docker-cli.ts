@@ -213,12 +213,13 @@ export class DockerCliRuntime implements ContainerRuntime {
 		}
 	}
 
-	async up(composePath: string, projectName: string): Promise<void> {
+	async up(composePath: string, projectName: string, signal?: AbortSignal): Promise<void> {
 		const args = makeUpArgs(composePath, projectName);
 		const result = await runProcess({
 			executable: this.dockerExecutable,
 			args,
-			timeoutMs: 60_000
+			timeoutMs: 600_000, // image pulls can take several minutes
+			signal
 		});
 
 		if (result.exitCode !== 0) {

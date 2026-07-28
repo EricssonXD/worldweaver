@@ -9,7 +9,7 @@ export interface CommandResult {
 export interface ContainerRuntime {
 	validateCompose(composePath: string, projectName: string): Promise<void>;
 	pull(composePath: string, projectName: string): Promise<void>;
-	up(composePath: string, projectName: string): Promise<void>;
+	up(composePath: string, projectName: string, signal?: AbortSignal): Promise<void>;
 	stop(composePath: string, projectName: string, timeoutSeconds: number): Promise<void>;
 	down(composePath: string, projectName: string): Promise<void>;
 	inspect(containerName: string): Promise<ContainerObservation | null>;

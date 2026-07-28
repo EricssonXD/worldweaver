@@ -1,11 +1,13 @@
 // @ts-nocheck — integration test, not part of SvelteKit build
 import { describe, it, expect, beforeAll, afterAll } from 'bun:test';
 import { spawn } from 'node:child_process';
-import { mkdirSync, rmSync } from 'node:fs';
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const PROJECT_ROOT = resolve(import.meta.dir, '../..');
 const TEST_ROOT = '/tmp/worldweaver-smoke-test';
+const FAKE_DOCKER_DIR = '/tmp/worldweaver-smoke-bin';
+const FAKE_STATE_DIR = '/tmp/worldweaver-smoke-state';
 const PORT = 5198 + Math.floor(Math.random() * 100); // avoid port collisions
 
 let server: ReturnType<typeof spawn>;
@@ -35,7 +37,42 @@ function waitForServer(url: string, maxRetries = 40): Promise<void> {
 
 beforeAll(async () => {
 	rmSync(TEST_ROOT, { recursive: true, force: true });
+	rmSync(FAKE_DOCKER_DIR, { recursive: true, force: true });
+	rmSync(FAKE_STATE_DIR, { recursive: true, force: true });
 	mkdirSync(TEST_ROOT, { recursive: true });
+	mkdirSync(FAKE_DOCKER_DIR, { recursive: true });
+	mkdirSync(FAKE_STATE_DIR, { recursive: true });
+	const fakeDocker = `${FAKE_DOCKER_DIR}/docker`;
+	writeFileSync(fakeDocker, `#!/bin/sh
+state_dir="${FAKE_STATE_DIR}"
+case "$1" in
+  inspect)
+    container="$2"
+    if [ -f "$state_dir/$container" ]; then
+      printf '[{"Name":"/%s","State":{"Status":"running"},"Config":{"Labels":{}}}]\\n' "$container"
+    else
+      printf '[{"Name":"/%s","State":{"Status":"stopped"},"Config":{"Labels":{}}}]\\n' "$container"
+    fi
+    ;;
+  stats) printf '{"CPUPerc":"0.0%","MemUsage":"1MiB / 2MiB","MemPerc":"0.1%"}\\n' ;;
+  compose)
+    compose_file=""
+    previous=""
+    for arg in "$@"; do
+      if [ "$previous" = "--file" ]; then compose_file="$arg"; fi
+      previous="$arg"
+    done
+    container=$(awk '/container_name:/{print $2; exit}' "$compose_file")
+    case " $* " in
+      *" up "*) sleep 1; touch "$state_dir/$container" ;;
+      *" down "*) rm -f "$state_dir/$container" ;;
+    esac
+    ;;
+  *) printf 'fake docker %s\\n' "$*" ;;
+esac
+exit 0
+`);
+	chmodSync(fakeDocker, 0o755);
 
 	// Build production server first
 	const build = Bun.spawnSync(['bun', 'run', 'build'], { cwd: PROJECT_ROOT });
@@ -66,17 +103,18 @@ beforeAll(async () => {
 	baseUrl = `http://127.0.0.1:${PORT}`;
 
 	// Start production server
-	server = spawn('bun', ['./build/index.js'], {
+	server = spawn(process.execPath, ['./build/index.js'], {
 		cwd: PROJECT_ROOT,
 		env: {
 			...process.env,
+			PATH: `${FAKE_DOCKER_DIR}:${process.env.PATH ?? ''}`,
 			WORLDWEAVER_ROOT: TEST_ROOT,
 			ORIGIN: baseUrl,
 			PORT: String(PORT),
 			HOST: '127.0.0.1'
 		},
 		stdio: ['ignore', 'pipe', 'pipe'],
-		shell: true
+		shell: false
 	});
 
 	// Log server stderr for debugging
@@ -92,6 +130,8 @@ beforeAll(async () => {
 afterAll(() => {
 	try { server.kill('SIGTERM'); } catch {}
 	rmSync(TEST_ROOT, { recursive: true, force: true });
+	rmSync(FAKE_DOCKER_DIR, { recursive: true, force: true });
+	rmSync(FAKE_STATE_DIR, { recursive: true, force: true });
 });
 
 describe('smoke tests', () => {
@@ -157,5 +197,110 @@ describe('smoke tests', () => {
 		const res = await fetch(`${baseUrl}/`, { redirect: 'manual' });
 		expect(res.status).toBe(303);
 		expect(res.headers.get('location')).toBe('/login');
+	});
+
+	it('Start control returns a response after starting a shard', async () => {
+		const login = await loginPost('username=admin&password=admin');
+		const session = login.headers.get('set-cookie')?.match(/session=([^;]+)/)?.[1];
+		expect(session).toBeTruthy();
+		const headers = {
+			Cookie: `session=${session}`,
+			Origin: baseUrl,
+			'Content-Type': 'application/x-www-form-urlencoded',
+			Accept: 'text/html'
+		};
+
+		const create = await fetch(`${baseUrl}/shards/new`, {
+			method: 'POST',
+			headers,
+			body: new URLSearchParams({
+				driver: 'minecraft.paper',
+				displayName: 'Browser Control Test',
+				slug: 'browser-control-test',
+				minecraftVersion: '1.21.1',
+				memoryMb: '2048',
+				cpuLimit: '2',
+				port: '25571',
+				onlineMode: 'on'
+			}),
+			redirect: 'manual'
+		});
+		expect(create.status).toBe(303);
+
+		const shardsPage = await fetch(`${baseUrl}/shards`, { headers: { Cookie: `session=${session}` } });
+		const html = await shardsPage.text();
+		const shardId = html.match(/href="\/shards\/([0-9a-f-]+)"/)?.[1];
+		expect(shardId).toBeTruthy();
+		expect(html).toContain('href="/shards/');
+		const shardPage = await fetch(`${baseUrl}/shards/${shardId}`, { headers: { Cookie: `session=${session}` } });
+		expect(shardPage.status).toBe(200);
+		expect(await shardPage.text()).toContain('action="?/start"');
+
+		const start = await fetch(`${baseUrl}/shards/${shardId}?/start`, {
+			method: 'POST',
+			headers,
+			body: '',
+			redirect: 'manual'
+		});
+		expect(start.status).toBe(303);
+		expect(start.headers.get('location')).toBe(`/shards/${shardId}`);
+
+		const startedPage = await fetch(`${baseUrl}${start.headers.get('location')}`, {
+			headers: { Cookie: `session=${session}` }
+		});
+		const startedHtml = await startedPage.text();
+		expect(startedHtml).toContain('starting');
+		expect(startedHtml).toContain('Force Quit');
+
+		let runningHtml = startedHtml;
+		for (let attempt = 0; attempt < 20 && !runningHtml.includes('>running<'); attempt++) {
+			await new Promise(resolve => setTimeout(resolve, 150));
+			const page = await fetch(`${baseUrl}${start.headers.get('location')}`, {
+				headers: { Cookie: `session=${session}` }
+			});
+			runningHtml = await page.text();
+		}
+		expect(runningHtml).toContain('>running<');
+		expect(startedHtml).toContain('action="?/cancel"');
+
+		const createCancel = await fetch(`${baseUrl}/shards/new`, {
+			method: 'POST',
+			headers,
+			body: new URLSearchParams({
+				driver: 'minecraft.paper',
+				displayName: 'Cancel Control Test',
+				slug: 'cancel-control-test',
+				minecraftVersion: '1.21.1',
+				memoryMb: '2048',
+				cpuLimit: '2',
+				port: '25572',
+				onlineMode: 'on'
+			}),
+			redirect: 'manual'
+		});
+		expect(createCancel.status).toBe(303);
+		const cancelList = await fetch(`${baseUrl}/shards`, { headers: { Cookie: `session=${session}` } });
+		const cancelId = (await cancelList.text()).match(/href="\/shards\/([0-9a-f-]+)"/)?.[1];
+		expect(cancelId).toBeTruthy();
+
+		const startCancel = await fetch(`${baseUrl}/shards/${cancelId}?/start`, {
+			method: 'POST', headers, body: '', redirect: 'manual'
+		});
+		expect(startCancel.status).toBe(303);
+		const cancel = await fetch(`${baseUrl}/shards/${cancelId}?/cancel`, {
+			method: 'POST', headers, body: '', redirect: 'manual'
+		});
+		expect(cancel.status).toBe(303);
+
+		let cancelledHtml = '';
+		for (let attempt = 0; attempt < 30 && !cancelledHtml.includes('Startup failed: Startup cancelled'); attempt++) {
+			await new Promise(resolve => setTimeout(resolve, 150));
+			const page = await fetch(`${baseUrl}/shards/${cancelId}`, {
+				headers: { Cookie: `session=${session}` }
+			});
+			cancelledHtml = await page.text();
+		}
+		expect(cancelledHtml).toContain('Startup failed: Startup cancelled');
+		expect(cancelledHtml).toContain('>stopped<');
 	});
 });

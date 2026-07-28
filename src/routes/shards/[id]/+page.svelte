@@ -8,14 +8,15 @@
 	let { data, form } = $props();
 
 	let shard = $derived(data.shard);
-	let runtimeState = $state(data.runtimeState);
-	let stats = $state(data.stats);
+	let startup = $derived(data.startup);
+	let runtimeState = $derived(startup?.status === 'starting' ? 'starting' : data.runtimeState);
+	let stats = $derived(data.stats);
 	let logLines = $state<string[]>([]);
 	let logConnected = $state(false);
 	let commandInput = $state('');
 	let commandOutput = $state('');
 	let eventSource: EventSource | null = null;
-	let polling = $state(false);
+	let refreshTimer: ReturnType<typeof setInterval> | null = null;
 
 	function connectLogs() {
 		logLines = [];
@@ -35,28 +36,17 @@
 		logConnected = false;
 	}
 
-	function refreshState() {
-		polling = true;
-		fetch(`/shards/${shard.id}`, { headers: { 'Accept': 'application/json' } })
-			.then(r => r.json())
-			.then(d => {
-				// This won't work directly since the page expects HTML from server load.
-				// Instead, just reload the page.
-				window.location.reload();
-			})
-			.catch(() => {
-				polling = false;
-			});
-	}
-
 	onMount(() => {
 		if (runtimeState === 'running') {
 			connectLogs();
+		} else if (runtimeState === 'starting') {
+			refreshTimer = setInterval(() => window.location.reload(), 1000);
 		}
 	});
 
 	onDestroy(() => {
 		eventSource?.close();
+		if (refreshTimer) clearInterval(refreshTimer);
 	});
 </script>
 
@@ -66,6 +56,15 @@
 	{#if form?.message}
 		<div class="mb-4 p-3 rounded-md {form?.success ? 'bg-green-500/10 text-green-600' : 'bg-destructive/10 text-destructive'} text-sm">
 			{form.message}
+		</div>
+	{/if}
+	{#if startup?.status === 'starting'}
+		<div class="mb-4 p-3 rounded-md bg-muted text-sm" role="status">
+			{startup.message}. This can take a few minutes while Docker pulls the Minecraft image.
+		</div>
+	{:else if startup?.status === 'failed'}
+		<div class="mb-4 p-3 rounded-md bg-destructive/10 text-destructive text-sm" role="alert">
+			Startup failed: {startup.message}
 		</div>
 	{/if}
 
@@ -88,15 +87,21 @@
 
 		<Card.Content>
 			<div class="flex gap-2 mb-4">
-				<form method="post" action="?/start">
-					<Button type="submit" variant="default" disabled={runtimeState === 'running'}>Start</Button>
-				</form>
-				<form method="post" action="?/stop">
-					<Button type="submit" variant="secondary" disabled={runtimeState !== 'running'}>Stop</Button>
-				</form>
-				<form method="post" action="?/restart">
-					<Button type="submit" variant="outline" disabled={runtimeState !== 'running'}>Restart</Button>
-				</form>
+				{#if runtimeState === 'starting'}
+					<form method="post" action="?/cancel">
+						<Button type="submit" variant="destructive">Force Quit</Button>
+					</form>
+				{:else}
+					<form method="post" action="?/start">
+						<Button type="submit" variant="default" disabled={runtimeState !== 'stopped'}>Start</Button>
+					</form>
+					<form method="post" action="?/stop">
+						<Button type="submit" variant="secondary" disabled={runtimeState !== 'running'}>Stop</Button>
+					</form>
+					<form method="post" action="?/restart">
+						<Button type="submit" variant="outline" disabled={runtimeState !== 'running'}>Restart</Button>
+					</form>
+				{/if}
 			</div>
 
 			{#if stats}
