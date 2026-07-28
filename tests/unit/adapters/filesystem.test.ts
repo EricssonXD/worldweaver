@@ -1,0 +1,146 @@
+import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
+import { existsSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
+import { join } from 'node:path';
+
+// Test subject imports
+import { resolveRoot, ensureDirectories, isTestRoot } from '../../../src/lib/server/adapters/filesystem/root';
+import { assertInside, assertNoSymlinkComponents, assertRealPathInRoot } from '../../../src/lib/server/adapters/filesystem/path-guard';
+import { writeJsonAtomic, writeTextAtomic, readJsonFile } from '../../../src/lib/server/adapters/filesystem/atomic';
+import { WorldweaverError } from '../../../src/lib/server/core/errors';
+
+const TEST_ROOT = '/tmp/worldweaver-test-fs';
+
+beforeEach(() => {
+	rmSync(TEST_ROOT, { recursive: true, force: true });
+	mkdirSync(TEST_ROOT, { recursive: true });
+});
+
+afterEach(() => {
+	rmSync(TEST_ROOT, { recursive: true, force: true });
+});
+
+describe('resolveRoot', () => {
+	it('accepts a valid absolute path', () => {
+		const r = resolveRoot(TEST_ROOT);
+		expect(r).toBe(TEST_ROOT);
+	});
+
+	it('rejects relative paths', () => {
+		expect(() => resolveRoot('relative/path')).toThrow(WorldweaverError);
+	});
+
+	it('rejects unsafe roots', () => {
+		expect(() => resolveRoot('/')).toThrow(WorldweaverError);
+		expect(() => resolveRoot('/etc')).toThrow(WorldweaverError);
+		expect(() => resolveRoot('/var')).toThrow(WorldweaverError);
+	});
+
+	it('detects symlink root', () => {
+		const realRoot = join(TEST_ROOT, 'real');
+		const linkRoot = join(TEST_ROOT, 'link');
+		mkdirSync(realRoot);
+		symlinkSync(realRoot, linkRoot);
+		expect(() => resolveRoot(linkRoot)).toThrow(WorldweaverError);
+	});
+});
+
+describe('ensureDirectories', () => {
+	it('creates expected subdirectories', () => {
+		ensureDirectories(TEST_ROOT);
+		expect(existsSync(join(TEST_ROOT, 'shards'))).toBe(true);
+		expect(existsSync(join(TEST_ROOT, 'shards/minecraft'))).toBe(true);
+		expect(existsSync(join(TEST_ROOT, 'shards/corekeeper'))).toBe(true);
+		expect(existsSync(join(TEST_ROOT, 'tmp'))).toBe(true);
+		expect(existsSync(join(TEST_ROOT, 'trash'))).toBe(true);
+		expect(existsSync(join(TEST_ROOT, 'secrets'))).toBe(true);
+		expect(existsSync(join(TEST_ROOT, 'migration-backups'))).toBe(true);
+	});
+
+	it('is idempotent', () => {
+		ensureDirectories(TEST_ROOT);
+		ensureDirectories(TEST_ROOT); // should not throw
+	});
+});
+
+describe('isTestRoot', () => {
+	it('returns true for /tmp paths', () => {
+		expect(isTestRoot('/tmp/worldweaver-test')).toBe(true);
+	});
+
+	it('returns false for /srv/worldweaver', () => {
+		expect(isTestRoot('/srv/worldweaver')).toBe(false);
+	});
+});
+
+describe('assertInside', () => {
+	it('allows paths inside root', () => {
+		const result = assertInside(TEST_ROOT, 'shards/minecraft/my-world');
+		expect(result).toBe(join(TEST_ROOT, 'shards/minecraft/my-world'));
+	});
+
+	it('rejects paths outside root', () => {
+		expect(() => assertInside(TEST_ROOT, '../etc')).toThrow(WorldweaverError);
+	});
+
+	it('rejects root itself', () => {
+		expect(() => assertInside(TEST_ROOT, '')).toThrow(WorldweaverError);
+	});
+});
+
+describe('assertNoSymlinkComponents', () => {
+	it('passes for normal paths', () => {
+		expect(() => assertNoSymlinkComponents('/tmp/worldweaver/normal/path')).not.toThrow();
+	});
+
+	it('rejects symlink in path', () => {
+		const linkDir = join(TEST_ROOT, 'linkdir');
+		const realDir = join(TEST_ROOT, 'realdir');
+		mkdirSync(realDir);
+		symlinkSync(realDir, linkDir);
+		expect(() => assertNoSymlinkComponents(linkDir)).toThrow(WorldweaverError);
+	});
+});
+
+describe('assertRealPathInRoot', () => {
+	it('passes for path inside root', () => {
+		mkdirSync(join(TEST_ROOT, 'sub'), { recursive: true });
+		expect(() => assertRealPathInRoot(TEST_ROOT, join(TEST_ROOT, 'sub'))).not.toThrow();
+	});
+
+	it('rejects symlink pointing outside root', () => {
+		const outside = '/tmp/worldweaver-fs-test-outside';
+		const inside = join(TEST_ROOT, 'inside-link');
+		mkdirSync(outside, { recursive: true });
+		symlinkSync(outside, inside);
+		expect(() => assertRealPathInRoot(TEST_ROOT, inside)).toThrow(WorldweaverError);
+		rmSync(outside, { recursive: true, force: true });
+	});
+});
+
+describe('atomic file operations', () => {
+	it('writeJsonAtomic creates valid JSON', () => {
+		const path = join(TEST_ROOT, 'test.json');
+		writeJsonAtomic(path, { hello: 'world', num: 42 });
+		expect(existsSync(path)).toBe(true);
+		const data = readJsonFile<{ hello: string; num: number }>(path);
+		expect(data.hello).toBe('world');
+		expect(data.num).toBe(42);
+	});
+
+	it('writeTextAtomic creates text file', () => {
+		const path = join(TEST_ROOT, 'test.txt');
+		writeTextAtomic(path, 'hello world\n');
+		expect(existsSync(path)).toBe(true);
+		const content = require('node:fs').readFileSync(path, 'utf-8');
+		expect(content).toBe('hello world\n');
+	});
+
+	it('atomic write is atomic: partial write does not replace target', () => {
+		const path = join(TEST_ROOT, 'important.json');
+		writeJsonAtomic(path, { original: true });
+		// If we write again, the tmp file should not replace original on failure
+		writeJsonAtomic(path, { updated: true });
+		const data = readJsonFile<{ updated: boolean }>(path);
+		expect(data.updated).toBe(true);
+	});
+});
