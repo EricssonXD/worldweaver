@@ -232,7 +232,74 @@ All code using `bun:sqlite` or other `bun:` protocol modules MUST be isolated in
 
 ---
 
-## 5. Bootstrap reference
+## 5. shadcn-svelte UI components
+
+This project uses [shadcn-svelte](https://shadcn-svelte.com) (style: `luma`, icons: `lucide`).
+
+### 5.1 Use existing components first
+
+Check `src/lib/components/ui/` before writing custom UI. Run `bunx --bun shadcn-svelte@latest add` (no args) to browse available components.
+
+### 5.2 Import conventions
+
+```ts
+// Multi-part components (card, field, dialog, select, tabs)
+import * as Card from "$lib/components/ui/card";
+import * as Field from "$lib/components/ui/field";
+
+// Single-component barrels (button, input, badge, label, separator, skeleton)
+import { Button } from "$lib/components/ui/button";
+import { Input } from "$lib/components/ui/input";
+import { Badge } from "$lib/components/ui/badge";
+```
+
+### 5.3 Form layout
+
+```svelte
+<Field.FieldGroup class="gap-4">
+  <Field.Field>
+    <Field.FieldLabel for="email">Email</Field.FieldLabel>
+    <Input id="email" name="email" type="email" required />
+  </Field.Field>
+</Field.FieldGroup>
+<Button type="submit">Submit</Button>
+```
+
+### 5.4 Card composition
+
+```svelte
+<Card.Root>
+  <Card.Header>
+    <Card.Title>Title</Card.Title>
+    <Card.Description>Description</Card.Description>
+  </Card.Header>
+  <Card.Content>Body content</Card.Content>
+</Card.Root>
+```
+
+### 5.5 Rules
+
+- **`class` for layout, not styling.** Never override component colors or typography.
+- **No `space-x-*` or `space-y-*`.** Use `flex` with `gap-*`.
+- **Use `size-*` when width and height are equal.** `size-10` not `w-10 h-10`.
+- **No manual `dark:` overrides.** Use semantic tokens (`bg-background`, `text-muted-foreground`).
+- **Use `cn()` for conditional classes.**
+- **Icons in buttons use `data-icon`.** `data-icon="inline-start"` or `data-icon="inline-end"`.
+- **Use semantic colors.** `bg-primary`, `text-muted-foreground`, `variant="outline"`, etc.
+- **Prefer built-in variants before custom styles.**
+
+### 5.6 Adding new components
+
+```bash
+bunx --bun shadcn-svelte@latest add <name>
+bunx --bun shadcn-svelte@latest add --all   # add everything
+```
+
+After adding, read the `.svelte` files to understand the API. Verify imports use the project's `$lib/components/ui/` alias.
+
+---
+
+## 6. Bootstrap reference
 
 To recreate this project from scratch:
 

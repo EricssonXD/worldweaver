@@ -1,49 +1,53 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import * as Card from '$lib/components/ui/card';
+	import * as Field from '$lib/components/ui/field';
+	import { Input } from '$lib/components/ui/input';
+	import { Button } from '$lib/components/ui/button';
 
 	let error = $state('');
 	let success = $state(false);
 </script>
 
 <div class="flex min-h-screen items-center justify-center p-4">
-	<div class="w-full max-w-md">
-		<h1 class="text-2xl font-bold mb-2">Sign In</h1>
-		<p class="text-muted-foreground mb-6">Sign in to your Worldweaver panel</p>
+	<Card.Root class="w-full max-w-md">
+		<Card.Header>
+			<Card.Title>Sign In</Card.Title>
+			<Card.Description>Sign in to your Worldweaver panel</Card.Description>
+		</Card.Header>
+		<Card.Content>
+			{#if error}
+				<p class="text-destructive text-sm mb-4">{error}</p>
+			{/if}
 
-		{#if error}
-			<div class="bg-destructive/10 text-destructive p-3 rounded mb-4">{error}</div>
-		{/if}
+			{#if success}
+				<p class="text-green-600 text-sm mb-4">Signed in! Redirecting…</p>
+			{/if}
 
-		{#if success}
-			<div class="text-green-600 p-3 rounded mb-4">Signed in! Redirecting...</div>
-		{/if}
-
-		<form method="post" use:enhance={({ formData, action, cancel }) => {
-			error = '';
-			success = false;
-			return async ({ result }) => {
-				if (result.type === 'failure') {
-					error = (result.data as Record<string, string>)?.message ?? 'Login failed';
-				} else if (result.type === 'success') {
-					success = true;
-					window.location.href = '/';
-				}
-			};
-		}} class="space-y-4">
-			<div>
-				<label for="username" class="block text-sm font-medium mb-1">Username</label>
-				<input id="username" name="username" type="text" required autocomplete="username"
-					class="w-full rounded border border-input bg-background px-3 py-2 text-sm" />
-			</div>
-			<div>
-				<label for="password" class="block text-sm font-medium mb-1">Password</label>
-				<input id="password" name="password" type="password" required autocomplete="current-password"
-					class="w-full rounded border border-input bg-background px-3 py-2 text-sm" />
-			</div>
-			<button type="submit"
-				class="w-full rounded bg-primary text-primary-foreground px-4 py-2 text-sm font-medium hover:bg-primary/90">
-				Sign In
-			</button>
-		</form>
-	</div>
+			<form method="post" use:enhance={({ formData, action, cancel }) => {
+				error = '';
+				success = false;
+				return async ({ result }) => {
+					if (result.type === 'failure') {
+						error = (result.data as Record<string, string>)?.message ?? 'Login failed';
+					} else if (result.type === 'success') {
+						success = true;
+						window.location.href = '/';
+					}
+				};
+			}}>
+				<Field.FieldGroup class="gap-4">
+					<Field.Field>
+						<Field.FieldLabel for="username">Username</Field.FieldLabel>
+						<Input id="username" name="username" type="text" required autocomplete="username" />
+					</Field.Field>
+					<Field.Field>
+						<Field.FieldLabel for="password">Password</Field.FieldLabel>
+						<Input id="password" name="password" type="password" required autocomplete="current-password" />
+					</Field.Field>
+				</Field.FieldGroup>
+				<Button type="submit" class="w-full mt-4">Sign In</Button>
+			</form>
+		</Card.Content>
+	</Card.Root>
 </div>
