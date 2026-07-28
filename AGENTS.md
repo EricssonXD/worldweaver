@@ -17,7 +17,24 @@ bun test                        # all unit/integration tests — 0 failures requ
 bun run build                   # production build — must succeed
 ```
 
-### 1.2 Make meaningful commits, not single huge ones
+### 1.2 Trace the full user flow before writing code
+
+Before writing a single line, read every file the change touches from request
+entry to response. For a route change this means: the SvelteKit page/action,
+every use-case function it calls, every adapter function those call, and the
+runtime context (dev SSR vs production Bun) each runs in. Do NOT skip this
+step. The smallest diff in the wrong file ships two bugs.
+
+After writing, verify the end-to-end flow in EVERY mode the user will run:
+- `bun run dev` (Vite SSR dev server — most restrictive, Bun globals absent)
+- `bun run build && bun ./build/index.js` (production — full Bun runtime)
+- Standalone scripts (`bun run scripts/...`) if applicable
+
+A change that works in production but breaks in dev mode is not done. A change
+that passes isolated unit tests but fails when the user clicks a button is
+not done.
+
+### 1.3 Make meaningful commits, not single huge ones
 
 Commit each logical unit of work independently. A good commit:
 
@@ -31,7 +48,7 @@ Bad commits:
 - One commit adding 40 files across 6 concerns
 - Committing code without tests
 
-### 1.3 Commit order for phases
+### 1.4 Commit order for phases
 
 For each implementation phase:
 1. Write the implementation code
@@ -39,7 +56,7 @@ For each implementation phase:
 3. Run `bun run check && bun test` — fix any failures
 4. Only then commit with `git add -A`
 
-### 1.4 Always verify the production build works
+### 1.5 Always verify the production build works
 
 ```bash
 bun run build
@@ -77,18 +94,32 @@ Do not use `$lib` aliases in test files. Use relative `../../src/lib/...` paths 
 Prefer:
 - Real SQLite with temp database files for persistence tests
 - Real filesystem with temp directories for filesystem tests
-- Real Bun.password for auth tests where practical
+- Real password hashing for auth tests where practical
 
 Use fakes only for external dependencies (Docker, network, Modrinth API).
 
-### 2.5 Integration tests need the production build
+### 2.5 Every route change needs an integration test that posts real data
+
+When modifying a route handler or any function in its call chain, add or update
+an integration test (in `tests/integration/`) that:
+1. Seeds the database with test data
+2. Starts the production server
+3. Sends a real HTTP request with the relevant payload
+4. Asserts the response status, body shape, and side effects (cookies, DB state)
+
+Unit tests with mocked dependencies are necessary but not sufficient — they
+cannot catch runtime issues like missing Bun globals, wrong import paths, or
+CSRF misconfiguration. The integration test is the proof that the full stack
+works.
+
+### 2.6 Integration tests need the production build
 
 The dev server (`bun run dev`) uses Vite's SSR which can't resolve `bun:sqlite`. Integration tests MUST:
 1. Build with `bun run build`
 2. Start the production server (`bun ./build/index.js`)
 3. Test against the production server
 
-### 2.6 Test isolation
+### 2.7 Test isolation
 
 - Every test creates its own temp directory (`/tmp/worldweaver-test-*`)
 - Cleanup removes temp files in `afterEach`/`afterAll`
@@ -107,11 +138,56 @@ ssr: { external: ['bun:sqlite'] }
 
 This is REQUIRED. Do not remove it. The `bun:` protocol can't be resolved by Node.js.
 
-### 3.2 Never use `require('bun:sqlite')` inside route handlers
+### 3.2 The `Bun` global does not exist in Vite SSR dev mode
 
-The database module uses `require('bun:sqlite')` inside a lazily-called function. This works because:
-- Production: built server runs under Bun, `require` works
-- Dev: won't work (Vite SSR uses Node.js), use `bun run build && bun ./build/index.js` instead
+Vite 8's dev-mode module runner creates an isolated execution context where
+Bun globals (`Bun`, `Bun.password`, `Bun.file`, etc.) are NOT available.
+`process.versions.bun` IS set, and `import('bun:sqlite')` works when
+externalized, but `Bun` itself is undefined.
+
+This applies to:
+- Every route handler (`src/routes/**/*.server.ts`)
+- Every module imported by a route handler
+- Every SvelteKit hook (`src/hooks.server.ts`)
+
+**Rules for Bun-specific APIs:**
+1. NEVER use `Bun.<anything>` directly in route handlers or their imports.
+   The `Bun` identifier is undefined in Vite SSR module scope.
+2. If you need `Bun.password`, `Bun.file`, `Bun.write`, or any other Bun API
+   in a route handler, import it from a third-party library that works in
+   both Bun and Node.js, or externalize the call site (see rule 3.2a).
+3. Always verify the fix in `bun run dev`, not just `bun ./build/index.js`.
+   Production-only testing hides these bugs.
+
+### 3.2a Externalizing Bun modules for Vite SSR
+
+The database module (`src/lib/server/adapters/persistence/database.ts`)
+demonstrates the correct pattern for using Bun-specific modules in Vite SSR:
+
+```ts
+import { createRequire } from 'node:module';
+const runtimeRequire = createRequire(import.meta.url);
+// vite.config.ts has ssr.external: ['bun:sqlite'], so Vite leaves this
+// require() intact and Bun resolves 'bun:sqlite' natively at runtime.
+const db = new (runtimeRequire('bun:sqlite').Database)(path);
+```
+
+If you MUST use a Bun built-in in a route handler, follow this pattern:
+1. Add the module name to `ssr.external` in `vite.config.ts`
+2. Use `createRequire(import.meta.url)('module-name')` to load it
+3. Verify the module can actually be resolved by Node.js's CJS loader
+   (not all Bun built-ins accept this — test in `bun run dev` first)
+
+**But prefer using a cross-runtime library** (`@node-rs/argon2`, `better-sqlite3`,
+etc.) over the `createRequire` pattern whenever one exists. It's simpler,
+types correctly, and works without vite config changes.
+
+### 3.2b Never use `require('bun')` — the module exists in Bun but not in Node's CJS resolver
+
+Unlike `bun:sqlite`, the `bun` module (without colon) cannot be loaded via
+`createRequire` in Vite SSR. Node.js's CJS module resolver has no hook for
+bare `bun`. Even adding it to `ssr.external` won't help. Use a
+cross-runtime library instead.
 
 ### 3.3 Migrations are embedded in startup code
 
