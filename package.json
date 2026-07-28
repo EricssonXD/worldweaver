@@ -10,6 +10,7 @@
 		"prepare": "svelte-kit sync || echo ''",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
+		"setup:dev": "bun run scripts/setup-dev.ts",
 		"test": "bun test",
 		"test:docker": "RUN_DOCKER_TESTS=1 bun test tests/docker"
 	},
