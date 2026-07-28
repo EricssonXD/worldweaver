@@ -1,0 +1,150 @@
+import { describe, it, expect } from 'bun:test';
+import { renderCompose } from '../../../src/lib/server/adapters/compose/render';
+import { validateDeploymentSpec } from '../../../src/lib/server/adapters/compose/policy';
+import type { ShardDeploymentSpec } from '../../../src/lib/server/core/deployment';
+import type { ShardManifestV1 } from '../../../src/lib/server/core/shard';
+import { WorldweaverError } from '../../../src/lib/server/core/errors';
+
+const validManifest: ShardManifestV1 = {
+	schemaVersion: 1,
+	id: 'abc-123',
+	slug: 'my-world',
+	displayName: 'My World',
+	driver: 'minecraft.paper',
+	createdAt: '2026-01-01T00:00:00.000Z',
+	runtime: {
+		projectName: 'ww-abc-123',
+		containerName: 'ww-abc-123',
+		image: 'itzg/minecraft-server:latest',
+		resources: {
+			memoryMb: 2048,
+			cpuLimit: 2,
+			pidsLimit: 512
+		},
+		ports: [
+			{ name: 'game', hostPort: 25565, containerPort: 25565, protocol: 'tcp' }
+		]
+	},
+	game: {
+		version: '1.21',
+		motd: 'Welcome'
+	}
+};
+
+const validSpec: ShardDeploymentSpec = {
+	image: 'itzg/minecraft-server:latest',
+	containerDataPath: '/data',
+	environment: { EULA: 'TRUE', TYPE: 'PAPER' },
+	ports: [{ name: 'game', hostPort: 25565, containerPort: 25565, protocol: 'tcp' }],
+	resources: { memoryMb: 2048, cpuLimit: 2, pidsLimit: 512 },
+	stopGracePeriodSeconds: 30,
+	readiness: { type: 'tcp', port: 25565, timeoutSeconds: 60 }
+};
+
+describe('validateDeploymentSpec', () => {
+	it('accepts valid spec', () => {
+		expect(() => validateDeploymentSpec(validSpec)).not.toThrow();
+	});
+
+	it('rejects missing image', () => {
+		expect(() => validateDeploymentSpec({ ...validSpec, image: '' })).toThrow(WorldweaverError);
+	});
+
+	it('rejects image with protocol', () => {
+		expect(() => validateDeploymentSpec({ ...validSpec, image: 'https://bad.com/image' })).toThrow(WorldweaverError);
+	});
+
+	it('rejects low memory', () => {
+		expect(() => validateDeploymentSpec({ ...validSpec, resources: { ...validSpec.resources, memoryMb: 16 } })).toThrow(WorldweaverError);
+	});
+
+	it('rejects zero CPU', () => {
+		expect(() => validateDeploymentSpec({ ...validSpec, resources: { ...validSpec.resources, cpuLimit: 0 } })).toThrow(WorldweaverError);
+	});
+
+	it('rejects missing ports', () => {
+		expect(() => validateDeploymentSpec({ ...validSpec, ports: [] })).toThrow(WorldweaverError);
+	});
+
+	it('rejects invalid host port', () => {
+		expect(() => validateDeploymentSpec({ ...validSpec, ports: [{ name: 'bad', hostPort: 0, containerPort: 25565, protocol: 'tcp' }] })).toThrow(WorldweaverError);
+	});
+
+	it('rejects stop grace period too high', () => {
+		expect(() => validateDeploymentSpec({ ...validSpec, stopGracePeriodSeconds: 999 })).toThrow(WorldweaverError);
+	});
+});
+
+describe('renderCompose', () => {
+	it('produces deterministic YAML output', () => {
+		const yaml = renderCompose({
+			manifest: validManifest,
+			spec: validSpec,
+			workspacePath: '/srv/worldweaver/shards/minecraft/my-world',
+			dataPath: '/srv/worldweaver/shards/minecraft/my-world/data',
+			envFilePath: '/srv/worldweaver/shards/minecraft/my-world/.env'
+		});
+
+		expect(yaml).toContain('name: ww-abc-123');
+		expect(yaml).toContain('image: itzg/minecraft-server:latest');
+		expect(yaml).toContain('container_name: ww-abc-123');
+		expect(yaml).toContain('worldweaver.managed: "true"');
+		expect(yaml).toContain('worldweaver.shard-id: "abc-123"');
+		expect(yaml).toContain('worldweaver.shard-type: "minecraft.paper"');
+		expect(yaml).toContain('worldweaver.shard-slug: "my-world"');
+		expect(yaml).toContain('mem_limit: 2048m');
+		expect(yaml).toContain('cpus: 2');
+		expect(yaml).toContain('pids_limit: 512');
+		expect(yaml).toContain('stop_grace_period: 30s');
+		expect(yaml).toContain('no-new-privileges:true');
+		expect(yaml).toContain('cap_drop:\n      - ALL');
+		expect(yaml).toContain('"25565:25565/tcp"');
+	});
+
+	it('renders multiple ports', () => {
+		const multiPortSpec: ShardDeploymentSpec = {
+			...validSpec,
+			ports: [
+				{ name: 'game', hostPort: 25565, containerPort: 25565, protocol: 'tcp' },
+				{ name: 'rcon', hostPort: 25575, containerPort: 25575, protocol: 'tcp' },
+				{ name: 'query', hostPort: 25577, containerPort: 25577, protocol: 'udp' }
+			]
+		};
+
+		const yaml = renderCompose({
+			manifest: validManifest,
+			spec: multiPortSpec,
+			workspacePath: '/srv/worldweaver/shards/minecraft/my-world',
+			dataPath: '/srv/worldweaver/shards/minecraft/my-world/data',
+			envFilePath: '/srv/worldweaver/shards/minecraft/my-world/.env'
+		});
+
+		expect(yaml).toContain('"25565:25565/tcp"');
+		expect(yaml).toContain('"25575:25575/tcp"');
+		expect(yaml).toContain('"25577:25577/udp"');
+	});
+
+	it('includes env_file reference', () => {
+		const yaml = renderCompose({
+			manifest: validManifest,
+			spec: validSpec,
+			workspacePath: '/srv/worldweaver/shards/minecraft/my-world',
+			dataPath: '/srv/worldweaver/shards/minecraft/my-world/data',
+			envFilePath: '/srv/worldweaver/shards/minecraft/my-world/.env'
+		});
+
+		expect(yaml).toContain('env_file: /srv/worldweaver/shards/minecraft/my-world/.env');
+	});
+
+	it('includes data volume mount', () => {
+		const yaml = renderCompose({
+			manifest: validManifest,
+			spec: validSpec,
+			workspacePath: '/srv/worldweaver/shards/minecraft/my-world',
+			dataPath: '/srv/worldweaver/shards/minecraft/my-world/data',
+			envFilePath: '/srv/worldweaver/shards/minecraft/my-world/.env'
+		});
+
+		expect(yaml).toContain('- /srv/worldweaver/shards/minecraft/my-world/data:/data');
+	});
+});

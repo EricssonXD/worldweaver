@@ -3,7 +3,7 @@ import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
 import { resolveRoot, ensureDirectories } from '$lib/server/adapters/filesystem/root';
 import { ownerExists } from '$lib/server/adapters/persistence/owner-store';
 
-export function GET() {
+export async function GET() {
 	const health: Record<string, unknown> = {
 		status: 'ok',
 		timestamp: new Date().toISOString()
@@ -14,7 +14,7 @@ export function GET() {
 		ensureDirectories(root);
 		health.root = root;
 
-		const db = getDatabaseSync(root);
+		const db = await getDatabaseSync(root);
 		db.run('SELECT 1');
 		health.database = 'ok';
 

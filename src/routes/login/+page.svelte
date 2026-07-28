@@ -1,25 +1,8 @@
 <script lang="ts">
-	let username = $state('');
-	let password = $state('');
+	import { enhance } from '$app/forms';
+
 	let error = $state('');
-
-	async function handleSubmit(e: Event) {
-		e.preventDefault();
-		error = '';
-
-		const res = await fetch('/login', {
-			method: 'POST',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ username, password })
-		});
-
-		if (res.ok) {
-			window.location.href = '/';
-		} else {
-			const body = await res.json();
-			error = body.message ?? 'Login failed';
-		}
-	}
+	let success = $state(false);
 </script>
 
 <div class="flex min-h-screen items-center justify-center p-4">
@@ -31,15 +14,30 @@
 			<div class="bg-destructive/10 text-destructive p-3 rounded mb-4">{error}</div>
 		{/if}
 
-		<form onsubmit={handleSubmit} class="space-y-4">
+		{#if success}
+			<div class="text-green-600 p-3 rounded mb-4">Signed in! Redirecting...</div>
+		{/if}
+
+		<form method="post" use:enhance={({ formData, action, cancel }) => {
+			error = '';
+			success = false;
+			return async ({ result }) => {
+				if (result.type === 'failure') {
+					error = (result.data as Record<string, string>)?.message ?? 'Login failed';
+				} else if (result.type === 'success') {
+					success = true;
+					window.location.href = '/';
+				}
+			};
+		}} class="space-y-4">
 			<div>
 				<label for="username" class="block text-sm font-medium mb-1">Username</label>
-				<input id="username" type="text" bind:value={username} required autocomplete="username"
+				<input id="username" name="username" type="text" required autocomplete="username"
 					class="w-full rounded border border-input bg-background px-3 py-2 text-sm" />
 			</div>
 			<div>
 				<label for="password" class="block text-sm font-medium mb-1">Password</label>
-				<input id="password" type="password" bind:value={password} required autocomplete="current-password"
+				<input id="password" name="password" type="password" required autocomplete="current-password"
 					class="w-full rounded border border-input bg-background px-3 py-2 text-sm" />
 			</div>
 			<button type="submit"

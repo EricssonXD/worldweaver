@@ -6,7 +6,7 @@ import { WorldweaverError } from '$lib/server/core/errors';
 const UNSAFE_ROOTS = ['/', '/etc', '/var', '/home', '/root', '/dev', '/proc', '/sys'];
 
 export function resolveRoot(envRoot?: string): string {
-	const root = envRoot || WORLDWEAVER_ROOT_DEFAULT;
+	const root = envRoot || process.env.WORLDWEAVER_ROOT || WORLDWEAVER_ROOT_DEFAULT;
 
 	if (!root.startsWith('/')) {
 		throw new WorldweaverError('PATH_OUTSIDE_ROOT', `Root path must be absolute: ${root}`);

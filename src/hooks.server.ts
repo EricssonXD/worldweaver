@@ -3,16 +3,23 @@ import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
 import { getSession, touchSession, deleteExpiredSessions } from '$lib/server/adapters/persistence/session-store';
 import { ownerExists } from '$lib/server/adapters/persistence/owner-store';
 import { SESSION_LAST_SEEN_INTERVAL_MS } from '$lib/shared/constants';
+import { initialize } from '$lib/server/startup/init';
 import type { Handle } from '@sveltejs/kit';
 
 const PUBLIC_PATHS = ['/health', '/setup', '/login'];
+let initialized = false;
 
 function hashToken(token: string): string {
 	return createHash('sha256').update(token).digest('hex');
 }
 
-export const handle: Handle = ({ event, resolve }) => {
-	const db = getDatabaseSync();
+export const handle: Handle = async ({ event, resolve }) => {
+	// Run startup initialization once
+	if (!initialized) {
+		initialized = true;
+		initialize();
+	}
+	const db = await getDatabaseSync();
 	const { pathname } = event.url;
 	const isPublic = PUBLIC_PATHS.some(p => pathname === p || pathname.startsWith(p + '/'));
 
