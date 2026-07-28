@@ -1,3 +1,4 @@
+import { verify } from '@node-rs/argon2';
 import { fail } from '@sveltejs/kit';
 import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
 import { getOwnerByUsername, ownerExists } from '$lib/server/adapters/persistence/owner-store';
@@ -24,7 +25,7 @@ export const actions = {
 
 			const result = await authenticateLogin(
 				{
-					verifyPassword: async (pw, hash) => Bun.password.verify(pw, hash),
+					verifyPassword: async (pw, hash) => verify(hash, pw),
 					hashToken: hashSessionToken,
 					getOwnerByUsername: (name) => {
 						const row = getOwnerByUsername(db, name);

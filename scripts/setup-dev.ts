@@ -1,7 +1,8 @@
+import { hash } from '@node-rs/argon2';
 import { mkdirSync } from 'node:fs';
 import { Database } from 'bun:sqlite';
 
-const ROOT = process.env.WORLDWEAVER_ROOT ?? '/tmp/worldweaver-dev';
+const ROOT = process.env.WORLDWEAVER_ROOT ?? '/srv/worldweaver';
 const DB_PATH = `${ROOT}/worldweaver.db`;
 
 mkdirSync(ROOT, { recursive: true, mode: 0o700 });
@@ -87,8 +88,9 @@ const row = db.query('SELECT 1 FROM owner LIMIT 1').get();
 if (row) {
 	console.log('Owner already exists — skipping creation.');
 } else {
-	const passwordHash = await Bun.password.hash('admin', {
-		algorithm: 'argon2id',
+	const passwordHash = await hash('admin', {
+		// ponytail: hardcoded Argon2id (2) — const enum can't be imported with verbatimModuleSyntax
+		algorithm: 2 as const,
 		memoryCost: 65536,
 		timeCost: 3,
 	});

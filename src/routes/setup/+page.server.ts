@@ -1,3 +1,4 @@
+import { hash } from '@node-rs/argon2';
 import { fail } from '@sveltejs/kit';
 import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
 import { ownerExists, createOwner } from '$lib/server/adapters/persistence/owner-store';
@@ -27,8 +28,9 @@ export const actions = {
 			const root = resolveRoot();
 			validateSetupToken({ root, store: setupTokenStore, hasher: sha256Hasher }, token);
 
-			const passwordHash = await Bun.password.hash(password, {
-				algorithm: 'argon2id',
+			const passwordHash = await hash(password, {
+				// ponytail: hardcoded Argon2id (2), use Algorithm.Argon2id if verbatimModuleSyntax relaxed
+				algorithm: 2 as const,
 				memoryCost: 65536,
 				timeCost: 3
 			});
