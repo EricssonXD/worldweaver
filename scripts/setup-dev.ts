@@ -2,7 +2,7 @@ import { hash } from '@node-rs/argon2';
 import { mkdirSync } from 'node:fs';
 import { Database } from 'bun:sqlite';
 
-const ROOT = process.env.WORLDWEAVER_ROOT ?? '/srv/worldweaver';
+const ROOT = process.env.WORLDWEAVER_ROOT ?? '/tmp/worldweaver-dev';
 const DB_PATH = `${ROOT}/worldweaver.db`;
 
 mkdirSync(ROOT, { recursive: true, mode: 0o700 });

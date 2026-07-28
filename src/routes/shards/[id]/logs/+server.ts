@@ -1,0 +1,65 @@
+import { error } from '@sveltejs/kit';
+import { resolveRoot } from '$lib/server/adapters/filesystem/root';
+import { scanManifests } from '$lib/server/adapters/filesystem/manifest-repo';
+import { DockerCliRuntime } from '$lib/server/adapters/runtime/docker-cli';
+
+export async function GET({ params, request }) {
+	const root = resolveRoot();
+	const scan = scanManifests(root);
+	const entry = scan.valid.find(e => e.manifest.id === params.id);
+
+	if (!entry) {
+		error(404, 'Shard not found');
+	}
+
+	const runtime = new DockerCliRuntime();
+	const abortController = new AbortController();
+
+	// Clean up on client disconnect
+	request.signal.addEventListener('abort', () => {
+		abortController.abort();
+	});
+
+	const logStream = runtime.streamLogs(
+		entry.manifest.runtime.containerName,
+		abortController.signal
+	);
+
+	const stream = new ReadableStream({
+		async start(controller) {
+			const encoder = new TextEncoder();
+			const reader = logStream.getReader();
+
+			try {
+				while (true) {
+					const { done, value } = await reader.read();
+					if (done) break;
+
+					// Format as SSE data events
+					const text = new TextDecoder().decode(value);
+					for (const line of text.split('\n')) {
+						if (line.trim()) {
+							controller.enqueue(encoder.encode(`data: ${line}\n\n`));
+						}
+					}
+				}
+			} catch {
+				// Stream ended or aborted
+			} finally {
+				reader.releaseLock();
+				controller.close();
+			}
+		},
+		cancel() {
+			abortController.abort();
+		}
+	});
+
+	return new Response(stream, {
+		headers: {
+			'Content-Type': 'text/event-stream',
+			'Cache-Control': 'no-cache',
+			'Connection': 'keep-alive'
+		}
+	});
+}
