@@ -14,7 +14,7 @@
 	let logLines = $state<string[]>([]);
 	let logConnected = $state(false);
 	let commandInput = $state('');
-	let commandOutput = $state('');
+	let commandOutput = $derived(form?.output ?? '');
 	let logEventSource: EventSource | null = null;
 	let pullEventSource: EventSource | null = null;
 	let pullProgress = $state<string[]>([]);
