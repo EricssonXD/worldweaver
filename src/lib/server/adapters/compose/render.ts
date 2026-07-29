@@ -53,6 +53,9 @@ ${labels}
       - no-new-privileges:true
     cap_drop:
       - ALL
+    cap_add:
+      - SETUID
+      - SETGID
     network_mode: bridge
     stdin_open: false
     tty: false
