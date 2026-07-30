@@ -118,6 +118,7 @@ export class PaperDriver implements ServerDriver<PaperCreateInput> {
 			runtime: {
 				projectName: `ww-${id}`,
 				containerName: `ww-${id}`,
+				autoRestart: false,
 				image: PAPER_IMAGE,
 				resources: {
 					memoryMb: input.memoryMb,

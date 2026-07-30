@@ -1,7 +1,7 @@
 import { error, fail, redirect } from '@sveltejs/kit';
 import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
 import { resolveRoot } from '$lib/server/adapters/filesystem/root';
-import { scanManifests, readManifest } from '$lib/server/adapters/filesystem/manifest-repo';
+import { scanManifests, readManifest, writeManifest } from '$lib/server/adapters/filesystem/manifest-repo';
 import { writeTextAtomic } from '$lib/server/adapters/filesystem/atomic';
 import { renderCompose } from '$lib/server/adapters/compose/render';
 import { DockerCliRuntime, makePullArgs } from '$lib/server/adapters/runtime/docker-cli';
@@ -87,6 +87,7 @@ export async function load({ params }) {
 			port: entry.manifest.runtime.ports[0]?.hostPort ?? 0,
 			containerName: entry.manifest.runtime.containerName,
 			projectName: entry.manifest.runtime.projectName,
+			autoRestart: entry.manifest.runtime.autoRestart === true,
 		},
 		runtimeState,
 		stats,
@@ -109,25 +110,12 @@ export const actions = {
 		const driver = services.drivers.get(entry.manifest.driver);
 		const composeFile = join(entry.shardRoot, 'compose.yaml');
 
-		// Generate compose.yaml on the fly if missing or if PTY mode was enabled later.
-		if (needsComposeRegeneration(composeFile)) {
-			const manifest = readManifest(entry.shardRoot);
-			if (!manifest) return fail(400, { message: 'Shard manifest not found' });
-
-			const rconPassword = crypto.randomUUID();
-			const spec = driver.createDeployment(manifest, { rconPassword });
-			const composeYaml = renderCompose({
-				manifest,
-				spec,
-				workspacePath: entry.shardRoot,
-				dataPath: join(entry.shardRoot, 'data'),
-				envFilePath: join(entry.shardRoot, '.env')
-			});
-			writeTextAtomic(composeFile, composeYaml);
-
-			const envLines = Object.entries(spec.environment).map(([k, v]) => `${k}=${v}`);
-			writeTextAtomic(join(entry.shardRoot, '.env'), envLines.join('\n') + '\n', 0o600);
-		}
+		// Re-read the manifest on every launch so runtime settings are applied.
+		const manifest = readManifest(entry.shardRoot);
+		if (!manifest) return fail(400, { message: 'Shard manifest not found' });
+		const spec = driver.createDeployment(manifest, { rconPassword: crypto.randomUUID() });
+		if (needsComposeRegeneration(composeFile)) generateCompose(entry.shardRoot, manifest, driver);
+		writeComposeEnvironment(entry.shardRoot, spec, manifest.runtime.autoRestart === true);
 
 		const db = getDatabaseSync(root);
 		const latestOperation = getLatestOperation(db, entry.manifest.id);
@@ -153,6 +141,9 @@ export const actions = {
 		startupProgressMap.set(entry.manifest.id, progress);
 
 		const runtime = new DockerCliRuntime();
+		if (await runtime.inspect(entry.manifest.runtime.containerName)) {
+			await runtime.updateRestartPolicy(entry.manifest.runtime.containerName, manifest.runtime.autoRestart === true);
+		}
 		void runStart({
 			shardId: entry.manifest.id,
 			shardSlug: entry.manifest.slug,
@@ -190,6 +181,25 @@ export const actions = {
 			completeOperation(db, operation.id, 'failed', 'Startup cancelled', 'CANCELLED');
 		}
 
+		redirect(303, `/shards/${params.id}`);
+	},
+
+	setAutoRestart: async ({ params, request }) => {
+		const root = resolveRoot();
+		const entry = scanManifests(root).valid.find(e => e.manifest.id === params.id);
+		if (!entry) return fail(404, { message: 'Shard not found' });
+
+		const data = await request.formData();
+		const autoRestart = data.get('autoRestart') === 'on';
+		writeManifest(entry.shardRoot, {
+			...entry.manifest,
+			runtime: { ...entry.manifest.runtime, autoRestart }
+		});
+
+		const runtime = new DockerCliRuntime();
+		if (await runtime.inspect(entry.manifest.runtime.containerName)) {
+			await runtime.updateRestartPolicy(entry.manifest.runtime.containerName, autoRestart);
+		}
 		redirect(303, `/shards/${params.id}`);
 	},
 
@@ -234,10 +244,6 @@ export const actions = {
 				await runtime.stop(composeFile, entry.manifest.runtime.projectName, 30);
 			}
 
-			// Compose uses `restart: unless-stopped`; mark levels 1/2 as manually stopped
-			// after delivering the graceful signal so Docker does not relaunch the server.
-			if (level !== 3) await runtime.stop(composeFile, entry.manifest.runtime.projectName, 30);
-
 			const db = getDatabaseSync(root);
 			writeAuditEvent(db, 'shard.stop', entry.manifest.slug, { shardId: entry.manifest.id, level });
 		} catch (err) {
@@ -258,12 +264,17 @@ export const actions = {
 		const runtime = new DockerCliRuntime();
 		const composeFile = join(entry.shardRoot, 'compose.yaml');
 
-		if (needsComposeRegeneration(composeFile)) {
-			const manifest = readManifest(entry.shardRoot);
-			if (manifest) generateCompose(entry.shardRoot, manifest, driver);
+		const manifest = readManifest(entry.shardRoot);
+		if (manifest) {
+			const spec = driver.createDeployment(manifest, { rconPassword: crypto.randomUUID() });
+			if (needsComposeRegeneration(composeFile)) generateCompose(entry.shardRoot, manifest, driver);
+			writeComposeEnvironment(entry.shardRoot, spec, manifest.runtime.autoRestart === true);
 		}
 
 		try {
+			if (await runtime.inspect(entry.manifest.runtime.containerName)) {
+				await runtime.updateRestartPolicy(entry.manifest.runtime.containerName, manifest?.runtime.autoRestart === true);
+			}
 			await runtime.stop(composeFile, entry.manifest.runtime.projectName, 30);
 			// Ensure data dir is writable by container before restarting
 			const dataDir = join(entry.shardRoot, 'data');
@@ -414,10 +425,17 @@ function needsComposeRegeneration(composeFile: string): boolean {
 		const rconEnabled = /(^|\n)ENABLE_RCON=true(\n|$)/.test(env);
 		const rconDisabled = /(^|\n)ENABLE_RCON=false(\n|$)/.test(env);
 		const stdinEnabled = compose.includes('stdin_open: true') && compose.includes('tty: true');
-		return isPtyTerminalEnabled() ? !stdinEnabled || !rconDisabled : stdinEnabled || !rconEnabled;
+		return !compose.includes('WORLDWEAVER_RESTART_POLICY') ||
+			(isPtyTerminalEnabled() ? !stdinEnabled || !rconDisabled : stdinEnabled || !rconEnabled);
 	} catch {
 		return true;
 	}
+}
+
+function writeComposeEnvironment(shardRoot: string, spec: ReturnType<ServerDriver['createDeployment']>, autoRestart: boolean): void {
+	const envLines = Object.entries(spec.environment).map(([k, v]) => `${k}=${v}`);
+	envLines.push(`WORLDWEAVER_RESTART_POLICY=${autoRestart ? 'unless-stopped' : 'no'}`);
+	writeTextAtomic(join(shardRoot, '.env'), envLines.join('\n') + '\n', 0o600);
 }
 
 function generateCompose(shardRoot: string, manifest: ShardManifestV1, driver: ServerDriver): void {
@@ -431,6 +449,5 @@ function generateCompose(shardRoot: string, manifest: ShardManifestV1, driver: S
 		envFilePath: join(shardRoot, '.env')
 	});
 	writeTextAtomic(join(shardRoot, 'compose.yaml'), composeYaml);
-	const envLines = Object.entries(spec.environment).map(([k, v]) => `${k}=${v}`);
-	writeTextAtomic(join(shardRoot, '.env'), envLines.join('\n') + '\n', 0o600);
+	writeComposeEnvironment(shardRoot, spec, manifest.runtime.autoRestart === true);
 }

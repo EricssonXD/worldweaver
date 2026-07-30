@@ -85,6 +85,12 @@
 		socket.on('terminal:exit', ({ exitCode }: { exitCode: number }) => {
 			logConnected = false;
 			writeTerminal(`\r\n[PROCESS EXITED: ${exitCode}]`);
+			setTimeout(() => {
+				if (terminalTransport === 'pty' && terminal) {
+					disconnectPty();
+					void connectPty();
+				}
+			}, 1000);
 		});
 		socket.on('connect_error', (error) => {
 			logConnected = false;
@@ -202,7 +208,7 @@
 
 				terminal = new Terminal({
 				convertEol: true,
-				disableStdin: terminalTransport !== 'pty',
+				disableStdin: terminalTransport !== 'pty' || runtimeState !== 'running',
 				cursorStyle: 'underline',
 				cursorBlink: true,
 				fontSize: 14,
@@ -304,6 +310,10 @@
 			</div>
 		</Card.Header>
 		<Card.Content>
+			<form method="post" action="?/setAutoRestart" class="mb-4 flex items-center gap-2 text-sm">
+				<input id="auto-restart" name="autoRestart" type="checkbox" checked={shard.autoRestart} onchange={(event) => event.currentTarget.form?.requestSubmit()} />
+				<label for="auto-restart">Auto-restart server</label>
+			</form>
 			<div class="flex gap-2">
 				{#if runtimeState === 'starting'}
 					<form method="post" action="?/cancel"><Button type="submit" variant="destructive">Force Quit</Button></form>

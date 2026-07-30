@@ -17,6 +17,7 @@ export interface ContainerRuntime {
 	streamLogs(containerName: string, signal: AbortSignal): ReadableStream<Uint8Array>;
 	execute(containerName: string, argv: string[]): Promise<CommandResult>;
 	kill(containerName: string, signal: 'SIGINT'): Promise<void>;
+	updateRestartPolicy(containerName: string, autoRestart: boolean): Promise<void>;
 	currentStats(containerName: string): Promise<CurrentStats | null>;
 	listManaged(): Promise<ContainerObservation[]>;
 }

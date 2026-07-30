@@ -141,6 +141,7 @@ async function executeCreate(
 	const envLines = Object.entries(spec.environment).map(
 		([key, value]) => `${key}=${value}`
 	);
+	envLines.push(`WORLDWEAVER_RESTART_POLICY=${updatedManifest.runtime.autoRestart === true ? 'unless-stopped' : 'no'}`);
 	writeTextAtomic(join(shardRoot, '.env'), envLines.join('\n') + '\n', 0o600);
 
 	// Stage: validate compose

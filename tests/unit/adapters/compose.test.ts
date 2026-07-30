@@ -95,6 +95,11 @@ describe('renderCompose', () => {
 		expect(legacyYaml).toContain('tty: false');
 	});
 
+	it('uses the restart policy from the generated environment', () => {
+		const yaml = renderCompose({ manifest: validManifest, spec: validSpec, workspacePath: '/tmp', dataPath: '/tmp/data', envFilePath: '/tmp/.env' });
+		expect(yaml).toContain('restart: ${WORLDWEAVER_RESTART_POLICY:-no}');
+	});
+
 	it('produces deterministic YAML output', () => {
 		const yaml = renderCompose({
 			manifest: validManifest,

@@ -10,6 +10,7 @@ import {
 	makeLogsArgs,
 	makeExecArgs,
 	makeKillArgs,
+	makeUpdateRestartArgs,
 	makeStatsArgs,
 	makeListManagedArgs,
 	parseInspectOutput,
@@ -110,6 +111,13 @@ describe('Docker CLI argument construction', () => {
 			expect(makeKillArgs('ww-abc-123', 'SIGINT')).toEqual([
 				'kill', '--signal', 'SIGINT', 'ww-abc-123'
 			]);
+		});
+	});
+
+	describe('makeUpdateRestartArgs', () => {
+		it('builds docker update restart policy args', () => {
+			expect(makeUpdateRestartArgs('ww-abc-123', false)).toEqual(['update', '--restart=no', 'ww-abc-123']);
+			expect(makeUpdateRestartArgs('ww-abc-123', true)).toEqual(['update', '--restart=unless-stopped', 'ww-abc-123']);
 		});
 	});
 

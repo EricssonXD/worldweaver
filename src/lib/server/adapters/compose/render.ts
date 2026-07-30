@@ -37,7 +37,7 @@ services:
   "${manifest.slug}":
     image: ${spec.image}
     container_name: ${runtime.containerName}
-    restart: unless-stopped
+    restart: \${WORLDWEAVER_RESTART_POLICY:-no}
     init: true
     env_file: ${envFile}
     volumes:

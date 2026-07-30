@@ -44,6 +44,10 @@ export function makeKillArgs(containerName: string, signal: 'SIGINT'): string[] 
 	return ['kill', '--signal', signal, containerName];
 }
 
+export function makeUpdateRestartArgs(containerName: string, autoRestart: boolean): string[] {
+	return ['update', `--restart=${autoRestart ? 'unless-stopped' : 'no'}`, containerName];
+}
+
 export function makeStatsArgs(containerName: string): string[] {
 	return ['stats', '--no-stream', '--format', '{{json .}}', containerName];
 }
@@ -327,6 +331,22 @@ export class DockerCliRuntime implements ContainerRuntime {
 				'DOCKER_COMMAND_FAILED',
 				`Docker kill failed: ${result.stderr || result.stdout}`,
 				{ containerName, signal, exitCode: result.exitCode }
+			);
+		}
+	}
+
+	async updateRestartPolicy(containerName: string, autoRestart: boolean): Promise<void> {
+		const result = await runProcess({
+			executable: this.dockerExecutable,
+			args: makeUpdateRestartArgs(containerName, autoRestart),
+			timeoutMs: 30_000
+		});
+
+		if (result.exitCode !== 0) {
+			throw new WorldweaverError(
+				'DOCKER_COMMAND_FAILED',
+				`Docker restart policy update failed: ${result.stderr || result.stdout}`,
+				{ containerName, autoRestart, exitCode: result.exitCode }
 			);
 		}
 	}

@@ -24,6 +24,7 @@ export interface ShardResources {
 export interface ShardRuntime {
 	projectName: string;
 	containerName: string;
+	autoRestart?: boolean;
 	image: string;
 	resources: ShardResources;
 	ports: PortMapping[];
