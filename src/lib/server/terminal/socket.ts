@@ -1,7 +1,7 @@
 import { Server, type Socket } from 'socket.io';
-import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import type { IncomingMessage, Server as NodeHttpServer } from 'node:http';
+import { request as httpRequest, type IncomingMessage, type Server as NodeHttpServer } from 'node:http';
+import type { Duplex } from 'node:stream';
 import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
 import { getSession } from '$lib/server/adapters/persistence/session-store';
 import { resolveRoot } from '$lib/server/adapters/filesystem/root';
@@ -11,6 +11,7 @@ const SOCKET_PATH = '/socket.io/';
 const HISTORY_LIMIT = 256_000;
 
 const ORPHAN_TIMEOUT_MS = 30_000;
+const DOCKER_SOCKET_PATH = process.env.DOCKER_SOCKET_PATH ?? '/var/run/docker.sock';
 
 interface TerminalProcess {
 	write(data: string): void;
@@ -93,19 +94,42 @@ function removeClient(shardId: string, socket: Socket): void {
 	}, ORPHAN_TIMEOUT_MS);
 }
 
-function createSession(shardId: string, containerName: string, cols: number, rows: number): Promise<TerminalSession> {
-	const child = spawn('docker', ['attach', '--sig-proxy=false', containerName], {
-		stdio: ['pipe', 'pipe', 'pipe']
+function attachDockerContainer(containerName: string): Promise<Duplex> {
+	return new Promise((resolve, reject) => {
+		const request = httpRequest({
+			socketPath: DOCKER_SOCKET_PATH,
+			method: 'POST',
+			path: `/containers/${encodeURIComponent(containerName)}/attach?stream=1&stdout=1&stderr=1&stdin=1`,
+			headers: { Connection: 'Upgrade', Upgrade: 'tcp' }
+		}, (response) => {
+			response.resume();
+			reject(new Error(`Docker attach failed (${response.statusCode ?? 'unknown'})`));
+		});
+		request.once('upgrade', (_response, socket) => resolve(socket));
+		request.once('error', reject);
+		request.end();
 	});
+}
+
+function resizeDockerContainer(containerName: string, cols: number, rows: number): void {
+	const request = httpRequest({
+		socketPath: DOCKER_SOCKET_PATH,
+		method: 'POST',
+		path: `/containers/${encodeURIComponent(containerName)}/resize?w=${cols}&h=${rows}`
+	}, (response) => response.resume());
+	request.on('error', () => {});
+	request.end();
+}
+
+async function createSession(shardId: string, containerName: string, cols: number, rows: number): Promise<TerminalSession> {
+	// Docker's hijacked attach stream is the PTY; unlike `docker attach`, it does not require the server process itself to have a TTY.
+	const stream = await attachDockerContainer(containerName);
 	const process: TerminalProcess = {
-		write: (data) => child.stdin.write(data),
-		resize: () => {},
-		kill: () => child.kill(),
-		onData: (callback) => {
-			child.stdout.on('data', (data) => callback(data.toString()));
-			child.stderr.on('data', (data) => callback(data.toString()));
-		},
-		onExit: (callback) => child.on('exit', (exitCode, signal) => callback({ exitCode: exitCode ?? -1, signal: signal ?? undefined }))
+		write: (data) => stream.write(data),
+		resize: (width, height) => resizeDockerContainer(containerName, width, height),
+		kill: () => stream.destroy(),
+		onData: (callback) => stream.on('data', (data) => callback(data.toString())),
+		onExit: (callback) => stream.once('close', () => callback({ exitCode: 0 }))
 	};
 	const session: TerminalSession = { pty: process, clients: new Set(), history: '' };
 
@@ -113,7 +137,7 @@ function createSession(shardId: string, containerName: string, cols: number, row
 		appendHistory(session, data);
 		for (const client of session.clients) client.emit('terminal:output', data);
 	});
-	child.on('error', (error) => {
+	stream.on('error', (error) => {
 		for (const client of session.clients) client.emit('terminal:error', error.message);
 	});
 	process.onExit(({ exitCode, signal }) => {
@@ -122,7 +146,8 @@ function createSession(shardId: string, containerName: string, cols: number, row
 	});
 
 	sessions.set(shardId, session);
-	return Promise.resolve(session);
+	process.resize(cols, rows);
+	return session;
 }
 
 async function getOrCreateSession(shardId: string, containerName: string, cols: number, rows: number): Promise<TerminalSession> {

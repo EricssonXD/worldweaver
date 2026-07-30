@@ -59,6 +59,6 @@ ${labels}
       - SETGID
     network_mode: bridge
     stdin_open: ${isPtyTerminalEnabled()}
-    tty: false
+    tty: ${isPtyTerminalEnabled()}
 `;
 }

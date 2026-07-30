@@ -217,6 +217,7 @@
 			terminal.loadAddon(unicodeAddon);
 			terminal.unicode.activeVersion = '11';
 			terminal.open(terminalContainer);
+			if (terminalTransport === 'pty') terminal.focus();
 
 			try {
 				if (document.createElement('canvas').getContext('webgl2')) {
@@ -320,7 +321,9 @@
 				<div>
 					<Card.Title>Console</Card.Title>
 					<Card.Description>
-						{terminalTransport === 'pty' ? 'Interactive PTY console and commands' : 'Live server output and RCON commands'}
+						{terminalTransport === 'pty'
+							? 'Type directly in the console for Tab autocomplete, or use the command box below'
+							: 'Live server output and RCON commands'}
 					</Card.Description>
 				</div>
 				<div class="flex items-center gap-2 text-xs text-muted-foreground">
@@ -385,11 +388,14 @@
 	.terminal-container {
 		height: 28rem;
 		min-height: 20rem;
-		padding: 0.5rem;
+		box-sizing: border-box;
 	}
 
 	:global(.terminal-container .xterm) {
+		width: 100%;
 		height: 100%;
+		box-sizing: border-box;
+		padding: 0.5rem;
 	}
 
 	.terminal-actions {

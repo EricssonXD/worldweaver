@@ -87,7 +87,7 @@ describe('renderCompose', () => {
 		process.env.WORLDWEAVER_TERMINAL_TRANSPORT = 'pty';
 		const ptyYaml = renderCompose({ manifest: validManifest, spec: validSpec, workspacePath: '/tmp', dataPath: '/tmp/data', envFilePath: '/tmp/.env' });
 		expect(ptyYaml).toContain('stdin_open: true');
-		expect(ptyYaml).toContain('tty: false');
+		expect(ptyYaml).toContain('tty: true');
 
 		process.env.WORLDWEAVER_TERMINAL_TRANSPORT = 'legacy';
 		const legacyYaml = renderCompose({ manifest: validManifest, spec: validSpec, workspacePath: '/tmp', dataPath: '/tmp/data', envFilePath: '/tmp/.env' });

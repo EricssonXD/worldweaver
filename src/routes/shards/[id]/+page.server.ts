@@ -398,7 +398,7 @@ function needsComposeRegeneration(composeFile: string): boolean {
 		const env = existsSync(envFile) ? readFileSync(envFile, 'utf8') : '';
 		const rconEnabled = /(^|\n)ENABLE_RCON=true(\n|$)/.test(env);
 		const rconDisabled = /(^|\n)ENABLE_RCON=false(\n|$)/.test(env);
-		const stdinEnabled = compose.includes('stdin_open: true') && compose.includes('tty: false');
+		const stdinEnabled = compose.includes('stdin_open: true') && compose.includes('tty: true');
 		return isPtyTerminalEnabled() ? !stdinEnabled || !rconDisabled : stdinEnabled || !rconEnabled;
 	} catch {
 		return true;
