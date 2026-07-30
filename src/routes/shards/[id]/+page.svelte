@@ -317,7 +317,7 @@
 				<div>
 					<Card.Title>Console</Card.Title>
 					<Card.Description>
-						{terminalTransport === 'pty' ? 'Interactive PTY console and RCON commands' : 'Live server output and RCON commands'}
+						{terminalTransport === 'pty' ? 'Interactive PTY console and commands' : 'Live server output and RCON commands'}
 					</Card.Description>
 				</div>
 				<div class="flex items-center gap-2 text-xs text-muted-foreground">
@@ -343,8 +343,7 @@
 				</div>
 			</div>
 
-			{#if terminalTransport === 'legacy'}
-				<form method="post" action="?/command" use:enhance={submitCommand} class="command-input">
+			<form method="post" action="?/command" use:enhance={submitCommand} class="command-input">
 					{#if commandHistory.length}
 						<div class="history" aria-label="Command history">
 							{#each commandHistory as command}
@@ -366,8 +365,7 @@
 							{commandBusy ? 'Sending...' : 'Send'}
 						</Button>
 					</div>
-				</form>
-			{/if}
+			</form>
 		</Card.Content>
 	</Card.Root>
 </div>

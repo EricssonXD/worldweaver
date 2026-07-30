@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'bun:test';
+import { afterEach, describe, it, expect } from 'bun:test';
 import { renderCompose } from '../../../src/lib/server/adapters/compose/render';
 import { validateDeploymentSpec } from '../../../src/lib/server/adapters/compose/policy';
 import type { ShardDeploymentSpec } from '../../../src/lib/server/core/deployment';
@@ -30,6 +30,13 @@ const validManifest: ShardManifestV1 = {
 		motd: 'Welcome'
 	}
 };
+
+const originalTransport = process.env.WORLDWEAVER_TERMINAL_TRANSPORT;
+
+afterEach(() => {
+	if (originalTransport === undefined) delete process.env.WORLDWEAVER_TERMINAL_TRANSPORT;
+	else process.env.WORLDWEAVER_TERMINAL_TRANSPORT = originalTransport;
+});
 
 const validSpec: ShardDeploymentSpec = {
 	image: 'itzg/minecraft-server:latest',
@@ -76,6 +83,18 @@ describe('validateDeploymentSpec', () => {
 });
 
 describe('renderCompose', () => {
+	it('enables stdin and tty only in PTY mode', () => {
+		process.env.WORLDWEAVER_TERMINAL_TRANSPORT = 'pty';
+		const ptyYaml = renderCompose({ manifest: validManifest, spec: validSpec, workspacePath: '/tmp', dataPath: '/tmp/data', envFilePath: '/tmp/.env' });
+		expect(ptyYaml).toContain('stdin_open: true');
+		expect(ptyYaml).toContain('tty: true');
+
+		process.env.WORLDWEAVER_TERMINAL_TRANSPORT = 'legacy';
+		const legacyYaml = renderCompose({ manifest: validManifest, spec: validSpec, workspacePath: '/tmp', dataPath: '/tmp/data', envFilePath: '/tmp/.env' });
+		expect(legacyYaml).toContain('stdin_open: false');
+		expect(legacyYaml).toContain('tty: false');
+	});
+
 	it('produces deterministic YAML output', () => {
 		const yaml = renderCompose({
 			manifest: validManifest,

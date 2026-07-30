@@ -11,6 +11,7 @@ import type { DerivedRuntimeState } from '$lib/server/core/runtime-state';
 import type { ShardManifestV1 } from '$lib/server/core/shard';
 import type { ServerDriver } from '$lib/server/contracts/server-driver';
 import { getTerminalTransport, isPtyTerminalEnabled } from '$lib/server/terminal/config';
+import { dispatchTerminalCommand } from '$lib/server/terminal/command';
 import { sendTerminalInput } from '$lib/server/terminal/socket';
 import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
 import {
@@ -261,10 +262,6 @@ export const actions = {
 	},
 
 	command: async ({ params, request }) => {
-		if (isPtyTerminalEnabled()) {
-			return fail(409, { message: 'PTY terminal is active; use the terminal directly' });
-		}
-
 		const data = await request.formData();
 		const command = data.get('command') as string;
 		if (!command || command.length > 256) {
@@ -276,13 +273,21 @@ export const actions = {
 		const entry = scan.valid.find(e => e.manifest.id === params.id);
 		if (!entry) return fail(404, { message: 'Shard not found' });
 
-		const runtime = new DockerCliRuntime();
-
 		try {
-			const result = await runtime.execute(entry.manifest.runtime.containerName, ['rcon-cli', command]);
+			const result = await dispatchTerminalCommand(
+				getTerminalTransport(),
+				command,
+				(input) => sendTerminalInput(entry.manifest.id, input),
+				async () => {
+					const runtime = new DockerCliRuntime();
+					return runtime.execute(entry.manifest.runtime.containerName, ['rcon-cli', command]);
+				}
+			);
+			if (!result.accepted) return fail(409, { message: 'PTY terminal is not connected' });
+
 			const db = getDatabaseSync(root);
 			writeAuditEvent(db, 'shard.command', entry.manifest.slug, { shardId: entry.manifest.id, command });
-			return { success: true, output: result.stdout || result.stderr };
+			return { success: true, output: result.output };
 		} catch (err) {
 			return fail(500, { message: err instanceof Error ? err.message : 'Command failed' });
 		}

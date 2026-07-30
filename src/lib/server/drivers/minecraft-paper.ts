@@ -7,6 +7,7 @@ import type { ContainerRuntime } from '$lib/server/contracts/container-runtime';
 import type { ShardManifestV1 } from '$lib/server/core/shard';
 import type { ShardDeploymentSpec, ShardSecrets } from '$lib/server/core/deployment';
 import { WorldweaverError } from '$lib/server/core/errors';
+import { isPtyTerminalEnabled } from '$lib/server/terminal/config';
 import {
 	validateSlug,
 	validateDisplayName,
@@ -152,8 +153,12 @@ export class PaperDriver implements ServerDriver<PaperCreateInput> {
 				EULA: 'TRUE',
 				TYPE: 'PAPER',
 				VERSION: mcVersion,
-				ENABLE_RCON: 'true',
-				RCON_PASSWORD: secrets.rconPassword ?? crypto.randomUUID(),
+				...(isPtyTerminalEnabled()
+					? {}
+					: {
+						ENABLE_RCON: 'true',
+						RCON_PASSWORD: secrets.rconPassword ?? crypto.randomUUID()
+					}),
 				// Skip chown on bind mount — we ensure the dir is 777 on the host
 				FORCE_WORLD_OWNERSHIP: 'FALSE',
 				...(onlineMode ? { ONLINE_MODE: 'TRUE' } : { ONLINE_MODE: 'FALSE' }),

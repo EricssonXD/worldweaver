@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'bun:test';
+import { afterEach, describe, it, expect } from 'bun:test';
 import { PaperDriver } from '../../../src/lib/server/drivers/minecraft-paper';
 import { WorldweaverError } from '../../../src/lib/server/core/errors';
 import type { CreateShardContext } from '../../../src/lib/server/contracts/server-driver';
@@ -7,6 +7,12 @@ const driver = new PaperDriver();
 const context: CreateShardContext = {
 	shardRoot: '/srv/worldweaver/shards/minecraft/my-world'
 };
+const originalTransport = process.env.WORLDWEAVER_TERMINAL_TRANSPORT;
+
+afterEach(() => {
+	if (originalTransport === undefined) delete process.env.WORLDWEAVER_TERMINAL_TRANSPORT;
+	else process.env.WORLDWEAVER_TERMINAL_TRANSPORT = originalTransport;
+});
 
 describe('PaperDriver.parseCreateInput', () => {
 	it('accepts valid input', () => {
@@ -154,7 +160,17 @@ describe('PaperDriver.createManifest', () => {
 });
 
 describe('PaperDriver.createDeployment', () => {
+	it('omits RCON environment in PTY mode', () => {
+		process.env.WORLDWEAVER_TERMINAL_TRANSPORT = 'pty';
+		const input = driver.parseCreateInput({ displayName: 'My World', slug: 'my-world', minecraftVersion: '1.21.1' });
+		const spec = driver.createDeployment(driver.createManifest(input, context), { rconPassword: 'test-rcon-pw' });
+
+		expect(spec.environment.ENABLE_RCON).toBeUndefined();
+		expect(spec.environment.RCON_PASSWORD).toBeUndefined();
+	});
+
 	it('produces a valid deployment spec', () => {
+		process.env.WORLDWEAVER_TERMINAL_TRANSPORT = 'legacy';
 		const input = driver.parseCreateInput({
 			displayName: 'My World',
 			slug: 'my-world',
