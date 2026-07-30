@@ -1,0 +1,28 @@
+# Standalone dev composition — does NOT inherit from compose.yaml
+# Usage: docker compose -f compose.dev.yaml up
+
+name: worldweaver-dev
+
+services:
+  worldweaver:
+    build:
+      dockerfile: Dockerfile.dev
+    image: worldweaver:dev
+    container_name: worldweaver-dev
+    command: >
+      sh -c "bun install --frozen-lockfile && NODE_ENV=development bun run dev --host"
+    environment:
+      HOST: 0.0.0.0
+      PORT: 3000
+      ORIGIN: "http://localhost:25555"
+      WORLDWEAVER_ROOT: /srv/worldweaver
+    ports:
+      - "${WORLDWEAVER_BIND:-127.0.0.1}:25555:5173"
+    volumes:
+      - .:/app
+      - /app/node_modules
+      - /srv/worldweaver:/srv/worldweaver
+      - /var/run/docker.sock:/var/run/docker.sock
+    working_dir: /app
+    init: true
+    restart: "no"

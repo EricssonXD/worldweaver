@@ -1,20 +1,38 @@
 import { DriverRegistry } from './drivers/registry';
 import { PaperDriver } from './drivers/minecraft-paper';
+import { DockerCliRuntime } from './adapters/runtime/docker-cli';
+import { createOperationWorker, type OperationWorker } from './operations/worker';
+import { createCreateShardHandler } from './operations/handlers/create-shard';
+import { createDeleteShardHandler } from './operations/handlers/delete-shard';
+import type { Database } from 'bun:sqlite';
+import type { OperationKind } from './core/operation';
+import type { OperationHandler } from './operations/worker';
 
 export interface AppServices {
 	drivers: DriverRegistry;
+	worker: OperationWorker;
 }
 
 let services: AppServices | null = null;
 
-export function createAppServices(): AppServices {
+export function createAppServices(db: Database, root: string): AppServices {
 	if (services) return services;
 
 	const driverRegistry = new DriverRegistry();
 	driverRegistry.register(new PaperDriver());
 
+	const runtime = new DockerCliRuntime();
+
+	const handlers = new Map<OperationKind, OperationHandler>();
+	handlers.set('CREATE_SHARD', createCreateShardHandler(root, driverRegistry, runtime));
+	handlers.set('DELETE_SHARD', createDeleteShardHandler(root, runtime));
+
+	const worker = createOperationWorker({ db, handlers });
+	worker.start();
+
 	services = {
-		drivers: driverRegistry
+		drivers: driverRegistry,
+		worker
 	};
 
 	return services;
@@ -22,7 +40,7 @@ export function createAppServices(): AppServices {
 
 export function getAppServices(): AppServices {
 	if (!services) {
-		return createAppServices();
+		throw new Error('App services not initialized. Call createAppServices(db, root) first.');
 	}
 	return services;
 }

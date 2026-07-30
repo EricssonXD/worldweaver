@@ -1293,12 +1293,12 @@ services:
     init: true
 
     ports:
-      - "${WORLDWEAVER_BIND:-127.0.0.1}:8080:3000"
+      - "${WORLDWEAVER_BIND:-127.0.0.1}:25555:3000"
 
     environment:
       HOST: 0.0.0.0
       PORT: 3000
-      ORIGIN: "${WORLDWEAVER_ORIGIN:-http://localhost:8080}"
+      ORIGIN: "${WORLDWEAVER_ORIGIN:-http://localhost:25555}"
       TZ: "${TZ:-UTC}"
       WORLDWEAVER_ROOT: /srv/worldweaver
 

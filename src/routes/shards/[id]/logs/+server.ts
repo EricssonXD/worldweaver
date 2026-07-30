@@ -13,6 +13,27 @@ export async function GET({ params, request }) {
 	}
 
 	const runtime = new DockerCliRuntime();
+
+	// Check container exists before streaming logs
+	const observation = await runtime.inspect(entry.manifest.runtime.containerName);
+	if (!observation) {
+		const stream = new ReadableStream({
+			start(controller) {
+				const encoder = new TextEncoder();
+				controller.enqueue(encoder.encode('event: error\ndata: Container not running\n\n'));
+				controller.close();
+			}
+		});
+		return new Response(stream, {
+			status: 200,
+			headers: {
+				'Content-Type': 'text/event-stream',
+				'Cache-Control': 'no-cache',
+				'Connection': 'keep-alive'
+			}
+		});
+	}
+
 	const abortController = new AbortController();
 
 	// Clean up on client disconnect

@@ -57,7 +57,7 @@ export function createOperationWorker(options: OperationWorkerOptions): Operatio
 
 		// Claim the next queued operation
 		const queued = db
-			.query("SELECT * FROM operations WHERE status = 'queued' ORDER BY created_at ASC LIMIT 1")
+			.query("SELECT id, kind, shard_id AS shardId, shard_type AS shardType, shard_slug AS shardSlug, status, stage, message, details_json AS detailsJson, error_code AS errorCode, created_at AS createdAt, started_at AS startedAt, finished_at AS finishedAt FROM operations WHERE status = 'queued' ORDER BY created_at ASC LIMIT 1")
 			.get() as OperationRecord | null;
 
 		if (!queued) return;
@@ -74,7 +74,7 @@ export function createOperationWorker(options: OperationWorkerOptions): Operatio
 
 		// Refresh to get the claimed record
 		const claimed = db
-			.query('SELECT * FROM operations WHERE id = ?')
+			.query('SELECT id, kind, shard_id AS shardId, shard_type AS shardType, shard_slug AS shardSlug, status, stage, message, details_json AS detailsJson, error_code AS errorCode, created_at AS createdAt, started_at AS startedAt, finished_at AS finishedAt FROM operations WHERE id = ?')
 			.get(queued.id) as OperationRecord | null;
 
 		if (!claimed) return;

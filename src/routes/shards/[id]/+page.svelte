@@ -252,8 +252,11 @@
 				terminal.onResize(({ cols, rows }) => terminalSocket?.emit('terminal:resize', { cols, rows }));
 			}
 			terminalReady = true;
-			if (terminalTransport === 'pty') await connectPty();
-			else connectLogs();
+			// Only connect terminal/logs when the container is actually running
+			if (runtimeState === 'running') {
+				if (terminalTransport === 'pty') await connectPty();
+				else connectLogs();
+			}
 			} catch (error) {
 				terminalError = error instanceof Error ? error.message : String(error);
 				console.error('Terminal initialization failed', error);
@@ -400,6 +403,26 @@
 							{commandBusy ? 'Sending...' : 'Send'}
 						</Button>
 					</div>
+			</form>
+		</Card.Content>
+	</Card.Root>
+
+	<Card.Root class="border-destructive">
+		<Card.Header>
+			<Card.Title>Danger Zone</Card.Title>
+			<Card.Description>Permanently delete this shard and move its files to trash</Card.Description>
+		</Card.Header>
+		<Card.Content>
+			<form method="post" action="?/delete" class="flex items-end gap-3">
+				<div class="flex-1">
+					<label for="confirmSlug" class="text-sm font-medium mb-1 block">
+						Type <code class="text-destructive font-bold">{shard.slug}</code> to confirm
+					</label>
+					<Input id="confirmSlug" name="confirmSlug" placeholder={shard.slug} required />
+				</div>
+				<Button type="submit" variant="destructive" disabled={runtimeState === 'starting'}>
+					Delete Shard
+				</Button>
 			</form>
 		</Card.Content>
 	</Card.Root>

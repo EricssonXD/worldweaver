@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import { getDatabase } from '$lib/server/adapters/persistence/database';
 import { resolveRoot, ensureDirectories } from '$lib/server/adapters/filesystem/root';
+import { createAppServices } from '$lib/server/composition';
 
 let initialized = false;
 
@@ -13,6 +14,9 @@ export function initialize(): void {
 
 	const db = getDatabase(root);
 	runEmbeddedMigrations(db);
+
+	// Start background operation worker
+	createAppServices(db, root);
 }
 
 function runEmbeddedMigrations(db: Database): void {

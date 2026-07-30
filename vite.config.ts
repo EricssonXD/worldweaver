@@ -41,6 +41,17 @@ export default defineConfig({
 		sveltekit(),
 		exposeWebsocketHook()
 	],
+	server: {
+		watch: {
+			// Ignore SvelteKit output and build artifacts to prevent rebuild loops
+			ignored: ['**/.svelte-kit/**', '**/build/**']
+		},
+		hmr: {
+			// Use explicit host for Docker — HMR WebSocket connects from browser to
+			// the Docker-mapped port, but the server is on PORT internally
+			port: Number(process.env.PORT) || 3000
+		}
+	},
 	ssr: {
 		external: ['bun:sqlite', 'bun:ffi'],
 		noExternal: ['@socket.io/bun-engine']

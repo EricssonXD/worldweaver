@@ -287,6 +287,29 @@ export const actions = {
 		redirect(303, `/shards/${params.id}`);
 	},
 
+	delete: async ({ params, request }) => {
+		const data = await request.formData();
+		const confirmSlug = data.get('confirmSlug') as string;
+
+		const root = resolveRoot();
+		const scan = scanManifests(root);
+		const entry = scan.valid.find(e => e.manifest.id === params.id);
+		if (!entry) return fail(404, { message: 'Shard not found' });
+
+		if (confirmSlug !== entry.manifest.slug) {
+			return fail(400, { message: 'Type the shard slug exactly to confirm deletion' });
+		}
+
+		const db = getDatabaseSync(root);
+		const operationId = crypto.randomUUID();
+		createOperation(db, operationId, 'DELETE_SHARD', entry.manifest.id, entry.manifest.driver, entry.manifest.slug);
+		writeAuditEvent(db, 'shard.deleted_to_trash.requested', entry.manifest.slug, {
+			shardId: entry.manifest.id
+		});
+
+		redirect(303, `/shards`);
+	},
+
 	command: async ({ params, request }) => {
 		const data = await request.formData();
 		const command = data.get('command') as string;
