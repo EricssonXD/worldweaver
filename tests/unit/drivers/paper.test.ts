@@ -165,7 +165,7 @@ describe('PaperDriver.createDeployment', () => {
 		const input = driver.parseCreateInput({ displayName: 'My World', slug: 'my-world', minecraftVersion: '1.21.1' });
 		const spec = driver.createDeployment(driver.createManifest(input, context), { rconPassword: 'test-rcon-pw' });
 
-		expect(spec.environment.ENABLE_RCON).toBeUndefined();
+		expect(spec.environment.ENABLE_RCON).toBe('false');
 		expect(spec.environment.RCON_PASSWORD).toBeUndefined();
 	});
 

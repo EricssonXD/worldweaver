@@ -1,5 +1,5 @@
 import { Server, type Socket } from 'socket.io';
-import type { IPty } from 'bun-pty';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
 import { getSession } from '$lib/server/adapters/persistence/session-store';
@@ -11,8 +11,16 @@ const HISTORY_LIMIT = 256_000;
 
 const ORPHAN_TIMEOUT_MS = 30_000;
 
+interface TerminalProcess {
+	write(data: string): void;
+	resize(cols: number, rows: number): void;
+	kill(): void;
+	onData(callback: (data: string) => void): void;
+	onExit(callback: (event: { exitCode: number; signal?: string }) => void): void;
+}
+
 interface TerminalSession {
-	pty: IPty;
+	pty: TerminalProcess;
 	clients: Set<Socket>;
 	history: string;
 	orphanTimer?: ReturnType<typeof setTimeout>;
@@ -71,26 +79,57 @@ function removeClient(shardId: string, socket: Socket): void {
 	}, ORPHAN_TIMEOUT_MS);
 }
 
-async function createSession(shardId: string, containerName: string, cols: number, rows: number): Promise<TerminalSession> {
-	const { spawn } = await import(/* @vite-ignore */ 'bun-pty');
-	const pty = spawn('docker', ['attach', '--sig-proxy=false', containerName], {
-		name: 'xterm-256color',
-		cols,
-		rows
+function createSession(shardId: string, containerName: string, cols: number, rows: number): Promise<TerminalSession> {
+	const child = spawn('docker', ['attach', '--sig-proxy=false', containerName], {
+		stdio: ['pipe', 'pipe', 'pipe']
 	});
-	const session: TerminalSession = { pty, clients: new Set(), history: '' };
+	const process: TerminalProcess = {
+		write: (data) => child.stdin.write(data),
+		resize: () => {},
+		kill: () => child.kill(),
+		onData: (callback) => {
+			child.stdout.on('data', (data) => callback(data.toString()));
+			child.stderr.on('data', (data) => callback(data.toString()));
+		},
+		onExit: (callback) => child.on('exit', (exitCode, signal) => callback({ exitCode: exitCode ?? -1, signal: signal ?? undefined }))
+	};
+	const session: TerminalSession = { pty: process, clients: new Set(), history: '' };
 
-	pty.onData((data) => {
+	process.onData((data) => {
 		appendHistory(session, data);
 		for (const client of session.clients) client.emit('terminal:output', data);
 	});
-	pty.onExit(({ exitCode, signal }) => {
+	child.on('error', (error) => {
+		for (const client of session.clients) client.emit('terminal:error', error.message);
+	});
+	process.onExit(({ exitCode, signal }) => {
 		for (const client of session.clients) client.emit('terminal:exit', { exitCode, signal });
 		sessions.delete(shardId);
 	});
 
 	sessions.set(shardId, session);
-	return session;
+	return Promise.resolve(session);
+}
+
+async function getOrCreateSession(shardId: string, containerName: string, cols: number, rows: number): Promise<TerminalSession> {
+	const existing = sessions.get(shardId);
+	if (existing) return existing;
+
+	let pending = pendingSessions.get(shardId);
+	if (!pending) {
+		pending = createSession(shardId, containerName, cols, rows);
+		pendingSessions.set(shardId, pending);
+	}
+	try {
+		return await pending;
+	} finally {
+		if (pendingSessions.get(shardId) === pending) pendingSessions.delete(shardId);
+	}
+}
+
+export async function ensureTerminalSession(shardId: string, cols = 80, rows = 24): Promise<void> {
+	const entry = getShard(shardId);
+	await getOrCreateSession(shardId, entry.manifest.runtime.containerName, cols, rows);
 }
 
 async function attachSocket(socket: Socket, payload: unknown): Promise<void> {
@@ -104,19 +143,7 @@ async function attachSocket(socket: Socket, payload: unknown): Promise<void> {
 	const currentShardId = socket.data.terminalShardId as string | undefined;
 	if (currentShardId && currentShardId !== shardId) removeClient(currentShardId, socket);
 
-	let session = sessions.get(shardId);
-	if (!session) {
-		let pending = pendingSessions.get(shardId);
-		if (!pending) {
-			pending = createSession(shardId, entry.manifest.runtime.containerName, cols, rows);
-			pendingSessions.set(shardId, pending);
-		}
-		try {
-			session = await pending;
-		} finally {
-			if (pendingSessions.get(shardId) === pending) pendingSessions.delete(shardId);
-		}
-	}
+	const session = await getOrCreateSession(shardId, entry.manifest.runtime.containerName, cols, rows);
 	if (session.orphanTimer) clearTimeout(session.orphanTimer);
 	if (!session.clients.has(socket)) {
 		session.clients.add(socket);

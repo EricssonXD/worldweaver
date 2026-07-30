@@ -12,7 +12,7 @@ import type { ShardManifestV1 } from '$lib/server/core/shard';
 import type { ServerDriver } from '$lib/server/contracts/server-driver';
 import { getTerminalTransport, isPtyTerminalEnabled } from '$lib/server/terminal/config';
 import { dispatchTerminalCommand } from '$lib/server/terminal/command';
-import { sendTerminalInput } from '$lib/server/terminal/socket';
+import { ensureTerminalSession, sendTerminalInput } from '$lib/server/terminal/socket';
 import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
 import {
 	claimOperation,
@@ -274,6 +274,8 @@ export const actions = {
 		if (!entry) return fail(404, { message: 'Shard not found' });
 
 		try {
+			if (isPtyTerminalEnabled()) await ensureTerminalSession(entry.manifest.id);
+
 			const result = await dispatchTerminalCommand(
 				getTerminalTransport(),
 				command,
@@ -394,9 +396,10 @@ function needsComposeRegeneration(composeFile: string): boolean {
 		const compose = readFileSync(composeFile, 'utf8');
 		const envFile = join(dirname(composeFile), '.env');
 		const env = existsSync(envFile) ? readFileSync(envFile, 'utf8') : '';
-		const hasRcon = /(^|\n)ENABLE_RCON=true(\n|$)/.test(env);
-		const interactive = compose.includes('stdin_open: true') && compose.includes('tty: true');
-		return isPtyTerminalEnabled() ? !interactive || hasRcon : !hasRcon;
+		const rconEnabled = /(^|\n)ENABLE_RCON=true(\n|$)/.test(env);
+		const rconDisabled = /(^|\n)ENABLE_RCON=false(\n|$)/.test(env);
+		const stdinEnabled = compose.includes('stdin_open: true') && compose.includes('tty: false');
+		return isPtyTerminalEnabled() ? !stdinEnabled || !rconDisabled : stdinEnabled || !rconEnabled;
 	} catch {
 		return true;
 	}

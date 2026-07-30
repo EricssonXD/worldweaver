@@ -153,12 +153,10 @@ export class PaperDriver implements ServerDriver<PaperCreateInput> {
 				EULA: 'TRUE',
 				TYPE: 'PAPER',
 				VERSION: mcVersion,
+				ENABLE_RCON: isPtyTerminalEnabled() ? 'false' : 'true',
 				...(isPtyTerminalEnabled()
 					? {}
-					: {
-						ENABLE_RCON: 'true',
-						RCON_PASSWORD: secrets.rconPassword ?? crypto.randomUUID()
-					}),
+					: { RCON_PASSWORD: secrets.rconPassword ?? crypto.randomUUID() }),
 				// Skip chown on bind mount — we ensure the dir is 777 on the host
 				FORCE_WORLD_OWNERSHIP: 'FALSE',
 				...(onlineMode ? { ONLINE_MODE: 'TRUE' } : { ONLINE_MODE: 'FALSE' }),

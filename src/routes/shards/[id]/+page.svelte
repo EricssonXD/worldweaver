@@ -88,6 +88,9 @@
 		socket.on('connect_error', (error) => {
 			logConnected = false;
 			console.error('Terminal socket connection failed', error);
+			socket.disconnect();
+			terminalSocket = null;
+			connectLogs();
 		});
 		socket.on('disconnect', () => (logConnected = false));
 		socket.connect();

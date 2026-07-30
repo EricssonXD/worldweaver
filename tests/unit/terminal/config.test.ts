@@ -2,10 +2,13 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { getTerminalTransport, isPtyTerminalEnabled } from '../../../src/lib/server/terminal/config';
 
 const originalTransport = process.env.WORLDWEAVER_TERMINAL_TRANSPORT;
+const originalNodeEnv = process.env.NODE_ENV;
 
 afterEach(() => {
 	if (originalTransport === undefined) delete process.env.WORLDWEAVER_TERMINAL_TRANSPORT;
 	else process.env.WORLDWEAVER_TERMINAL_TRANSPORT = originalTransport;
+	if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
+	else process.env.NODE_ENV = originalNodeEnv;
 });
 
 describe('terminal transport flag', () => {
@@ -19,5 +22,11 @@ describe('terminal transport flag', () => {
 		process.env.WORLDWEAVER_TERMINAL_TRANSPORT = 'legacy';
 		expect(getTerminalTransport()).toBe('legacy');
 		expect(isPtyTerminalEnabled()).toBe(false);
+	});
+
+	it('defaults to PTY in development too', () => {
+		process.env.NODE_ENV = 'development';
+		delete process.env.WORLDWEAVER_TERMINAL_TRANSPORT;
+		expect(getTerminalTransport()).toBe('pty');
 	});
 });

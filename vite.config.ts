@@ -29,6 +29,6 @@ export default defineConfig({
 		exposeWebsocketHook()
 	],
 	ssr: {
-		external: ['bun:sqlite', 'bun-pty', 'bun:ffi']
+		external: ['bun:sqlite', 'bun:ffi']
 	}
 });
