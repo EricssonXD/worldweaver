@@ -1,67 +1,46 @@
-# ── Dev stage ──────────────────────────────────────────────────────────
-FROM oven/bun:1.3 AS dev
+# Copy Docker CLI and its Compose/Buildx plugins from the official Docker image.
+# Worldweaver uses the host daemon through docker.sock; it does not run DinD.
+FROM docker:cli AS docker-cli
 
-# Install Docker CLI and Compose plugin (same as runtime)
-RUN apt-get update -qq && \
-    apt-get install -y -qq \
-      docker.io \
-      docker-compose-v2 \
-      tar \
-      zstd \
-      ca-certificates \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/*
+# ── Build stage ───────────────────────────────────────────────────────────────
+FROM oven/bun:1.3.14 AS build
 
 WORKDIR /app
 
-# Install all deps (dev + prod) on first build; compose mounts source for hot-reload
 COPY bun.lock package.json ./
 RUN bun install --frozen-lockfile
 
-ENV NODE_ENV=development
-EXPOSE 3000
-CMD ["bun", "run", "dev", "--host"]
-
-# ── Build stage ────────────────────────────────────────────────────────
-FROM oven/bun:1.3 AS build
-
-WORKDIR /app
-
-# Cache deps
-COPY bun.lock package.json ./
-RUN bun install --frozen-lockfile
-
-# Build
 COPY . .
 RUN bun run build
 
-# ── Runtime stage (production) ─────────────────────────────────────────
-FROM oven/bun:1.3
+# ── Runtime stage ─────────────────────────────────────────────────────────────
+FROM oven/bun:1.3.14 AS runtime
 
-# Install Docker CLI and Compose plugin
-RUN apt-get update -qq && \
-    apt-get install -y -qq \
-      docker.io \
-      docker-compose-v2 \
+COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker-cli /usr/local/libexec/docker/cli-plugins /usr/local/libexec/docker/cli-plugins
+
+RUN apt-get update -qq \
+    && apt-get install -y -qq --no-install-recommends \
+      ca-certificates \
       tar \
       zstd \
-      ca-certificates \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && docker --version \
+    && docker compose version
 
 WORKDIR /app
 
-# Production dependencies only
 COPY bun.lock package.json ./
 RUN bun install --frozen-lockfile --production
 
-# Built application
 COPY --from=build /app/build ./build
-
-# Migrations (for reference)
 COPY --from=build /app/migrations ./migrations
+
+ENV NODE_ENV=production
+ENV HOME=/tmp
+ENV HOST=0.0.0.0
+ENV PORT=3000
 
 EXPOSE 3000
 
-ENV NODE_ENV=production
 CMD ["bun", "./build/index.js"]

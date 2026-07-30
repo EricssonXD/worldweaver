@@ -1,38 +1,109 @@
 name: worldweaver
 
 services:
+  # Repairs the shared host tree before Worldweaver starts. This also fixes
+  # directories previously created as root:root.
+  worldweaver-permissions:
+    image: alpine:3.22
+    container_name: worldweaver-permissions
+    user: "0:0"
+    restart: "no"
+    environment:
+      WORLDWEAVER_UID: "${WORLDWEAVER_UID:-1000}"
+      WORLDWEAVER_GID: "${WORLDWEAVER_GID:-1000}"
+    volumes:
+      - type: bind
+        source: "${WORLDWEAVER_HOST_ROOT:-/srv/worldweaver}"
+        target: /srv/worldweaver
+        bind:
+          create_host_path: true
+    command:
+      - sh
+      - -euc
+      - |
+        root=/srv/worldweaver
+        uid="$${WORLDWEAVER_UID}"
+        gid="$${WORLDWEAVER_GID}"
+
+        mkdir -p \
+          "$${root}/servers" \
+          "$${root}/backups" \
+          "$${root}/templates" \
+          "$${root}/state"
+
+        chown -R "$${uid}:$${gid}" "$${root}"
+        chmod -R u+rwX,g+rwX,o-rwx "$${root}"
+        find "$${root}" -type d -exec chmod g+s {} +
+
+        printf 'Prepared %s for uid=%s gid=%s\n' "$${root}" "$${uid}" "$${gid}"
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+    security_opt:
+      - no-new-privileges:true
+
   worldweaver:
     build:
       context: .
-    image: ghcr.io/OWNER/worldweaver:0.1.0
+      dockerfile: Dockerfile
+      target: runtime
+    image: "${WORLDWEAVER_IMAGE:-worldweaver:0.1.0}"
     container_name: worldweaver
     restart: unless-stopped
     init: true
+
+    depends_on:
+      worldweaver-permissions:
+        condition: service_completed_successfully
+
+    # Run as the same UID/GID as the host user and child game servers. New
+    # server directories are therefore writable from the host and by children.
+    user: "${WORLDWEAVER_UID:-1000}:${WORLDWEAVER_GID:-1000}"
+
+    # Grants the non-root manager access to the host Docker socket. setup.sh
+    # detects the correct host socket GID and writes it to .env.
+    group_add:
+      - "${DOCKER_GID:-998}"
+
+    command:
+      - sh
+      - -c
+      - |
+        umask 0002
+        exec bun ./build/index.js
 
     ports:
       - "${WORLDWEAVER_BIND:-127.0.0.1}:25555:3000"
 
     environment:
+      HOME: /tmp
       HOST: 0.0.0.0
-      PORT: 3000
+      PORT: "3000"
       ORIGIN: "${WORLDWEAVER_ORIGIN:-http://localhost:25555}"
       TZ: "${TZ:-UTC}"
       WORLDWEAVER_ROOT: /srv/worldweaver
+      WORLDWEAVER_UID: "${WORLDWEAVER_UID:-1000}"
+      WORLDWEAVER_GID: "${WORLDWEAVER_GID:-1000}"
 
     volumes:
-      - /srv/worldweaver:/srv/worldweaver
+      # The source path is an absolute host path. Keep the same target path so
+      # generated child Compose files contain host-valid bind-mount paths.
+      - type: bind
+        source: "${WORLDWEAVER_HOST_ROOT:-/srv/worldweaver}"
+        target: /srv/worldweaver
+        bind:
+          create_host_path: true
       - /var/run/docker.sock:/var/run/docker.sock
 
     read_only: true
     tmpfs:
       - /tmp:size=256m,mode=1777
-      - /app/node_modules:size=64m,mode=1777
 
     cap_drop:
       - ALL
-    cap_add:
-      - SETUID
-      - SETGID
 
     security_opt:
       - no-new-privileges:true

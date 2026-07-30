@@ -1,28 +1,108 @@
-# Standalone dev composition — does NOT inherit from compose.yaml
-# Usage: docker compose -f compose.dev.yaml up
+# Standalone development composition. Do not merge this file with compose.yaml.
+# Initial setup: ./setup.sh
+# Usage: docker compose -f compose.dev.yaml up --build
 
 name: worldweaver-dev
 
 services:
+  worldweaver-dev-permissions:
+    image: alpine:3.22
+    container_name: worldweaver-dev-permissions
+    user: "0:0"
+    restart: "no"
+    environment:
+      WORLDWEAVER_UID: "${WORLDWEAVER_UID:-1000}"
+      WORLDWEAVER_GID: "${WORLDWEAVER_GID:-1000}"
+    volumes:
+      - type: bind
+        source: "${WORLDWEAVER_HOST_ROOT:-/srv/worldweaver}"
+        target: /srv/worldweaver
+        bind:
+          create_host_path: true
+      - type: volume
+        source: worldweaver_node_modules
+        target: /app/node_modules
+        volume:
+          nocopy: true
+    command:
+      - sh
+      - -euc
+      - |
+        uid="$${WORLDWEAVER_UID}"
+        gid="$${WORLDWEAVER_GID}"
+
+        mkdir -p \
+          /srv/worldweaver/servers \
+          /srv/worldweaver/backups \
+          /srv/worldweaver/templates \
+          /srv/worldweaver/state \
+          /app/node_modules
+
+        chown -R "$${uid}:$${gid}" /srv/worldweaver /app/node_modules
+        chmod -R u+rwX,g+rwX,o-rwx /srv/worldweaver /app/node_modules
+        find /srv/worldweaver /app/node_modules -type d -exec chmod g+s {} +
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+    security_opt:
+      - no-new-privileges:true
+
   worldweaver:
     build:
+      context: .
       dockerfile: Dockerfile.dev
     image: worldweaver:dev
     container_name: worldweaver-dev
-    command: >
-      sh -c "bun install --frozen-lockfile && NODE_ENV=development bun run dev --host"
+    user: "${WORLDWEAVER_UID:-1000}:${WORLDWEAVER_GID:-1000}"
+    group_add:
+      - "${DOCKER_GID:-998}"
+
+    depends_on:
+      worldweaver-dev-permissions:
+        condition: service_completed_successfully
+
+    command:
+      - sh
+      - -c
+      - |
+        umask 0002
+        bun install --frozen-lockfile
+        exec env NODE_ENV=development bun run dev --host 0.0.0.0
+
     environment:
+      HOME: /tmp
+      BUN_INSTALL_CACHE_DIR: /tmp/bun-cache
       HOST: 0.0.0.0
-      PORT: 3000
-      ORIGIN: "http://localhost:25555"
+      PORT: "5173"
+      ORIGIN: "${WORLDWEAVER_ORIGIN:-http://localhost:25555}"
+      TZ: "${TZ:-UTC}"
       WORLDWEAVER_ROOT: /srv/worldweaver
+      WORLDWEAVER_UID: "${WORLDWEAVER_UID:-1000}"
+      WORLDWEAVER_GID: "${WORLDWEAVER_GID:-1000}"
+
     ports:
       - "${WORLDWEAVER_BIND:-127.0.0.1}:25555:5173"
+
     volumes:
       - .:/app
-      - /app/node_modules
-      - /srv/worldweaver:/srv/worldweaver
+      - type: volume
+        source: worldweaver_node_modules
+        target: /app/node_modules
+        volume:
+          nocopy: true
+      - type: bind
+        source: "${WORLDWEAVER_HOST_ROOT:-/srv/worldweaver}"
+        target: /srv/worldweaver
+        bind:
+          create_host_path: true
       - /var/run/docker.sock:/var/run/docker.sock
+
     working_dir: /app
     init: true
     restart: "no"
+
+volumes:
+  worldweaver_node_modules:
