@@ -1,12 +1,26 @@
-# This file are bugs or things that i think should be addressed put into a single folder. Hand written, and please remove the entries whenever it is complete or no longer relavent.
+# Backlog — Worldweaver
 
-### This shows even when the ser is not on or created the first time, the console should only be active when the docker is active
+Hand-written, hand-curated. Remove entries when complete or no longer relevant.
 
+
+## Bugs
+
+### 🐛 Console shows error when no container exists
+
+The `/shards/[id]/logs` SSE endpoint and PTY terminal attempt Docker operations on non-existent containers.
+
+```
 Error response from daemon: No such container: ww-873fe5ce-f579-4f31-8acf-6947cde09565
-
 [PROCESS EXITED: 1]
+```
 
-### Console always say reconnecting
+The console should be inactive (not attempting connection) when there's no Docker container running for the shard.
 
-Should only try to connect when the docker container is actually active
+**Status:** ❌ Open
+
+### 🐛 Console always says "Reconnecting" when container is stopped
+
+The console/terminal UI should show a clean "stopped" state instead of perpetual reconnection attempts.
+
+**Status:** ❌ Open
 

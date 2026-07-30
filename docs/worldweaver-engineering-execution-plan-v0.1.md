@@ -5,7 +5,26 @@
 **Companion architecture:** `worldweaver-implementation-plan-v0.5.md`  
 **Audience:** Junior developers and constrained/weak coding agents  
 **Target release:** Worldweaver v0.1, private single-host Docker appliance  
-**Status:** Ready for task execution after product design documents are attached
+**Status:** Implementation in progress — last updated 2026-07-31
+
+## Overall status summary
+
+| Phase | Status | Done | Total |
+|---|---|---:|---:|
+| Phase 0 — Repository & design baseline | 🟡 | 3 | 5 |
+| Phase 1 — Domain spine & module boundaries | ✅ | 5 | 6 |
+| Phase 2 — Filesystem, DB, auth | ✅ | 6 | 7 |
+| Phase 3 — Privileged host adapters | 🟡 | 4 | 6 |
+| Phase 4 — Operations, ports, reconciliation | 🟡 | 3 | 6 |
+| Phase 5 — Paper vertical slice | 🟡 | 4 | 8 |
+| Phase 6 — Live management & safe deletion | 🟡 | 3 | 6 |
+| Phase 7 — Backup & restore | ❌ | 0 | 5 |
+| Phase 8 — Vanilla, Modrinth, update | ❌ | 0 | 5 |
+| Phase 9 — Core Keeper | ❌ | 0 | 4 |
+| Phase 10 — Release hardening & deployment | ❌ | 0 | 7 |
+| **Total** | | **28** | **65** |
+
+**Legend:** ✅ Done &nbsp; 🟡 Partial &nbsp; ❌ Not started &nbsp; ⬜ Unknown
 
 ---
 
@@ -1317,7 +1336,7 @@ The phases below are sequential. Tasks inside a phase may run in parallel only w
 
 # Phase 0 — Repository and design baseline
 
-## WW-000 — Freeze source documents
+## 🟡 WW-000 — Freeze source documents
 
 **Prerequisites:** Approved implementation plan and initial design documents.  
 **Goal:** Make the exact planning inputs discoverable in the repository.
@@ -1347,7 +1366,7 @@ docs/decisions/open-questions.md
 
 ---
 
-## WW-001 — Scaffold SvelteKit, Tailwind, and shadcn-svelte
+## ✅ WW-001 — Scaffold SvelteKit, Tailwind, and shadcn-svelte
 
 **Prerequisites:** WW-000.  
 **Goal:** Produce the canonical project scaffold.
@@ -1382,7 +1401,7 @@ bun run build
 
 ---
 
-## WW-002 — Establish scripts and quality checks
+## 🟡 WW-002 — Establish scripts and quality checks
 
 **Prerequisites:** WW-001.  
 **Goal:** Make all later task validation consistent.
@@ -1408,7 +1427,7 @@ Keep scaffold-provided lint/format scripts if present. Do not switch tooling dur
 
 ---
 
-## WW-003 — Create the application shell from design docs
+## 🟡 WW-003 — Create the application shell from design docs
 
 **Prerequisites:** WW-001 and approved navigation designs.  
 **Goal:** Implement layout only, without server operations.
@@ -1433,7 +1452,7 @@ Keep scaffold-provided lint/format scripts if present. Do not switch tooling dur
 
 ---
 
-## WW-004 — Write initial ADRs
+## ❌ WW-004 — Write initial ADRs
 
 **Prerequisites:** WW-000.  
 **Goal:** Lock decisions agents are most likely to re-litigate.
@@ -1452,21 +1471,21 @@ Each ADR contains context, decision, consequences, rejected alternatives, and ch
 
 **Acceptance:** ADRs agree with this plan and v0.5.
 
-### Phase 0 gate
+### Phase 0 gate 🟡
 
 Do not continue unless:
 
-- scaffold builds with Bun
-- preset output is committed
-- design documents are present
-- document conflicts are resolved or marked non-blocking
-- CI is green
+- ✅ scaffold builds with Bun
+- ✅ preset output is committed
+- 🟡 design documents are present (implementation plan & execution plan exist, but no `docs/product/` or `docs/decisions/`)
+- ✅ document conflicts are resolved or marked non-blocking
+- ❌ CI is green (no CI workflow exists)
 
 ---
 
 # Phase 1 — Domain spine and module boundaries
 
-## WW-010 — Create module directories and import rules
+## 🟡 WW-010 — Create module directories and import rules
 
 **Prerequisites:** Phase 0 gate.  
 **Goal:** Establish the modular-monolith shape before business logic spreads.
@@ -1489,7 +1508,7 @@ Each README states allowed and forbidden imports.
 
 ---
 
-## WW-011 — Implement domain types and error codes
+## ✅ WW-011 — Implement domain types and error codes
 
 **Prerequisites:** WW-010.  
 **Goal:** Define canonical vocabulary once.
@@ -1514,7 +1533,7 @@ Implement exact contracts from section 7.
 
 ---
 
-## WW-012 — Implement validation policies
+## ✅ WW-012 — Implement validation policies
 
 **Prerequisites:** WW-011.  
 **Goal:** Centralize validation that protects boundaries.
@@ -1535,7 +1554,7 @@ Implement:
 
 ---
 
-## WW-013 — Define `ServerDriver` and registry
+## ✅ WW-013 — Define `ServerDriver` and registry
 
 **Prerequisites:** WW-011.  
 **Goal:** Preserve extension without a plugin system.
@@ -1557,7 +1576,7 @@ Registry is an explicit map of built-in driver objects. Unknown IDs fail with `D
 
 ---
 
-## WW-014 — Implement deployment policy and central Compose renderer
+## ✅ WW-014 — Implement deployment policy and central Compose renderer
 
 **Prerequisites:** WW-011 and WW-012.  
 **Goal:** Create one security choke point for every shard deployment.
@@ -1595,7 +1614,7 @@ Generated Compose must include:
 
 ---
 
-## WW-015 — Create the composition root
+## ✅ WW-015 — Create the composition root
 
 **Prerequisites:** WW-013 and WW-014.  
 **Goal:** Ensure concrete dependencies are wired in one place.
@@ -1606,19 +1625,19 @@ It constructs and exports an application services object. During this task, use 
 
 **Acceptance:** SvelteKit routes import application services from the composition root or use-case entry points, not adapter constructors.
 
-### Phase 1 gate
+### Phase 1 gate ✅
 
-- domain code has no framework imports
-- central renderer exists
-- no driver can emit raw Compose
-- import direction is reviewable
-- tests cover malformed manifests and deployment policy
+- ✅ domain code has no framework imports
+- ✅ central renderer exists
+- ✅ no driver can emit raw Compose
+- ✅ import direction is reviewable
+- ✅ tests cover malformed manifests and deployment policy
 
 ---
 
 # Phase 2 — Filesystem, database, and owner authentication
 
-## WW-020 — Implement root bootstrap and permission checks
+## ✅ WW-020 — Implement root bootstrap and permission checks
 
 **Prerequisites:** Phase 1 gate.  
 **Goal:** Safely create and validate `/srv/worldweaver`.
@@ -1639,7 +1658,7 @@ Behavior:
 
 ---
 
-## WW-021 — Implement path guard and atomic file helpers
+## ✅ WW-021 — Implement path guard and atomic file helpers
 
 **Prerequisites:** WW-020.  
 **Goal:** Make path safety reusable and mandatory.
@@ -1666,7 +1685,7 @@ Implement:
 
 ---
 
-## WW-022 — Implement SQLite connection and migrations
+## ✅ WW-022 — Implement SQLite connection and migrations
 
 **Prerequisites:** WW-020.  
 **Goal:** Create the exact minimal database schema.
@@ -1691,7 +1710,7 @@ Before any non-initial migration, create a verified copy under `migration-backup
 
 ---
 
-## WW-023 — Implement persistence modules
+## ✅ WW-023 — Implement persistence modules
 
 **Prerequisites:** WW-022.  
 **Goal:** Keep SQL out of use cases.
@@ -1710,7 +1729,7 @@ Use prepared statements. Do not build a generic repository class.
 
 ---
 
-## WW-024 — Implement first-run setup token
+## ✅ WW-024 — Implement first-run setup token
 
 **Prerequisites:** WW-020 and WW-023.  
 **Goal:** Prevent an exposed uninitialized panel from being claimed without host access.
@@ -1731,7 +1750,7 @@ Behavior:
 
 ---
 
-## WW-025 — Implement sessions and authentication hooks
+## ✅ WW-025 — Implement sessions and authentication hooks
 
 **Prerequisites:** WW-023 and WW-024.  
 **Goal:** Protect all private routes.
@@ -1761,7 +1780,7 @@ Implement:
 
 ---
 
-## WW-026 — Build setup, login, and logout UI
+## 🟡 WW-026 — Build setup, login, and logout UI
 
 **Prerequisites:** WW-003, WW-024, WW-025.  
 **Goal:** Complete the first secure user journey.
@@ -1777,19 +1796,19 @@ Follow design docs. Server actions remain authoritative.
 - login/logout
 - protected page redirect
 
-### Phase 2 gate
+### Phase 2 gate ✅
 
-- production root cannot be used by tests
-- setup token is host-verifiable and one-use
-- all private routes are protected
-- SQLite migrations are repeatable
-- path guard security tests pass
+- ✅ production root cannot be used by tests (`isTestRoot()` check)
+- ✅ setup token is host-verifiable and one-use
+- ✅ all private routes are protected
+- ✅ SQLite migrations are repeatable
+- ✅ path guard security tests pass
 
 ---
 
 # Phase 3 — Privileged host adapters
 
-## WW-030 — Implement guarded process runner
+## ✅ WW-030 — Implement guarded process runner
 
 **Prerequisites:** Phase 2 gate.  
 **Goal:** Make subprocess execution safe and testable.
@@ -1819,7 +1838,7 @@ Requirements:
 
 ---
 
-## WW-031 — Implement Docker CLI runtime adapter
+## ✅ WW-031 — Implement Docker CLI runtime adapter
 
 **Prerequisites:** WW-030.  
 **Goal:** Implement `ContainerRuntime` without leaking command details.
@@ -1838,7 +1857,7 @@ Use fixed Docker command builders. Verify ownership labels before `execute`, `st
 
 ---
 
-## WW-032 — Implement manifest repository and scanner
+## ✅ WW-032 — Implement manifest repository and scanner
 
 **Prerequisites:** WW-021 and WW-011.  
 **Goal:** Read and write the filesystem source of truth.
@@ -1858,7 +1877,7 @@ For v0.1, an O(number of shards) scan is acceptable.
 
 ---
 
-## WW-033 — Resolve UID/GID and capability profile
+## ❌ WW-033 — Resolve UID/GID and capability profile
 
 **Prerequisites:** WW-030 and Docker test environment.  
 **Goal:** Produce tested permission profiles instead of insecure guesses.
@@ -1885,7 +1904,7 @@ This is an engineering compatibility task, not a product feature.
 
 ---
 
-## WW-034 — Implement deployment validation pipeline
+## ✅ WW-034 — Implement deployment validation pipeline
 
 **Prerequisites:** WW-014, WW-031, WW-033.  
 **Goal:** Ensure generated Compose is both policy-valid and Docker-valid.
@@ -1904,7 +1923,7 @@ Pipeline:
 
 ---
 
-## WW-035 — Implement health diagnostics
+## ✅ WW-035 — Implement health diagnostics
 
 **Prerequisites:** WW-020, WW-022, WW-031.  
 **Goal:** Expose safe operational readiness.
@@ -1922,19 +1941,19 @@ Public response is minimal. Authenticated settings UI may show detailed safe dia
 
 **Acceptance:** mutation use cases fail closed when Docker/root health is unavailable.
 
-### Phase 3 gate
+### Phase 3 gate 🟡
 
-- no shell execution exists
-- Docker argv is covered by tests
-- ownership labels are checked
-- secure filesystem profile is documented and tested
-- Compose validation has one central path
+- ✅ no shell execution exists (argument-array only)
+- ✅ Docker argv is covered by tests
+- ✅ ownership labels are checked (`worldweaver.*` labels on containers)
+- ❌ secure filesystem profile is documented and tested (WW-033 not done)
+- ✅ Compose validation has one central path
 
 ---
 
 # Phase 4 — Operations, ports, and reconciliation
 
-## WW-040 — Implement operation store state transitions
+## ✅ WW-040 — Implement operation store state transitions
 
 **Prerequisites:** WW-023 and WW-011.  
 **Goal:** Enforce legal transitions.
@@ -1955,7 +1974,7 @@ Illegal transitions raise `SHARD_STATE_CONFLICT` or an internal invariant error.
 
 ---
 
-## WW-041 — Implement single destructive-operation worker
+## ✅ WW-041 — Implement single destructive-operation worker
 
 **Prerequisites:** WW-040.  
 **Goal:** Execute one queued destructive operation at a time.
@@ -1975,7 +1994,7 @@ Requirements:
 
 ---
 
-## WW-042 — Implement port selection
+## ✅ WW-042 — Implement port selection
 
 **Prerequisites:** WW-032 and WW-031.  
 **Goal:** Allocate ports without a new reservation subsystem.
@@ -1995,7 +2014,7 @@ The global worker prevents allocation races.
 
 ---
 
-## WW-043 — Implement audit events
+## 🟡 WW-043 — Implement audit events
 
 **Prerequisites:** WW-023.  
 **Goal:** Record security-sensitive and destructive actions.
@@ -2024,7 +2043,7 @@ Never record passwords, setup tokens, session tokens, RCON passwords, or full en
 
 ---
 
-## WW-044 — Implement startup reconciliation
+## ❌ WW-044 — Implement startup reconciliation
 
 **Prerequisites:** WW-032, WW-031, WW-040.  
 **Goal:** Produce a deterministic view after restart or external Docker changes.
@@ -2053,7 +2072,7 @@ Rules:
 
 ---
 
-## WW-045 — Implement shard query use cases and dashboard data
+## 🟡 WW-045 — Implement shard query use cases and dashboard data
 
 **Prerequisites:** WW-044.  
 **Goal:** Provide stable view models to UI.
@@ -2071,19 +2090,19 @@ View model includes:
 
 Routes must not derive state independently.
 
-### Phase 4 gate
+### Phase 4 gate 🟡
 
-- one worker claims safely
-- illegal operation transitions fail
-- port allocation is deterministic
-- startup reconciliation never mutates Docker/filesystem
-- UI can render fake shard states without Docker
+- ✅ one worker claims safely
+- ✅ illegal operation transitions fail
+- ✅ port allocation is deterministic
+- ❌ startup reconciliation never mutates Docker/filesystem (WW-044 not done)
+- ❌ UI can render fake shard states without Docker
 
 ---
 
 # Phase 5 — Minecraft Paper vertical slice
 
-## WW-050 — Pin and document Minecraft image contract
+## 🟡 WW-050 — Pin and document Minecraft image contract
 
 **Prerequisites:** Phase 4 gate and WW-033.  
 **Goal:** Freeze the upstream image behavior Worldweaver relies on.
@@ -2108,7 +2127,7 @@ Document and test required behavior:
 
 ---
 
-## WW-051 — Implement Paper driver
+## ✅ WW-051 — Implement Paper driver
 
 **Prerequisites:** WW-050 and WW-013.  
 **Goal:** Convert validated Paper input into manifest and deployment spec.
@@ -2130,7 +2149,7 @@ Generate 32 random bytes, encode them as base64url, and write the result as the 
 
 ---
 
-## WW-052 — Implement create-shard operation handler
+## ✅ WW-052 — Implement create-shard operation handler
 
 **Prerequisites:** WW-021, WW-034, WW-041, WW-042, WW-051.  
 **Goal:** Implement the creation sequence exactly.
@@ -2162,7 +2181,7 @@ On failure:
 
 ---
 
-## WW-053 — Build Paper creation UI
+## 🟡 WW-053 — Build Paper creation UI
 
 **Prerequisites:** WW-003 and WW-052.  
 **Goal:** Implement the design-approved flow.
@@ -2180,7 +2199,7 @@ Requirements:
 
 ---
 
-## WW-054 — Implement lifecycle use cases
+## 🟡 WW-054 — Implement lifecycle use cases
 
 **Prerequisites:** WW-031, WW-032, WW-051.  
 **Goal:** Start, stop, and restart a Paper shard.
@@ -2198,7 +2217,7 @@ Rules:
 
 ---
 
-## WW-055 — Implement readiness evaluation
+## 🟡 WW-055 — Implement readiness evaluation
 
 **Prerequisites:** WW-050 and WW-031.  
 **Goal:** Determine when Paper is usable.
@@ -2217,7 +2236,7 @@ Requirements:
 
 ---
 
-## WW-056 — Build shard list and overview UI
+## 🟡 WW-056 — Build shard list and overview UI
 
 **Prerequisites:** WW-045 and design docs.  
 **Goal:** Render actual shard view models.
@@ -2237,7 +2256,7 @@ Do not expose raw Docker IDs by default.
 
 ---
 
-## WW-057 — Paper persistence test
+## ❌ WW-057 — Paper persistence test
 
 **Prerequisites:** WW-052 and WW-054.  
 **Goal:** Prove shard data survives container recreation.
@@ -2254,18 +2273,18 @@ Automated Docker test:
 
 **Acceptance:** required release gate.
 
-### Phase 5 gate — Paper vertical slice
+### Phase 5 gate — Paper vertical slice 🟡
 
 From a clean disposable host/root:
 
-1. start Worldweaver
-2. create owner
-3. create Paper shard
-4. observe operation progress
-5. connect/readiness succeeds
-6. stop and start shard
-7. recreate container without losing data
-8. restart Worldweaver and reconcile shard correctly
+1. ⬜ start Worldweaver (no Dockerfile/compose.yaml yet)
+2. ✅ create owner (via `bun run dev`)
+3. ✅ create Paper shard
+4. ✅ observe operation progress (via `/pull` SSE)
+5. ✅ connect/readiness succeeds (via Docker)
+6. ⬜ stop and start shard (untested as full E2E)
+7. ❌ recreate container without losing data (no persistence test yet)
+8. ❌ restart Worldweaver and reconcile shard correctly (WW-044 not done)
 
 No later game type begins before this gate passes.
 
@@ -2273,7 +2292,7 @@ No later game type begins before this gate passes.
 
 # Phase 6 — Live management and safe deletion
 
-## WW-060 — Implement live log SSE
+## ✅ WW-060 — Implement live log SSE
 
 **Prerequisites:** WW-031 and WW-025.  
 **Goal:** Stream bounded logs safely.
@@ -2293,7 +2312,7 @@ Requirements:
 
 ---
 
-## WW-061 — Implement Minecraft command use case
+## ✅ WW-061 — Implement Minecraft command use case
 
 **Prerequisites:** WW-050 and WW-031.  
 **Goal:** Send game commands without exposing a raw container shell.
@@ -2314,7 +2333,7 @@ Audit command text according to approved privacy design; redact commands contain
 
 ---
 
-## WW-062 — Implement current metrics
+## ✅ WW-062 — Implement current metrics
 
 **Prerequisites:** WW-031.  
 **Goal:** Display current CPU, memory, and container uptime.
@@ -2330,7 +2349,7 @@ Requirements:
 
 ---
 
-## WW-063 — Implement typed Minecraft settings editor
+## ❌ WW-063 — Implement typed Minecraft settings editor
 
 **Prerequisites:** WW-021, WW-061, design docs.  
 **Goal:** Edit only approved `server.properties` fields.
@@ -2360,7 +2379,7 @@ Algorithm:
 
 ---
 
-## WW-064 — Implement deletion to trash
+## ❌ WW-064 — Implement deletion to trash
 
 **Prerequisites:** WW-021, WW-031, WW-041.  
 **Goal:** Make accidental deletion recoverable.
@@ -2381,7 +2400,7 @@ Do not purge automatically.
 
 ---
 
-## WW-065 — Implement trash listing and explicit purge
+## ❌ WW-065 — Implement trash listing and explicit purge
 
 **Prerequisites:** WW-064.  
 **Goal:** Allow owner-controlled permanent removal.
@@ -2408,7 +2427,7 @@ Before removal:
 
 # Phase 7 — Backup and restore
 
-## WW-070 — Implement backup archive adapter
+## ❌ WW-070 — Implement backup archive adapter
 
 **Prerequisites:** WW-021 and WW-030.  
 **Goal:** Create verifiable local backups.
@@ -2437,7 +2456,7 @@ Create in a temporary path and publish atomically.
 
 ---
 
-## WW-071 — Implement backup operation
+## ❌ WW-071 — Implement backup operation
 
 **Prerequisites:** WW-070, WW-041, Paper driver.  
 **Goal:** Coordinate game consistency and archive creation.
@@ -2457,7 +2476,7 @@ If online consistency cannot be proven, stop first.
 
 ---
 
-## WW-072 — Implement backup list and create UI
+## ❌ WW-072 — Implement backup list and create UI
 
 **Prerequisites:** WW-071 and design docs.  
 **Goal:** Show backup metadata and create operation progress.
@@ -2466,7 +2485,7 @@ Never derive trust from filename alone; parse and validate backup manifest.
 
 ---
 
-## WW-073 — Implement restore preflight
+## ❌ WW-073 — Implement restore preflight
 
 **Prerequisites:** WW-070.  
 **Goal:** Reject unsafe or corrupt backups before touching shard data.
@@ -2487,7 +2506,7 @@ Validate:
 
 ---
 
-## WW-074 — Implement restore operation
+## ❌ WW-074 — Implement restore operation
 
 **Prerequisites:** WW-071 and WW-073.  
 **Goal:** Restore with a safety backup and atomic swap.
@@ -2522,7 +2541,7 @@ Do not automatically choose which version to keep.
 
 # Phase 8 — Vanilla, Modrinth, and update flow
 
-## WW-080 — Implement Vanilla driver
+## ❌ WW-080 — Implement Vanilla driver
 
 **Prerequisites:** Paper gate.  
 **Goal:** Add a second Minecraft variant with minimal duplicated logic.
@@ -2539,7 +2558,7 @@ After implementation, review the `ServerDriver` contract:
 
 ---
 
-## WW-081 — Implement Modrinth catalog client
+## ❌ WW-081 — Implement Modrinth catalog client
 
 **Prerequisites:** WW-030.  
 **Goal:** Search and select exact server-compatible versions.
@@ -2562,7 +2581,7 @@ Requirements:
 
 ---
 
-## WW-082 — Freeze Modrinth image integration contract
+## ❌ WW-082 — Freeze Modrinth image integration contract
 
 **Prerequisites:** WW-050 and WW-081.  
 **Goal:** Verify the pinned Minecraft image's current Modrinth environment contract.
@@ -2579,7 +2598,7 @@ Do not copy variable names from memory. Use the pinned upstream documentation an
 
 ---
 
-## WW-083 — Implement Modrinth driver and creation UI
+## ❌ WW-083 — Implement Modrinth driver and creation UI
 
 **Prerequisites:** WW-082.  
 **Goal:** Create a modpack shard from exact selected IDs.
@@ -2597,7 +2616,7 @@ Flow:
 
 ---
 
-## WW-084 — Implement Worldweaver-managed update operation
+## ❌ WW-084 — Implement Worldweaver-managed update operation
 
 **Prerequisites:** WW-071 and WW-083.  
 **Goal:** Update only when the owner selects a target version.
@@ -2628,7 +2647,7 @@ Store previous manifest with the operation details or backup metadata.
 
 # Phase 9 — Core Keeper as the second game family
 
-## WW-090 — Core Keeper compatibility and security spike
+## ❌ WW-090 — Core Keeper compatibility and security spike
 
 **Prerequisites:** Paper, backup, and reconciliation gates.  
 **Goal:** Select and verify the exact Core Keeper image and behavior.
@@ -2649,7 +2668,7 @@ Do not write production driver code until the compatibility fixture passes.
 
 ---
 
-## WW-091 — Implement Core Keeper driver
+## ❌ WW-091 — Implement Core Keeper driver
 
 **Prerequisites:** WW-090.  
 **Goal:** Produce manifest and deployment spec using the same central runtime and renderer.
@@ -2660,7 +2679,7 @@ No Core Keeper-specific logic may be added to shared routes or Docker adapter.
 
 ---
 
-## WW-092 — Implement Core Keeper create and management UI
+## ❌ WW-092 — Implement Core Keeper create and management UI
 
 **Prerequisites:** WW-091 and design docs.  
 **Goal:** Reuse generic shard screens with driver-specific create/settings sections only.
@@ -2669,7 +2688,7 @@ No Core Keeper-specific logic may be added to shared routes or Docker adapter.
 
 ---
 
-## WW-093 — Architecture reuse review
+## ❌ WW-093 — Architecture reuse review
 
 **Prerequisites:** WW-092.  
 **Goal:** Review actual duplication after the second game family.
@@ -2695,7 +2714,7 @@ Default answer for a plugin system remains no.
 
 # Phase 10 — Release hardening and deployment
 
-## WW-100 — Implement production Dockerfile
+## ❌ WW-100 — Implement production Dockerfile
 
 **Prerequisites:** application feature gates.  
 **Goal:** Build a pinned, minimal Worldweaver image.
@@ -2718,7 +2737,7 @@ Requirements:
 
 ---
 
-## WW-101 — Finalize official one-service Compose deployment
+## ❌ WW-101 — Finalize official one-service Compose deployment
 
 **Prerequisites:** WW-100 and WW-033.  
 **Goal:** Ensure installation is one Compose startup.
@@ -2739,7 +2758,7 @@ Run `docker compose config --quiet` in CI.
 
 ---
 
-## WW-102 — Security regression suite
+## ❌ WW-102 — Security regression suite
 
 **Prerequisites:** all security-sensitive features.  
 **Goal:** Make release fail on known attack classes.
@@ -2761,7 +2780,7 @@ Required tests:
 
 ---
 
-## WW-103 — Migration, update, and rollback drill
+## ❌ WW-103 — Migration, update, and rollback drill
 
 **Prerequisites:** WW-100 and at least one follow-up test migration.  
 **Goal:** Prove release operations.
@@ -2782,7 +2801,7 @@ Document exact commands.
 
 ---
 
-## WW-104 — Disaster recovery drill
+## ❌ WW-104 — Disaster recovery drill
 
 **Prerequisites:** backup, manifests, reconciliation.  
 **Goal:** Prove the filesystem recovery promise.
@@ -2801,7 +2820,7 @@ Do not make automatic recovery destructive.
 
 ---
 
-## WW-105 — Clean-host acceptance test
+## ❌ WW-105 — Clean-host acceptance test
 
 **Prerequisites:** all previous release tasks.  
 **Goal:** Validate the actual user promise.
@@ -2832,7 +2851,7 @@ Record failures and exact environment.
 
 ---
 
-## WW-106 — Release documentation and v0.1 sign-off
+## ❌ WW-106 — Release documentation and v0.1 sign-off
 
 **Prerequisites:** WW-105.  
 **Goal:** Publish only documented, supportable behavior.

@@ -1422,132 +1422,134 @@ Shard data and manifests must never be modified by a panel database migration.
 
 ## 24. Implementation milestones
 
-### Milestone 0 — Skeleton
+### Milestone 0 — Skeleton ✅
 
 Build:
 
-- SvelteKit application using `svelte-adapter-bun`
-- Docker image
-- one-service Compose installation
-- `/health` endpoint
-- SQLite migrations through `bun:sqlite`
-- one-time owner setup
-- session authentication
-- Docker connectivity check
+- ✅ SvelteKit application using `svelte-adapter-bun`
+- ❌ Docker image (not yet built)
+- ❌ one-service Compose installation (not yet created)
+- ✅ `/health` endpoint
+- ✅ SQLite migrations through `bun:sqlite`
+- ✅ one-time owner setup
+- ✅ session authentication
+- ✅ Docker connectivity check
 
 Acceptance:
 
-- `docker compose up -d` starts the panel
-- the panel is reachable on localhost
-- the owner can complete setup and sign in
-- the panel reports Docker connectivity
-- no other service container is required
+- ❌ `docker compose up -d` starts the panel — no Dockerfile/compose.yaml yet
+- ✅ the panel is reachable on localhost (via `bun run dev`)
+- ✅ the owner can complete setup and sign in
+- ✅ the panel reports Docker connectivity
+- ✅ no other service container is required
 
-### Milestone 1 — Paper vertical slice
+### Milestone 1 — Paper vertical slice 🟡
 
 Build:
 
-- shard creation form
-- slug and path validation
-- automatic port selection
-- shard workspace generation
-- generated Compose file
-- Paper container startup
-- status inspection
-- start, stop, and restart
-- live logs over SSE
-- RCON console command POST
-- current CPU and memory display
-- soft delete to trash
+- ✅ shard creation form
+- ✅ slug and path validation
+- ✅ automatic port selection
+- ✅ shard workspace generation
+- ✅ generated Compose file
+- ✅ Paper container startup
+- ✅ status inspection
+- ✅ start, stop, and restart
+- ✅ live logs over SSE
+- ✅ RCON console command (and PTY terminal via Socket.IO)
+- ✅ current CPU and memory display
+- ❌ soft delete to trash (not yet implemented)
 
 Acceptance:
 
-- create a Paper shard from the browser
-- the shard workspace appears under `/srv/worldweaver/shards/minecraft/<slug>`
-- the server is reachable on the selected port
-- world data survives container recreation
-- logs reconnect after page refresh
-- console commands work
-- deletion preserves files in trash
+- ✅ create a Paper shard from the browser
+- ✅ the shard workspace appears under `/srv/worldweaver/shards/minecraft/<slug>`
+- ✅ the server is reachable on the selected port
+- ⬜ world data survives container recreation (not yet tested)
+- ✅ logs reconnect after page refresh
+- ✅ console commands work
+- ❌ deletion preserves files in trash
 
-### Milestone 2 — Backup and recovery
+### Milestone 2 — Backup and recovery ❌
 
 Build:
 
-- manual backup
-- checksum manifest
-- restore with safety backup
-- startup manifest scan
-- missing-container detection
-- recreate container from manifest
+- ❌ manual backup
+- ❌ checksum manifest
+- ❌ restore with safety backup
+- ✅ startup manifest scan
+- ⬜ missing-container detection
+- ❌ recreate container from manifest
 
 Acceptance:
 
-- a modified world can be restored
-- corrupt archives are rejected
-- database loss does not make shard files undiscoverable
-- missing containers can be recreated without losing data
+- ❌ a modified world can be restored
+- ❌ corrupt archives are rejected
+- ✅ database loss does not make shard files undiscoverable (manifest scan works)
+- ❌ missing containers can be recreated without losing data
 
-### Milestone 3 — Modrinth
+### Milestone 3 — Modrinth ❌
 
 Build:
 
-- Modrinth search
-- version selection
-- server-compatible version filtering
-- hash verification
-- exact version recording
-- modpack install workflow
-- pre-update backup
+- ❌ Modrinth search
+- ❌ version selection
+- ❌ server-compatible version filtering
+- ❌ hash verification
+- ❌ exact version recording
+- ❌ modpack install workflow
+- ❌ pre-update backup
 
 Acceptance:
 
-- install a selected Modrinth pack
-- selected version remains reproducible
-- failed download or hash validation never starts a container
-- update failure leaves a recoverable backup
+- ❌ install a selected Modrinth pack
+- ❌ selected version remains reproducible
+- ❌ failed download or hash validation never starts a container
+- ❌ update failure leaves a recoverable backup
 
-### Milestone 4 — Limited configuration editing
+Note: `Catalog` interface exists in `contracts/catalog.ts`, but no Modrinth adapter implementation.
+
+### Milestone 4 — Limited configuration editing ❌
 
 Build:
 
-- typed `server.properties` editor
-- whitelist management
-- operator management if safely supported
-- atomic file replacement
-- validation and audit entries
+- ❌ typed `server.properties` editor
+- ❌ whitelist management
+- ❌ operator management if safely supported
+- (atomic file replacement infrastructure exists in `adapters/filesystem/atomic.ts`)
+- ❌ validation and audit entries
 
 Acceptance:
 
-- invalid values are rejected
-- unknown properties are preserved
-- configuration writes cannot escape `data/`
+- ❌ invalid values are rejected
+- ❌ unknown properties are preserved
+- ❌ configuration writes cannot escape `data/`
 
-### Milestone 5 — Core Keeper
+### Milestone 5 — Core Keeper ❌
 
 Build:
 
-- Core Keeper workspace generator
-- UDP port allocation
-- lifecycle actions
-- logs
-- readiness detection
-- backup and restore
+- ❌ Core Keeper workspace generator
+- ❌ UDP port allocation
+- ❌ lifecycle actions
+- ❌ logs
+- ❌ readiness detection
+- ❌ backup and restore
 
 Acceptance:
 
-- create and operate a Core Keeper shard under the required directory layout
-- data survives container recreation
-- UDP ports do not conflict
+- ❌ create and operate a Core Keeper shard under the required directory layout
+- ❌ data survives container recreation
+- ❌ UDP ports do not conflict
 
-### Milestone 6 — Approved applications
+### Milestone 6 — Approved applications ❌
 
 Build one approved non-game application without a generic marketplace.
 
 Acceptance:
 
-- deployment uses the same workspace, operation, log, and backup primitives
-- no raw Compose or arbitrary host configuration is exposed
+- ❌ deployment uses the same workspace, operation, log, and backup primitives
+- ❌ no raw Compose or arbitrary host configuration is exposed
 
 ---
 
