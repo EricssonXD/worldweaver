@@ -109,6 +109,7 @@ exit 0
 			...process.env,
 			PATH: `${FAKE_DOCKER_DIR}:${process.env.PATH ?? ''}`,
 			WORLDWEAVER_ROOT: TEST_ROOT,
+			WORLDWEAVER_TERMINAL_TRANSPORT: 'legacy',
 			ORIGIN: baseUrl,
 			PORT: String(PORT),
 			HOST: '127.0.0.1'
@@ -234,7 +235,10 @@ describe('smoke tests', () => {
 		expect(html).toContain('href="/shards/');
 		const shardPage = await fetch(`${baseUrl}/shards/${shardId}`, { headers: { Cookie: `session=${session}` } });
 		expect(shardPage.status).toBe(200);
-		expect(await shardPage.text()).toContain('action="?/start"');
+		const shardHtml = await shardPage.text();
+		expect(shardHtml).toContain('action="?/start"');
+		expect(shardHtml).toContain('aria-label="Server terminal"');
+		expect(shardHtml).toContain('placeholder="Type a command..."');
 
 		const start = await fetch(`${baseUrl}/shards/${shardId}?/start`, {
 			method: 'POST',
@@ -262,6 +266,16 @@ describe('smoke tests', () => {
 		}
 		expect(runningHtml).toContain('>running<');
 		expect(startedHtml).toContain('action="?/cancel"');
+
+		const commandResponse = await fetch(`${baseUrl}/shards/${shardId}?/command`, {
+			method: 'POST',
+			headers: { ...headers, Accept: 'application/json' },
+			body: new URLSearchParams({ command: 'list' })
+		});
+		expect(commandResponse.status).toBe(200);
+		const commandResult = await commandResponse.json();
+		expect(commandResult.type).toBe('success');
+		expect(commandResult.data).toContain('fake docker exec');
 
 		const createCancel = await fetch(`${baseUrl}/shards/new`, {
 			method: 'POST',

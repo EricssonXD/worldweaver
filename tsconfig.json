@@ -13,5 +13,5 @@
 		"strict": true,
 		"moduleResolution": "bundler"
 	},
-	"exclude": ["tests/", ".svelte-kit/", "node_modules/"]
+	"exclude": ["tests/", "reference/", ".svelte-kit/", "node_modules/"]
 }

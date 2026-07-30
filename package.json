@@ -8,8 +8,8 @@
 		"build": "vite build",
 		"preview": "vite preview",
 		"prepare": "svelte-kit sync || echo ''",
-		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
-		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
+		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --config ./svelte.config.js",
+		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --config ./svelte.config.js --watch",
 		"setup:dev": "bun run scripts/setup-dev.ts",
 		"test": "bun test",
 		"test:docker": "RUN_DOCKER_TESTS=1 bun test tests/docker"
@@ -40,6 +40,15 @@
 		"vite": "^8.0.16"
 	},
 	"dependencies": {
-		"@node-rs/argon2": "^2.0.2"
+		"@node-rs/argon2": "^2.0.2",
+		"@socket.io/bun-engine": "^0.1.1",
+		"@xterm/addon-canvas": "^0.7.0",
+		"@xterm/addon-fit": "^0.11.0",
+		"@xterm/addon-unicode11": "^0.9.0",
+		"@xterm/addon-webgl": "^0.19.0",
+		"@xterm/xterm": "^6.0.0",
+		"bun-pty": "^0.4.10",
+		"socket.io": "^4.8.3",
+		"socket.io-client": "^4.8.3"
 	}
 }

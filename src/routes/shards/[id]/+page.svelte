@@ -1,34 +1,55 @@
 <script lang="ts">
+	import { enhance } from '$app/forms';
 	import * as Card from '$lib/components/ui/card';
 	import { Button } from '$lib/components/ui/button';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Input } from '$lib/components/ui/input';
-	import { onMount, onDestroy } from 'svelte';
+	import { onMount } from 'svelte';
+	import '@xterm/xterm/css/xterm.css';
+	import type { Terminal } from '@xterm/xterm';
+	import type { Socket } from 'socket.io-client';
 
-	let { data, form } = $props();
+	let { data } = $props();
 
 	let shard = $derived(data.shard);
 	let startup = $derived(data.startup);
+	let terminalTransport = $derived(data.terminalTransport);
 	let runtimeState = $derived(startup?.status === 'starting' ? 'starting' : data.runtimeState);
-	let stats = $derived(data.stats);
-	let logLines = $state<string[]>([]);
-	let logConnected = $state(false);
 	let commandInput = $state('');
-	let commandOutput = $derived(form?.output ?? '');
+	let commandHistory = $state<string[]>([]);
+	let historyIndex = $state(-1);
+	let commandBusy = $state(false);
+	let terminalReady = $state(false);
+	let terminalError = $state<string | null>(null);
+	let logConnected = $state(false);
+	let terminalContainer: HTMLDivElement;
+	let terminal: Terminal | null = null;
+	let terminalSocket: Socket | null = null;
 	let logEventSource: EventSource | null = null;
 	let pullEventSource: EventSource | null = null;
 	let pullProgress = $state<string[]>([]);
 	let pullError = $state<string | null>(null);
 
+	function writeTerminal(text: string) {
+		if (!terminal || !text) return;
+		terminal.write(text.endsWith('\n') ? text : `${text}\r\n`);
+	}
+
+	function writeTerminalRaw(text: string) {
+		if (terminal && text) terminal.write(text);
+	}
+
 	function connectLogs() {
-		logLines = [];
-		logConnected = true;
+		if (logEventSource) return;
+		logConnected = false;
 		logEventSource = new EventSource(`/shards/${shard.id}/logs`);
-		logEventSource.onmessage = (event) => {
-			logLines = [...logLines, event.data].slice(-500);
-		};
+		logEventSource.onopen = () => (logConnected = true);
+		logEventSource.onmessage = (event) => writeTerminal(event.data);
 		logEventSource.onerror = () => {
-			// Server closed or unavailable — stop retrying after a few
+			logConnected = false;
+			if (logEventSource?.readyState === EventSource.CLOSED) {
+				logEventSource = null;
+			}
 		};
 	}
 
@@ -37,6 +58,111 @@
 		logEventSource = null;
 		logConnected = false;
 	}
+
+	async function connectPty() {
+		if (terminalSocket || !terminal) return;
+		const { io } = await import('socket.io-client');
+		const socket = io({
+			path: '/socket.io/',
+			transports: ['websocket', 'polling'],
+			withCredentials: true,
+			autoConnect: false
+		});
+		terminalSocket = socket;
+		socket.on('connect', () => {
+			logConnected = false;
+			socket.emit('terminal:attach', {
+				shardId: shard.id,
+				cols: terminal?.cols ?? 80,
+				rows: terminal?.rows ?? 24
+			});
+		});
+		socket.on('terminal:attached', () => (logConnected = true));
+		socket.on('terminal:history', (history: string) => writeTerminalRaw(history));
+		socket.on('terminal:output', (output: string) => writeTerminalRaw(output));
+		socket.on('terminal:error', (message: string) => writeTerminal(`\r\n[ERROR] ${message}`));
+		socket.on('terminal:exit', ({ exitCode }: { exitCode: number }) => {
+			logConnected = false;
+			writeTerminal(`\r\n[PROCESS EXITED: ${exitCode}]`);
+		});
+		socket.on('connect_error', (error) => {
+			logConnected = false;
+			console.error('Terminal socket connection failed', error);
+		});
+		socket.on('disconnect', () => (logConnected = false));
+		socket.connect();
+	}
+
+	function disconnectPty() {
+		terminalSocket?.emit('terminal:detach');
+		terminalSocket?.disconnect();
+		terminalSocket = null;
+		logConnected = false;
+	}
+
+	function connectTerminal() {
+		if (terminalTransport === 'pty') void connectPty();
+		else connectLogs();
+	}
+
+	function disconnectTerminal() {
+		if (terminalTransport === 'pty') disconnectPty();
+		else disconnectLogs();
+	}
+
+	function clearTerminal() {
+		terminal?.clear();
+	}
+
+	function addCommandToHistory(command: string) {
+		commandHistory = [command, ...commandHistory.filter((item) => item !== command)].slice(0, 50);
+		historyIndex = -1;
+	}
+
+	function handleCommandKeydown(event: KeyboardEvent) {
+		if (event.key === 'ArrowUp' && commandHistory.length) {
+			event.preventDefault();
+			historyIndex = Math.min(historyIndex + 1, commandHistory.length - 1);
+			commandInput = commandHistory[historyIndex];
+		} else if (event.key === 'ArrowDown' && historyIndex >= 0) {
+			event.preventDefault();
+			historyIndex -= 1;
+			commandInput = historyIndex < 0 ? '' : commandHistory[historyIndex];
+		}
+	}
+
+	type CommandSubmit = (input: { formData: FormData; cancel: () => void }) =>
+		| void
+		| ((input: {
+				result: { type: string; data?: unknown };
+				update: (options: { reset: boolean; invalidateAll: boolean }) => Promise<void>;
+			}) => Promise<void>);
+
+	const submitCommand: CommandSubmit = ({ formData, cancel }) => {
+		const command = String(formData.get('command') ?? '').trim();
+		if (!command || command.length > 256) {
+			cancel();
+			writeTerminal(`\r\n[ERROR] Command must be 1-256 characters`);
+			return;
+		}
+
+		addCommandToHistory(command);
+		commandInput = '';
+		commandBusy = true;
+		writeTerminal(`\r\n> ${command}`);
+
+		return async ({ result, update }) => {
+			commandBusy = false;
+			if (result.type === 'success') {
+				const output = (result.data as { output?: string } | null)?.output;
+				if (output) writeTerminal(output);
+			} else {
+				const message = (result.data as { message?: string } | null)?.message ?? 'Command failed';
+				writeTerminal(`\r\n[ERROR] ${message}`);
+			}
+			await update({ reset: false, invalidateAll: false });
+		};
+	};
 
 	function connectPullProgress() {
 		pullEventSource = new EventSource(`/shards/${shard.id}/pull`);
@@ -48,39 +174,103 @@
 			window.location.reload();
 		});
 		pullEventSource.addEventListener('error', (event: Event) => {
-			const msgEvent = event as MessageEvent;
-			pullError = msgEvent.data || 'Startup failed';
+			const messageEvent = event as MessageEvent;
+			pullError = messageEvent.data || 'Startup failed';
 			pullEventSource?.close();
 		});
 	}
 
 	onMount(() => {
-		if (runtimeState === 'running') {
-			connectLogs();
-		} else if (runtimeState === 'starting') {
-			connectPullProgress();
-		}
-	});
+		let disposed = false;
+		let resizeObserver: ResizeObserver | undefined;
 
-	onDestroy(() => {
-		logEventSource?.close();
-		pullEventSource?.close();
+		void (async () => {
+			try {
+				const [{ Terminal }, { FitAddon }, { Unicode11Addon }, { WebglAddon }, { CanvasAddon }] =
+					await Promise.all([
+						import('@xterm/xterm'),
+						import('@xterm/addon-fit'),
+						import('@xterm/addon-unicode11'),
+						import('@xterm/addon-webgl'),
+						import('@xterm/addon-canvas')
+					]);
+				if (disposed) return;
+
+				terminal = new Terminal({
+				convertEol: true,
+				disableStdin: terminalTransport !== 'pty',
+				cursorStyle: 'underline',
+				cursorBlink: true,
+				fontSize: 14,
+				fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+				theme: { background: '#1e1e1e' },
+				allowProposedApi: true,
+				allowTransparency: false
+			});
+
+			const fitAddon = new FitAddon();
+			terminal.loadAddon(fitAddon);
+			const unicodeAddon = new Unicode11Addon();
+			terminal.loadAddon(unicodeAddon);
+			terminal.unicode.activeVersion = '11';
+			terminal.open(terminalContainer);
+
+			try {
+				if (document.createElement('canvas').getContext('webgl2')) {
+					const webglAddon = new WebglAddon();
+					webglAddon.onContextLoss(() => webglAddon.dispose());
+					terminal.loadAddon(webglAddon);
+				} else {
+					terminal.loadAddon(new CanvasAddon());
+				}
+			} catch {
+				// Keep xterm's DOM renderer when accelerated rendering is unavailable.
+			}
+
+			const fit = () => fitAddon.fit();
+			fit();
+			resizeObserver = new ResizeObserver(() => {
+				fit();
+				if (terminalTransport === 'pty') {
+					terminalSocket?.emit('terminal:resize', { cols: terminal?.cols, rows: terminal?.rows });
+				}
+			});
+			resizeObserver.observe(terminalContainer);
+			if (terminalTransport === 'pty') {
+				terminal.onData((input) => terminalSocket?.emit('terminal:input', { data: input }));
+				terminal.onResize(({ cols, rows }) => terminalSocket?.emit('terminal:resize', { cols, rows }));
+			}
+			terminalReady = true;
+			if (terminalTransport === 'pty') await connectPty();
+			else connectLogs();
+			} catch (error) {
+				terminalError = error instanceof Error ? error.message : String(error);
+				console.error('Terminal initialization failed', error);
+			}
+		})();
+
+		if (runtimeState === 'starting') connectPullProgress();
+
+		return () => {
+			disposed = true;
+			resizeObserver?.disconnect();
+			disconnectPty();
+			disconnectLogs();
+			pullEventSource?.close();
+			terminal?.dispose();
+			terminal = null;
+		};
 	});
 </script>
 
 <div class="p-6 max-w-5xl mx-auto">
 	<a href="/shards" class="text-sm text-muted-foreground hover:underline mb-4 inline-block">&larr; Back to Shards</a>
 
-	{#if form?.message}
-		<div class="mb-4 p-3 rounded-md {form?.success ? 'bg-green-500/10 text-green-600' : 'bg-destructive/10 text-destructive'} text-sm">
-			{form.message}
-		</div>
-	{/if}
 	{#if pullError}
 		<div class="mb-4 p-3 rounded-md bg-destructive/10 text-destructive text-sm" role="alert">
 			Startup failed: {pullError}
 		</div>
-	{:else if startup?.status === 'failed' && !pullError}
+	{:else if startup?.status === 'failed'}
 		<div class="mb-4 p-3 rounded-md bg-destructive/10 text-destructive text-sm" role="alert">
 			Startup failed: {startup.message}
 		</div>
@@ -103,105 +293,166 @@
 			<div class="flex items-center justify-between">
 				<div>
 					<Card.Title>{shard.displayName}</Card.Title>
-					<Card.Description>
-						{shard.driver} &middot; Port {shard.port}
-					</Card.Description>
+					<Card.Description>{shard.driver} &middot; Port {shard.port}</Card.Description>
 				</div>
-				<div class="flex items-center gap-2">
-					<Badge variant={runtimeState === 'running' ? 'default' : 'secondary'}>
-						{runtimeState}
-					</Badge>
-				</div>
+				<Badge variant={runtimeState === 'running' ? 'default' : 'secondary'}>{runtimeState}</Badge>
 			</div>
 		</Card.Header>
-
 		<Card.Content>
-			<div class="flex gap-2 mb-4">
+			<div class="flex gap-2">
 				{#if runtimeState === 'starting'}
-					<form method="post" action="?/cancel">
-						<Button type="submit" variant="destructive">Force Quit</Button>
-					</form>
+					<form method="post" action="?/cancel"><Button type="submit" variant="destructive">Force Quit</Button></form>
 				{:else}
-					<form method="post" action="?/start">
-						<Button type="submit" variant="default" disabled={runtimeState !== 'stopped'}>Start</Button>
-					</form>
-					<form method="post" action="?/stop">
-						<Button type="submit" variant="secondary" disabled={runtimeState !== 'running'}>Stop</Button>
-					</form>
-					<form method="post" action="?/restart">
-						<Button type="submit" variant="outline" disabled={runtimeState !== 'running'}>Restart</Button>
-					</form>
+					<form method="post" action="?/start"><Button type="submit" variant="default" disabled={runtimeState !== 'stopped'}>Start</Button></form>
+					<form method="post" action="?/stop"><Button type="submit" variant="secondary" disabled={runtimeState !== 'running'}>Stop</Button></form>
+					<form method="post" action="?/restart"><Button type="submit" variant="outline" disabled={runtimeState !== 'running'}>Restart</Button></form>
 				{/if}
 			</div>
-
-			{#if stats}
-				<div class="grid grid-cols-3 gap-4 mb-4 text-sm">
-					<div class="p-3 rounded-md bg-muted">
-						<span class="text-muted-foreground">CPU</span>
-						<p class="font-mono text-lg">{stats.cpuPercent.toFixed(1)}%</p>
-					</div>
-					<div class="p-3 rounded-md bg-muted">
-						<span class="text-muted-foreground">Memory</span>
-						<p class="font-mono text-lg">{stats.memoryMb.toFixed(0)} MB</p>
-					</div>
-					<div class="p-3 rounded-md bg-muted">
-						<span class="text-muted-foreground">Memory %</span>
-						<p class="font-mono text-lg">{stats.memoryPercent.toFixed(1)}%</p>
-					</div>
-				</div>
-			{/if}
-		</Card.Content>
-	</Card.Root>
-
-	<Card.Root class="mb-6">
-		<Card.Header>
-			<Card.Title>Console</Card.Title>
-		</Card.Header>
-		<Card.Content>
-			<form method="post" action="?/command" class="flex gap-2 mb-4">
-				<Input
-					type="text"
-					name="command"
-					bind:value={commandInput}
-					placeholder="Type a command..."
-					class="flex-1"
-				/>
-				<Button type="submit" variant="outline">Send</Button>
-			</form>
-
-			{#if commandOutput}
-				<pre class="text-xs p-3 rounded bg-muted mb-4 overflow-x-auto">{commandOutput}</pre>
-			{/if}
 		</Card.Content>
 	</Card.Root>
 
 	<Card.Root>
 		<Card.Header>
-			<div class="flex items-center justify-between">
-				<Card.Title>Live Logs</Card.Title>
-				<div class="flex gap-2">
-					{#if logConnected}
-						<Button variant="ghost" size="sm" onclick={disconnectLogs}>Disconnect</Button>
-					{:else}
-						<Button variant="ghost" size="sm" onclick={connectLogs}>Connect</Button>
-					{/if}
-					<Button variant="ghost" size="sm" onclick={() => (logLines = [])}>Clear</Button>
+			<div class="flex items-center justify-between gap-4">
+				<div>
+					<Card.Title>Console</Card.Title>
+					<Card.Description>
+						{terminalTransport === 'pty' ? 'Interactive PTY console and RCON commands' : 'Live server output and RCON commands'}
+					</Card.Description>
+				</div>
+				<div class="flex items-center gap-2 text-xs text-muted-foreground">
+					<span class:status-dot-active={logConnected} class="status-dot"></span>
+					{logConnected ? 'Connected' : terminalReady ? 'Reconnecting...' : 'Loading...'}
 				</div>
 			</div>
 		</Card.Header>
 		<Card.Content>
-			<pre class="text-xs p-3 rounded bg-black text-green-400 overflow-auto max-h-96 font-mono">
-				{#if logLines.length === 0 && !logConnected}
-					<span class="text-gray-500">Click "Connect" to start streaming logs.</span>
-				{:else if logLines.length === 0 && logConnected}
-					<span class="text-gray-500">Connected, waiting for log output…</span>
-				{:else}
-					{#each logLines as line}
-						{line.trim()}
-						<br />
-					{/each}
-				{/if}
-			</pre>
+			<div class="console-wrapper">
+				<div class="terminal-actions">
+					<Button variant="ghost" size="sm" onclick={clearTerminal}>Clear</Button>
+					{#if logConnected}
+						<Button variant="ghost" size="sm" onclick={disconnectTerminal}>Disconnect</Button>
+					{:else}
+						<Button variant="ghost" size="sm" onclick={connectTerminal}>Connect</Button>
+					{/if}
+				</div>
+				<div bind:this={terminalContainer} class="terminal-container" aria-label="Server terminal">
+					{#if terminalError}
+						<div class="terminal-error">Terminal failed to initialize: {terminalError}</div>
+					{/if}
+				</div>
+			</div>
+
+			{#if terminalTransport === 'legacy'}
+				<form method="post" action="?/command" use:enhance={submitCommand} class="command-input">
+					{#if commandHistory.length}
+						<div class="history" aria-label="Command history">
+							{#each commandHistory as command}
+								<button type="button" class="history-item" onclick={() => (commandInput = command)}>{command}</button>
+							{/each}
+						</div>
+					{/if}
+					<div class="flex gap-2">
+						<Input
+							name="command"
+							bind:value={commandInput}
+							onkeydown={handleCommandKeydown}
+							oninput={() => (historyIndex = -1)}
+							placeholder="Type a command..."
+							disabled={commandBusy || runtimeState !== 'running'}
+							autocomplete="off"
+						/>
+						<Button type="submit" variant="outline" disabled={commandBusy || runtimeState !== 'running'}>
+							{commandBusy ? 'Sending...' : 'Send'}
+						</Button>
+					</div>
+				</form>
+			{/if}
 		</Card.Content>
 	</Card.Root>
 </div>
+
+<style>
+	.console-wrapper {
+		position: relative;
+		border: 1px solid hsl(var(--border));
+		border-radius: 0.5rem;
+		background: #1e1e1e;
+		overflow: hidden;
+	}
+
+	.terminal-container {
+		height: 28rem;
+		min-height: 20rem;
+		padding: 0.5rem;
+	}
+
+	:global(.terminal-container .xterm) {
+		height: 100%;
+	}
+
+	.terminal-actions {
+		position: absolute;
+		top: 0.35rem;
+		right: 0.5rem;
+		z-index: 1;
+		display: flex;
+		gap: 0.25rem;
+		opacity: 0;
+		transition: opacity 150ms ease;
+	}
+
+	.console-wrapper:hover .terminal-actions,
+	.console-wrapper:focus-within .terminal-actions {
+		opacity: 1;
+	}
+
+	.status-dot {
+		display: inline-block;
+		width: 0.45rem;
+		height: 0.45rem;
+		border-radius: 999px;
+		background: hsl(var(--muted-foreground));
+	}
+
+	.status-dot-active {
+		background: hsl(var(--primary));
+	}
+
+	.terminal-error {
+		padding: 1rem;
+		color: #fca5a5;
+		font: 0.8rem ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+	}
+
+	.command-input {
+		position: relative;
+		margin-top: 0.75rem;
+	}
+
+	.history {
+		display: flex;
+		gap: 0.35rem;
+		max-width: 100%;
+		overflow-x: auto;
+		margin-bottom: 0.4rem;
+	}
+
+	.history-item {
+		max-width: 18rem;
+		padding: 0.2rem 0.65rem;
+		border: 1px solid hsl(var(--border));
+		border-radius: 999px;
+		background: hsl(var(--muted));
+		color: hsl(var(--muted-foreground));
+		font: 0.75rem ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		cursor: pointer;
+	}
+
+	.history-item:hover {
+		color: hsl(var(--foreground));
+	}
+</style>

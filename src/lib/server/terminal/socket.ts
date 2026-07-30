@@ -1,0 +1,226 @@
+import { Server, type Socket } from 'socket.io';
+import type { IPty } from 'bun-pty';
+import { createHash } from 'node:crypto';
+import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
+import { getSession } from '$lib/server/adapters/persistence/session-store';
+import { resolveRoot } from '$lib/server/adapters/filesystem/root';
+import { scanManifests } from '$lib/server/adapters/filesystem/manifest-repo';
+
+const SOCKET_PATH = '/socket.io/';
+const HISTORY_LIMIT = 256_000;
+
+const ORPHAN_TIMEOUT_MS = 30_000;
+
+interface TerminalSession {
+	pty: IPty;
+	clients: Set<Socket>;
+	history: string;
+	orphanTimer?: ReturnType<typeof setTimeout>;
+}
+
+const sessions = new Map<string, TerminalSession>();
+const pendingSessions = new Map<string, Promise<TerminalSession>>();
+let engine: any = null;
+let initializing: Promise<void> | null = null;
+
+function hashSessionToken(token: string): string {
+	return createHash('sha256').update(token).digest('hex');
+}
+
+function getCookie(request: Request, name: string): string | null {
+	const value = request.headers.get('cookie')
+		?.split(';')
+		.map((part) => part.trim())
+		.find((part) => part.startsWith(`${name}=`))
+		?.slice(name.length + 1);
+	return value ? decodeURIComponent(value) : null;
+}
+
+function isAuthenticated(request: Request): boolean {
+	const token = getCookie(request, 'session');
+	if (!token) return false;
+
+	const session = getSession(getDatabaseSync(resolveRoot()), hashSessionToken(token));
+	return Boolean(session && new Date(session.expires_at) > new Date());
+}
+
+function getShard(shardId: string) {
+	const entry = scanManifests(resolveRoot()).valid.find(({ manifest }) => manifest.id === shardId);
+	if (!entry) throw new Error('Shard not found');
+	return entry;
+}
+
+function validDimension(value: unknown, max: number): value is number {
+	return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= max;
+}
+
+function appendHistory(session: TerminalSession, data: string): void {
+	session.history = `${session.history}${data}`.slice(-HISTORY_LIMIT);
+}
+
+function removeClient(shardId: string, socket: Socket): void {
+	const session = sessions.get(shardId);
+	if (!session) return;
+	if (!session.clients.delete(socket) || session.clients.size > 0) return;
+
+	session.orphanTimer = setTimeout(() => {
+		if (session.clients.size === 0) {
+			session.pty.kill();
+			sessions.delete(shardId);
+		}
+	}, ORPHAN_TIMEOUT_MS);
+}
+
+async function createSession(shardId: string, containerName: string, cols: number, rows: number): Promise<TerminalSession> {
+	const { spawn } = await import(/* @vite-ignore */ 'bun-pty');
+	const pty = spawn('docker', ['attach', '--sig-proxy=false', containerName], {
+		name: 'xterm-256color',
+		cols,
+		rows
+	});
+	const session: TerminalSession = { pty, clients: new Set(), history: '' };
+
+	pty.onData((data) => {
+		appendHistory(session, data);
+		for (const client of session.clients) client.emit('terminal:output', data);
+	});
+	pty.onExit(({ exitCode, signal }) => {
+		for (const client of session.clients) client.emit('terminal:exit', { exitCode, signal });
+		sessions.delete(shardId);
+	});
+
+	sessions.set(shardId, session);
+	return session;
+}
+
+async function attachSocket(socket: Socket, payload: unknown): Promise<void> {
+	if (!payload || typeof payload !== 'object') throw new Error('Invalid terminal payload');
+	const { shardId, cols, rows } = payload as Record<string, unknown>;
+	if (typeof shardId !== 'string' || !validDimension(cols, 400) || !validDimension(rows, 200)) {
+		throw new Error('Invalid terminal dimensions or shard');
+	}
+
+	const entry = getShard(shardId);
+	const currentShardId = socket.data.terminalShardId as string | undefined;
+	if (currentShardId && currentShardId !== shardId) removeClient(currentShardId, socket);
+
+	let session = sessions.get(shardId);
+	if (!session) {
+		let pending = pendingSessions.get(shardId);
+		if (!pending) {
+			pending = createSession(shardId, entry.manifest.runtime.containerName, cols, rows);
+			pendingSessions.set(shardId, pending);
+		}
+		try {
+			session = await pending;
+		} finally {
+			if (pendingSessions.get(shardId) === pending) pendingSessions.delete(shardId);
+		}
+	}
+	if (session.orphanTimer) clearTimeout(session.orphanTimer);
+	if (!session.clients.has(socket)) {
+		session.clients.add(socket);
+		socket.data.terminalShardId = shardId;
+		socket.emit('terminal:history', session.history);
+	}
+	session.pty.resize(cols, rows);
+	socket.emit('terminal:attached', { shardId, cols, rows });
+}
+
+const io = new Server();
+
+export async function initializeTerminalSocket(): Promise<void> {
+	if (engine) return;
+	if (initializing) return initializing;
+	initializing = (async () => {
+		try {
+			const { Server: Engine } = await import(/* @vite-ignore */ '@socket.io/bun-engine');
+			engine = new Engine({
+				path: SOCKET_PATH,
+				allowRequest: async (request) => {
+					if (!isAuthenticated(request)) throw new Error('Authentication required');
+				}
+			});
+			io.bind(engine);
+		} catch (error) {
+			initializing = null;
+			console.error('[terminal.socket] initialization failed', error);
+		}
+	})();
+	return initializing;
+}
+
+io.on('connection', (socket) => {
+	socket.on('terminal:attach', (payload) => {
+		void attachSocket(socket, payload).catch((error) => {
+			socket.emit('terminal:error', error instanceof Error ? error.message : 'Terminal attach failed');
+		});
+	});
+
+	socket.on('terminal:input', (payload) => {
+		const shardId = socket.data.terminalShardId as string | undefined;
+		const data = typeof payload === 'object' && payload !== null
+			? (payload as { data?: unknown }).data
+			: payload;
+		const session = shardId && sessions.get(shardId);
+		if (session && typeof data === 'string' && data.length <= 16_384) session.pty.write(data);
+	});
+
+	socket.on('terminal:resize', (payload) => {
+		const shardId = socket.data.terminalShardId as string | undefined;
+		const session = shardId && sessions.get(shardId);
+		if (!session || !payload || typeof payload !== 'object') return;
+		const { cols, rows } = payload as Record<string, unknown>;
+		if (validDimension(cols, 400) && validDimension(rows, 200)) session.pty.resize(cols, rows);
+	});
+
+	socket.on('terminal:detach', () => {
+		const shardId = socket.data.terminalShardId as string | undefined;
+		if (shardId) removeClient(shardId, socket);
+		socket.data.terminalShardId = undefined;
+	});
+
+	socket.on('disconnect', () => {
+		const shardId = socket.data.terminalShardId as string | undefined;
+		if (shardId) removeClient(shardId, socket);
+	});
+});
+
+process.once('sveltekit:shutdown', () => {
+	for (const session of sessions.values()) session.pty.kill();
+	sessions.clear();
+	if (engine) {
+		io.close();
+		engine.close();
+	}
+});
+
+export const terminalSocketWebsocket = {
+	open(ws: any) {
+		engine?.onWebSocketOpen(ws);
+	},
+	message(ws: any, message: any) {
+		engine?.onWebSocketMessage(ws, message);
+	},
+	close(ws: any, code: number, message: string) {
+		engine?.onWebSocketClose(ws, code, message);
+	},
+	maxPayloadLength: 1_000_000
+};
+
+export function sendTerminalInput(shardId: string, data: string): boolean {
+	const session = sessions.get(shardId);
+	if (!session) return false;
+	session.pty.write(data);
+	return true;
+}
+
+export async function handleTerminalSocket(
+	request: Request,
+	server: Bun.Server<any> | undefined
+): Promise<Response> {
+	await initializeTerminalSocket();
+	if (!engine) return new Response('Socket.IO engine unavailable', { status: 503 });
+	if (!server) return new Response('Socket.IO Bun server unavailable', { status: 503 });
+	return engine.handleRequest(request, server);
+}

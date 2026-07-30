@@ -1,6 +1,7 @@
 import { validateDeploymentSpec } from './policy';
 import type { ShardManifestV1 } from '$lib/server/core/shard';
 import type { ShardDeploymentSpec } from '$lib/server/core/deployment';
+import { isPtyTerminalEnabled } from '$lib/server/terminal/config';
 
 export interface RenderComposeInput {
 	manifest: ShardManifestV1;
@@ -57,7 +58,7 @@ ${labels}
       - SETUID
       - SETGID
     network_mode: bridge
-    stdin_open: false
-    tty: false
+    stdin_open: ${isPtyTerminalEnabled()}
+    tty: ${isPtyTerminalEnabled()}
 `;
 }

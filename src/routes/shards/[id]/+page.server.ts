@@ -10,6 +10,8 @@ import { getAppServices } from '$lib/server/composition';
 import type { DerivedRuntimeState } from '$lib/server/core/runtime-state';
 import type { ShardManifestV1 } from '$lib/server/core/shard';
 import type { ServerDriver } from '$lib/server/contracts/server-driver';
+import { getTerminalTransport, isPtyTerminalEnabled } from '$lib/server/terminal/config';
+import { sendTerminalInput } from '$lib/server/terminal/socket';
 import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
 import {
 	claimOperation,
@@ -20,7 +22,7 @@ import {
 } from '$lib/server/adapters/persistence/operation-store';
 import { startupProgressMap } from '$lib/server/startup-state';
 import { join, dirname } from 'node:path';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 
 export async function load({ params }) {
 	const root = resolveRoot();
@@ -74,6 +76,7 @@ export async function load({ params }) {
 	}
 
 	return {
+		terminalTransport: getTerminalTransport(),
 		shard: {
 			id: entry.manifest.id,
 			slug: entry.manifest.slug,
@@ -105,8 +108,8 @@ export const actions = {
 		const driver = services.drivers.get(entry.manifest.driver);
 		const composeFile = join(entry.shardRoot, 'compose.yaml');
 
-		// Generate compose.yaml on the fly if missing (e.g. created via UI without worker)
-		if (!existsSync(composeFile)) {
+		// Generate compose.yaml on the fly if missing or if PTY mode was enabled later.
+		if (needsComposeRegeneration(composeFile)) {
 			const manifest = readManifest(entry.shardRoot);
 			if (!manifest) return fail(400, { message: 'Shard manifest not found' });
 
@@ -206,12 +209,16 @@ export const actions = {
 		}
 
 		try {
-			const cmd = driver.gracefulStopCommand(entry.manifest);
-			if (cmd) {
-				try {
-					await runtime.execute(entry.manifest.runtime.containerName, cmd.split(' '));
-				} catch {
-					// Container may already be stopped — continue
+			if (isPtyTerminalEnabled()) {
+				sendTerminalInput(entry.manifest.id, 'stop\n');
+			} else {
+				const cmd = driver.gracefulStopCommand(entry.manifest);
+				if (cmd) {
+					try {
+						await runtime.execute(entry.manifest.runtime.containerName, cmd.split(' '));
+					} catch {
+						// Container may already be stopped — continue
+					}
 				}
 			}
 			await runtime.stop(composeFile, entry.manifest.runtime.projectName, 30);
@@ -235,7 +242,7 @@ export const actions = {
 		const runtime = new DockerCliRuntime();
 		const composeFile = join(entry.shardRoot, 'compose.yaml');
 
-		if (!existsSync(composeFile)) {
+		if (needsComposeRegeneration(composeFile)) {
 			const manifest = readManifest(entry.shardRoot);
 			if (manifest) generateCompose(entry.shardRoot, manifest, driver);
 		}
@@ -254,6 +261,10 @@ export const actions = {
 	},
 
 	command: async ({ params, request }) => {
+		if (isPtyTerminalEnabled()) {
+			return fail(409, { message: 'PTY terminal is active; use the terminal directly' });
+		}
+
 		const data = await request.formData();
 		const command = data.get('command') as string;
 		if (!command || command.length > 256) {
@@ -369,6 +380,20 @@ async function runStart(task: StartRun): Promise<void> {
 		}
 		task.progress.lines.push(`[error] ${task.progress.error}`);
 		task.progress.done = true;
+	}
+}
+
+function needsComposeRegeneration(composeFile: string): boolean {
+	if (!existsSync(composeFile)) return true;
+	try {
+		const compose = readFileSync(composeFile, 'utf8');
+		const envFile = join(dirname(composeFile), '.env');
+		const env = existsSync(envFile) ? readFileSync(envFile, 'utf8') : '';
+		const hasRcon = /(^|\n)ENABLE_RCON=true(\n|$)/.test(env);
+		const interactive = compose.includes('stdin_open: true') && compose.includes('tty: true');
+		return isPtyTerminalEnabled() ? !interactive || hasRcon : !hasRcon;
+	} catch {
+		return true;
 	}
 }
 
