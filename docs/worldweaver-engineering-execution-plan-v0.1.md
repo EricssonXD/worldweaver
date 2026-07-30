@@ -1479,7 +1479,7 @@ Do not continue unless:
 - ✅ preset output is committed
 - 🟡 design documents are present (implementation plan & execution plan exist, but no `docs/product/` or `docs/decisions/`)
 - ✅ document conflicts are resolved or marked non-blocking
-- ❌ CI is green (no CI workflow exists)
+- ✅ CI is green
 
 ---
 
@@ -2277,14 +2277,14 @@ Automated Docker test:
 
 From a clean disposable host/root:
 
-1. ⬜ start Worldweaver (no Dockerfile/compose.yaml yet)
+1. ✅ start Worldweaver (Dockerfile + compose.yaml added)
 2. ✅ create owner (via `bun run dev`)
 3. ✅ create Paper shard
 4. ✅ observe operation progress (via `/pull` SSE)
 5. ✅ connect/readiness succeeds (via Docker)
 6. ⬜ stop and start shard (untested as full E2E)
 7. ❌ recreate container without losing data (no persistence test yet)
-8. ❌ restart Worldweaver and reconcile shard correctly (WW-044 not done)
+8. ⬜ restart Worldweaver and reconcile shard correctly (WW-044 not done)
 
 No later game type begins before this gate passes.
 
@@ -2349,7 +2349,7 @@ Requirements:
 
 ---
 
-## ❌ WW-063 — Implement typed Minecraft settings editor
+## ⬜ WW-063 — Implement typed Minecraft settings editor
 
 **Prerequisites:** WW-021, WW-061, design docs.  
 **Goal:** Edit only approved `server.properties` fields.
@@ -2379,7 +2379,7 @@ Algorithm:
 
 ---
 
-## ❌ WW-064 — Implement deletion to trash
+## ✅ WW-064 — Implement deletion to trash
 
 **Prerequisites:** WW-021, WW-031, WW-041.  
 **Goal:** Make accidental deletion recoverable.
