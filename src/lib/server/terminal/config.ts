@@ -11,3 +11,8 @@ export function getTerminalTransport(): TerminalTransport {
 export function isPtyTerminalEnabled(): boolean {
 	return getTerminalTransport() === 'pty';
 }
+
+export function isTerminalSocketEnabled(): boolean {
+	const isDevelopment = import.meta.env?.DEV === true || globalThis.process?.env?.NODE_ENV === 'development';
+	return isPtyTerminalEnabled() && !isDevelopment;
+}

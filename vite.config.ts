@@ -3,6 +3,18 @@ import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig, type Plugin } from 'vite';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 
+function initializeDevelopmentTerminalSocket(): Plugin {
+	return {
+		name: 'worldweaver-development-terminal-socket',
+		configureServer(server) {
+			if (process.env.NODE_ENV !== 'development' || !server.httpServer) return;
+			void server.ssrLoadModule('/src/lib/server/terminal/socket.ts')
+				.then(({ initializeDevelopmentTerminalSocket: initialize }) => initialize(server.httpServer!))
+				.catch((error) => server.config.logger.error(`[terminal.socket] development initialization failed: ${error}`));
+		}
+	};
+}
+
 function exposeWebsocketHook(): Plugin {
 	return {
 		name: 'worldweaver-sveltekit-websocket-hook',
@@ -25,10 +37,12 @@ function exposeWebsocketHook(): Plugin {
 export default defineConfig({
 	plugins: [
 		tailwindcss(),
+		initializeDevelopmentTerminalSocket(),
 		sveltekit(),
 		exposeWebsocketHook()
 	],
 	ssr: {
-		external: ['bun:sqlite', 'bun:ffi']
+		external: ['bun:sqlite', 'bun:ffi'],
+		noExternal: ['@socket.io/bun-engine']
 	}
 });

@@ -1,6 +1,7 @@
 import { Server, type Socket } from 'socket.io';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import type { IncomingMessage, Server as NodeHttpServer } from 'node:http';
 import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
 import { getSession } from '$lib/server/adapters/persistence/session-store';
 import { resolveRoot } from '$lib/server/adapters/filesystem/root';
@@ -29,6 +30,7 @@ interface TerminalSession {
 const sessions = new Map<string, TerminalSession>();
 const pendingSessions = new Map<string, Promise<TerminalSession>>();
 let engine: any = null;
+let nodeHttpServer: NodeHttpServer | null = null;
 let initializing: Promise<void> | null = null;
 
 function hashSessionToken(token: string): string {
@@ -49,6 +51,18 @@ function isAuthenticated(request: Request): boolean {
 	if (!token) return false;
 
 	const session = getSession(getDatabaseSync(resolveRoot()), hashSessionToken(token));
+	return Boolean(session && new Date(session.expires_at) > new Date());
+}
+
+function isNodeAuthenticated(request: IncomingMessage): boolean {
+	const token = request.headers.cookie
+		?.split(';')
+		.map((part) => part.trim())
+		.find((part) => part.startsWith('session='))
+		?.slice('session='.length);
+	if (!token) return false;
+
+	const session = getSession(getDatabaseSync(resolveRoot()), hashSessionToken(decodeURIComponent(token)));
 	return Boolean(session && new Date(session.expires_at) > new Date());
 }
 
@@ -156,18 +170,32 @@ async function attachSocket(socket: Socket, payload: unknown): Promise<void> {
 
 const io = new Server();
 
+const socketOptions = {
+	path: SOCKET_PATH,
+	allowRequest: async (request: Request) => {
+		if (!isAuthenticated(request)) throw new Error('Authentication required');
+	}
+};
+
+export function initializeDevelopmentTerminalSocket(server: NodeHttpServer): void {
+	if (nodeHttpServer === server) return;
+	nodeHttpServer = server;
+	io.attach(server, {
+		path: SOCKET_PATH,
+		allowRequest: (request, callback) => {
+			const authenticated = isNodeAuthenticated(request);
+			callback(authenticated ? null : 'Authentication required', authenticated);
+		}
+	});
+}
+
 export async function initializeTerminalSocket(): Promise<void> {
 	if (engine) return;
 	if (initializing) return initializing;
 	initializing = (async () => {
 		try {
-			const { Server: Engine } = await import(/* @vite-ignore */ '@socket.io/bun-engine');
-			engine = new Engine({
-				path: SOCKET_PATH,
-				allowRequest: async (request) => {
-					if (!isAuthenticated(request)) throw new Error('Authentication required');
-				}
-			});
+			const { Server: Engine } = await import('@socket.io/bun-engine');
+			engine = new Engine(socketOptions);
 			io.bind(engine);
 		} catch (error) {
 			initializing = null;
@@ -216,9 +244,9 @@ io.on('connection', (socket) => {
 process.once('sveltekit:shutdown', () => {
 	for (const session of sessions.values()) session.pty.kill();
 	sessions.clear();
-	if (engine) {
+	if (engine || nodeHttpServer) {
 		io.close();
-		engine.close();
+		engine?.close();
 	}
 });
 
