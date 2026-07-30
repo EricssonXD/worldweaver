@@ -1,7 +1,8 @@
 import { Server, type Socket } from 'socket.io';
 import { createHash } from 'node:crypto';
 import { request as httpRequest, type IncomingMessage, type Server as NodeHttpServer } from 'node:http';
-import type { Duplex } from 'node:stream';
+import { createConnection } from 'node:net';
+import { Duplex } from 'node:stream';
 import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
 import { getSession } from '$lib/server/adapters/persistence/session-store';
 import { resolveRoot } from '$lib/server/adapters/filesystem/root';
@@ -94,20 +95,71 @@ function removeClient(shardId: string, socket: Socket): void {
 	}, ORPHAN_TIMEOUT_MS);
 }
 
-function attachDockerContainer(containerName: string): Promise<Duplex> {
+export function parseDockerAttachHeaders(data: Buffer): { statusCode: number; head: Buffer } | null {
+	const headerEnd = data.indexOf('\r\n\r\n');
+	if (headerEnd < 0) return null;
+	const statusLine = data.subarray(0, headerEnd).toString().split('\r\n', 1)[0];
+	const match = /^HTTP\/\d(?:\.\d)?\s+(\d{3})\b/.exec(statusLine);
+	if (!match) throw new Error('Invalid Docker attach response');
+	return { statusCode: Number(match[1]), head: data.subarray(headerEnd + 4) };
+}
+
+function bridgeDockerSocket(socket: Duplex, head: Buffer): Duplex {
+	const stream = new Duplex({
+		read() {},
+		write(chunk, encoding, callback) {
+			if (!socket.write(chunk, encoding)) socket.once('drain', callback);
+			else callback();
+		},
+		destroy(error, callback) {
+			socket.destroy(error ?? undefined);
+			callback(error);
+		}
+	});
+	socket.on('data', (chunk) => stream.push(chunk));
+	socket.once('end', () => stream.push(null));
+	socket.once('error', (error) => stream.destroy(error));
+	if (head.length > 0) stream.push(head);
+	return stream;
+}
+
+export function attachDockerContainer(containerName: string): Promise<Duplex> {
 	return new Promise((resolve, reject) => {
-		const request = httpRequest({
-			socketPath: DOCKER_SOCKET_PATH,
-			method: 'POST',
-			path: `/containers/${encodeURIComponent(containerName)}/attach?stream=1&stdout=1&stderr=1&stdin=1`,
-			headers: { Connection: 'Upgrade', Upgrade: 'tcp' }
-		}, (response) => {
-			response.resume();
-			reject(new Error(`Docker attach failed (${response.statusCode ?? 'unknown'})`));
-		});
-		request.once('upgrade', (_response, socket) => resolve(socket));
-		request.once('error', reject);
-		request.end();
+		const socket = createConnection({ path: DOCKER_SOCKET_PATH });
+		let buffer = Buffer.alloc(0);
+		let settled = false;
+
+		const fail = (error: Error) => {
+			if (settled) return;
+			settled = true;
+			socket.destroy();
+			reject(error);
+		};
+		const onData = (chunk: Buffer) => {
+			buffer = Buffer.concat([buffer, chunk]);
+			if (buffer.length > 65_536) return fail(new Error('Docker attach response headers too large'));
+
+			let response: ReturnType<typeof parseDockerAttachHeaders>;
+			try {
+				response = parseDockerAttachHeaders(buffer);
+			} catch (error) {
+				return fail(error instanceof Error ? error : new Error(String(error)));
+			}
+			if (!response) return;
+			socket.off('data', onData);
+			if (response.statusCode !== 101) {
+				return fail(new Error(`Docker attach failed (${response.statusCode})`));
+			}
+			settled = true;
+			resolve(bridgeDockerSocket(socket, response.head));
+		};
+
+		socket.on('data', onData);
+		socket.once('error', fail);
+		socket.once('connect', () => socket.write(
+			`POST /containers/${encodeURIComponent(containerName)}/attach?stream=1&stdout=1&stderr=1&stdin=1 HTTP/1.1\r\n` +
+			'Host: docker\r\nConnection: Upgrade\r\nUpgrade: tcp\r\nContent-Length: 0\r\n\r\n'
+		));
 	});
 }
 

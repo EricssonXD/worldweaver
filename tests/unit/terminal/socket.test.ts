@@ -1,0 +1,57 @@
+import { describe, expect, it } from 'bun:test';
+import { createServer } from 'node:net';
+import { join } from 'node:path';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+
+const socketPath = join(mkdtempSync(join(tmpdir(), 'worldweaver-docker-')), 'docker.sock');
+process.env.DOCKER_SOCKET_PATH = socketPath;
+const { attachDockerContainer, parseDockerAttachHeaders } = await import('../../../src/lib/server/terminal/socket');
+
+describe('Docker attach response', () => {
+	it('parses the 101 response and preserves bytes after the headers', () => {
+		const response = parseDockerAttachHeaders(Buffer.from(
+			'HTTP/1.1 101 UPGRADED\r\nConnection: Upgrade\r\n\r\nhello'
+		));
+		expect(response?.statusCode).toBe(101);
+		expect(response?.head.toString()).toBe('hello');
+	});
+
+	it('waits for complete headers', () => {
+		expect(parseDockerAttachHeaders(Buffer.from('HTTP/1.1 101 UPGRADED\r\n'))).toBeNull();
+	});
+
+	it('forwards output and input through the hijacked socket', async () => {
+		const server = createServer((client) => {
+			let request = Buffer.alloc(0);
+			let responded = false;
+			client.on('data', (chunk) => {
+				if (responded) return received.resolve(chunk.toString());
+				request = Buffer.concat([request, chunk]);
+				if (request.indexOf('\r\n\r\n') < 0) return;
+				responded = true;
+				client.write('HTTP/1.1 101 UPGRADED\r\nConnection: Upgrade\r\n\r\nserver-output');
+			});
+		});
+		const received = deferred();
+		await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+
+		try {
+			const stream = await attachDockerContainer('test-container');
+			const output = new Promise<string>((resolve) => stream.once('data', (data) => resolve(data.toString())));
+			stream.write('client-input');
+			expect(await output).toBe('server-output');
+			expect(await received.promise).toBe('client-input');
+			stream.destroy();
+		} finally {
+			server.close();
+			rmSync(socketPath, { force: true });
+		}
+	});
+});
+
+function deferred() {
+	let resolve!: (value: string) => void;
+	const promise = new Promise<string>((done) => (resolve = done));
+	return { promise, resolve };
+}
