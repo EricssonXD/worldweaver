@@ -78,19 +78,21 @@
 				rows: terminal?.rows ?? 24
 			});
 		});
-		socket.on('terminal:attached', () => (logConnected = true));
+		let attached = false;
+		socket.on('terminal:attached', () => { logConnected = true; attached = true; });
 		socket.on('terminal:history', (history: string) => writeTerminalRaw(history));
 		socket.on('terminal:output', (output: string) => writeTerminalRaw(output));
-		socket.on('terminal:error', (message: string) => writeTerminal(`\r\n[ERROR] ${message}`));
+		socket.on('terminal:error', (message: string) => {
+			writeTerminal(`\r\n[ERROR] ${message}`);
+			if (!attached) {
+				// Initial attach failed — clean up so reconnect can retry
+				socket.disconnect();
+				terminalSocket = null;
+			}
+		});
 		socket.on('terminal:exit', ({ exitCode }: { exitCode: number }) => {
 			logConnected = false;
 			writeTerminal(`\r\n[PROCESS EXITED: ${exitCode}]`);
-			setTimeout(() => {
-				if (terminalTransport === 'pty' && terminal) {
-					disconnectPty();
-					void connectPty();
-				}
-			}, 1000);
 		});
 		socket.on('connect_error', (error) => {
 			logConnected = false;
@@ -274,6 +276,15 @@
 			terminal?.dispose();
 			terminal = null;
 		};
+	});
+
+	// Reconnect terminal when runtimeState becomes 'running' after navigation/reconnect failures
+	$effect(() => {
+		data;
+		if (runtimeState === 'running' && terminalTransport === 'pty' && terminal && !logConnected) {
+			if (terminalSocket) disconnectPty();
+			void connectPty();
+		}
 	});
 </script>
 

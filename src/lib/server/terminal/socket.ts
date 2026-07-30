@@ -118,6 +118,7 @@ function bridgeDockerSocket(socket: Duplex, head: Buffer): Duplex {
 	});
 	socket.on('data', (chunk) => stream.push(chunk));
 	socket.once('end', () => stream.push(null));
+	socket.once('close', () => stream.destroy());
 	socket.once('error', (error) => stream.destroy(error));
 	if (head.length > 0) stream.push(head);
 	return stream;
@@ -194,7 +195,7 @@ async function createSession(shardId: string, containerName: string, cols: numbe
 	});
 	process.onExit(({ exitCode, signal }) => {
 		for (const client of session.clients) client.emit('terminal:exit', { exitCode, signal });
-		sessions.delete(shardId);
+		if (sessions.get(shardId) === session) sessions.delete(shardId);
 	});
 
 	sessions.set(shardId, session);

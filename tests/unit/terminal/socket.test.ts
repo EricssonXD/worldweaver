@@ -48,6 +48,31 @@ describe('Docker attach response', () => {
 			rmSync(socketPath, { force: true });
 		}
 	});
+
+	it('closes the wrapper when Docker closes the attach socket', async () => {
+		let connections = 0;
+		const server = createServer((client) => {
+			connections += 1;
+			client.once('data', () => {
+				client.write('HTTP/1.1 101 UPGRADED\r\nConnection: Upgrade\r\n\r\n');
+				setTimeout(() => client.destroy(), 100);
+			});
+		});
+		await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+
+		try {
+			const stream = await attachDockerContainer('test-container');
+			await new Promise<void>((resolve) => stream.once('close', resolve));
+			expect(stream.destroyed).toBe(true);
+
+			const replacement = await attachDockerContainer('test-container');
+			expect(connections).toBe(2);
+			replacement.destroy();
+		} finally {
+			server.close();
+			rmSync(socketPath, { force: true });
+		}
+	});
 });
 
 function deferred() {
