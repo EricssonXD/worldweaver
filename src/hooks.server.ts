@@ -5,7 +5,7 @@ import { ownerExists } from '$lib/server/adapters/persistence/owner-store';
 import { SESSION_LAST_SEEN_INTERVAL_MS } from '$lib/shared/constants';
 import { initialize } from '$lib/server/startup/init';
 import type { Handle } from '@sveltejs/kit';
-import { isPtyTerminalEnabled } from '$lib/server/terminal/config';
+import { isTerminalSocketEnabled } from '$lib/server/terminal/config';
 import { handleTerminalSocket, initializeTerminalSocket, terminalSocketWebsocket } from '$lib/server/terminal/socket';
 
 const PUBLIC_PATHS = ['/health', '/setup', '/login'];
@@ -15,13 +15,13 @@ function hashToken(token: string): string {
 	return createHash('sha256').update(token).digest('hex');
 }
 
-export const websocket = isPtyTerminalEnabled() ? terminalSocketWebsocket : undefined;
+export const websocket = isTerminalSocketEnabled() ? terminalSocketWebsocket : undefined;
 export const init = async () => {
-	if (isPtyTerminalEnabled()) await initializeTerminalSocket();
+	if (isTerminalSocketEnabled()) await initializeTerminalSocket();
 };
 
 export const handle: Handle = async ({ event, resolve }) => {
-	if (isPtyTerminalEnabled() && event.url.pathname.startsWith('/socket.io/')) {
+	if (isTerminalSocketEnabled() && event.url.pathname.startsWith('/socket.io/')) {
 		const platform = event.platform as { server?: Bun.Server<any>; request?: Request } | undefined;
 		// Bun requires the original request object for server.upgrade(); SvelteKit clones event.request.
 		const isUpgrade = event.request.headers.get('upgrade')?.toLowerCase() === 'websocket';

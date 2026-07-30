@@ -5,6 +5,7 @@ import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
 import { getSession } from '$lib/server/adapters/persistence/session-store';
 import { resolveRoot } from '$lib/server/adapters/filesystem/root';
 import { scanManifests } from '$lib/server/adapters/filesystem/manifest-repo';
+import { isTerminalSocketEnabled } from './config';
 
 const SOCKET_PATH = '/socket.io/';
 const HISTORY_LIMIT = 256_000;
@@ -157,7 +158,7 @@ async function attachSocket(socket: Socket, payload: unknown): Promise<void> {
 const io = new Server();
 
 export async function initializeTerminalSocket(): Promise<void> {
-	if (engine) return;
+	if (!isTerminalSocketEnabled() || engine) return;
 	if (initializing) return initializing;
 	initializing = (async () => {
 		try {
@@ -246,6 +247,7 @@ export async function handleTerminalSocket(
 	request: Request,
 	server: Bun.Server<any> | undefined
 ): Promise<Response> {
+	if (!isTerminalSocketEnabled()) return new Response('Socket.IO unavailable in development', { status: 503 });
 	await initializeTerminalSocket();
 	if (!engine) return new Response('Socket.IO engine unavailable', { status: 503 });
 	if (!server) return new Response('Socket.IO Bun server unavailable', { status: 503 });
