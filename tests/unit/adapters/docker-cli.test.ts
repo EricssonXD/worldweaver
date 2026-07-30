@@ -9,6 +9,7 @@ import {
 	makeInspectArgs,
 	makeLogsArgs,
 	makeExecArgs,
+	makeKillArgs,
 	makeStatsArgs,
 	makeListManagedArgs,
 	parseInspectOutput,
@@ -101,6 +102,14 @@ describe('Docker CLI argument construction', () => {
 			const args = makeExecArgs('ww-abc-123', ['rcon-cli', 'list']);
 			expect(args[2]).toBe('rcon-cli');
 			expect(args[3]).toBe('list');
+		});
+	});
+
+	describe('makeKillArgs', () => {
+		it('builds docker kill SIGINT args', () => {
+			expect(makeKillArgs('ww-abc-123', 'SIGINT')).toEqual([
+				'kill', '--signal', 'SIGINT', 'ww-abc-123'
+			]);
 		});
 	});
 

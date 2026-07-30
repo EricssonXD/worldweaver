@@ -5,6 +5,7 @@
 	import { Badge } from '$lib/components/ui/badge';
 	import { Input } from '$lib/components/ui/input';
 	import { onMount } from 'svelte';
+	import { ChevronDown } from '@lucide/svelte';
 	import '@xterm/xterm/css/xterm.css';
 	import type { Terminal } from '@xterm/xterm';
 	import type { Socket } from 'socket.io-client';
@@ -292,7 +293,7 @@
 		</div>
 	{/if}
 
-	<Card.Root class="mb-6">
+	<Card.Root class="mb-6 overflow-visible">
 		<Card.Header>
 			<div class="flex items-center justify-between">
 				<div>
@@ -308,7 +309,25 @@
 					<form method="post" action="?/cancel"><Button type="submit" variant="destructive">Force Quit</Button></form>
 				{:else}
 					<form method="post" action="?/start"><Button type="submit" variant="default" disabled={runtimeState !== 'stopped'}>Start</Button></form>
-					<form method="post" action="?/stop"><Button type="submit" variant="secondary" disabled={runtimeState !== 'running'}>Stop</Button></form>
+					<div class="stop-control">
+						<form method="post" action="?/stop">
+							<input type="hidden" name="level" value="1" />
+							<Button type="submit" variant="secondary" disabled={runtimeState !== 'running'}>Stop</Button>
+						</form>
+						<details class="stop-menu">
+							<summary aria-label="More stop options" title="More stop options"><ChevronDown size={16} /></summary>
+							<div class="stop-menu-items">
+								<form method="post" action="?/stop">
+									<input type="hidden" name="level" value="2" />
+									<button type="submit" disabled={runtimeState !== 'running'}>Send Ctrl+C</button>
+								</form>
+								<form method="post" action="?/stop">
+									<input type="hidden" name="level" value="3" />
+									<button type="submit" disabled={runtimeState !== 'running'}>Stop container</button>
+								</form>
+							</div>
+						</details>
+					</div>
 					<form method="post" action="?/restart"><Button type="submit" variant="outline" disabled={runtimeState !== 'running'}>Restart</Button></form>
 				{/if}
 			</div>
@@ -377,6 +396,50 @@
 </div>
 
 <style>
+	.stop-control {
+		position: relative;
+		display: flex;
+		gap: 1px;
+	}
+
+	.stop-menu summary {
+		display: grid;
+		place-items: center;
+		width: 2.25rem;
+		height: 2.25rem;
+		border-radius: 9999px;
+		background: hsl(var(--secondary));
+		color: hsl(var(--secondary-foreground));
+		cursor: pointer;
+		list-style: none;
+	}
+
+	.stop-menu summary::-webkit-details-marker { display: none; }
+	.stop-menu summary:focus-visible { outline: 3px solid hsl(var(--ring) / 0.3); }
+	.stop-menu-items {
+		position: absolute;
+		right: 0;
+		z-index: 10;
+		margin-top: 0.35rem;
+		min-width: 9rem;
+		padding: 0.25rem;
+		border: 1px solid hsl(var(--border));
+		border-radius: 0.5rem;
+		background: hsl(var(--background));
+		box-shadow: 0 4px 12px hsl(var(--foreground) / 0.12);
+	}
+
+	.stop-menu-items button {
+		width: 100%;
+		padding: 0.45rem 0.6rem;
+		border-radius: 0.35rem;
+		text-align: left;
+		font-size: 0.875rem;
+	}
+
+	.stop-menu-items button:hover:not(:disabled) { background: hsl(var(--muted)); }
+	.stop-menu-items button:disabled { opacity: 0.5; }
+
 	.console-wrapper {
 		position: relative;
 		border: 1px solid hsl(var(--border));

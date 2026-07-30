@@ -40,6 +40,10 @@ export function makeExecArgs(containerName: string, argv: string[]): string[] {
 	return ['exec', containerName, ...argv];
 }
 
+export function makeKillArgs(containerName: string, signal: 'SIGINT'): string[] {
+	return ['kill', '--signal', signal, containerName];
+}
+
 export function makeStatsArgs(containerName: string): string[] {
 	return ['stats', '--no-stream', '--format', '{{json .}}', containerName];
 }
@@ -309,6 +313,22 @@ export class DockerCliRuntime implements ContainerRuntime {
 			stdout: result.stdout,
 			stderr: result.stderr
 		};
+	}
+
+	async kill(containerName: string, signal: 'SIGINT'): Promise<void> {
+		const result = await runProcess({
+			executable: this.dockerExecutable,
+			args: makeKillArgs(containerName, signal),
+			timeoutMs: 30_000
+		});
+
+		if (result.exitCode !== 0) {
+			throw new WorldweaverError(
+				'DOCKER_COMMAND_FAILED',
+				`Docker kill failed: ${result.stderr || result.stdout}`,
+				{ containerName, signal, exitCode: result.exitCode }
+			);
+		}
 	}
 
 	async currentStats(containerName: string): Promise<CurrentStats | null> {

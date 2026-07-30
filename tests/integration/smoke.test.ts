@@ -277,6 +277,20 @@ describe('smoke tests', () => {
 		expect(commandResult.type).toBe('success');
 		expect(commandResult.data).toContain('fake docker exec');
 
+		for (const level of [1, 2, 3]) {
+			const stop = await fetch(`${baseUrl}/shards/${shardId}?/stop`, {
+				method: 'POST',
+				headers,
+				body: new URLSearchParams({ level: String(level) }),
+				redirect: 'manual'
+			});
+			expect(stop.status).toBe(303);
+		}
+		const invalidStop = await fetch(`${baseUrl}/shards/${shardId}?/stop`, {
+			method: 'POST', headers, body: new URLSearchParams({ level: '4' })
+		});
+		expect(invalidStop.status).toBe(400);
+
 		const createCancel = await fetch(`${baseUrl}/shards/new`, {
 			method: 'POST',
 			headers,

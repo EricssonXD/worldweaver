@@ -193,7 +193,10 @@ export const actions = {
 		redirect(303, `/shards/${params.id}`);
 	},
 
-	stop: async ({ params }) => {
+	stop: async ({ params, request }) => {
+		const level = Number((await request.formData()).get('level') ?? '1');
+		if (![1, 2, 3].includes(level)) return fail(400, { message: 'Invalid stop level' });
+
 		const root = resolveRoot();
 		const scan = scanManifests(root);
 		const entry = scan.valid.find(e => e.manifest.id === params.id);
@@ -210,21 +213,33 @@ export const actions = {
 		}
 
 		try {
-			if (isPtyTerminalEnabled()) {
-				sendTerminalInput(entry.manifest.id, 'stop\n');
-			} else {
+			if (level === 1) {
 				const cmd = driver.gracefulStopCommand(entry.manifest);
-				if (cmd) {
-					try {
-						await runtime.execute(entry.manifest.runtime.containerName, cmd.split(' '));
-					} catch {
-						// Container may already be stopped — continue
-					}
+				if (!cmd) {
+					// No server-level command; the container stop below is the fallback.
+				} else if (isPtyTerminalEnabled()) {
+					await ensureTerminalSession(entry.manifest.id);
+					sendTerminalInput(entry.manifest.id, `${cmd}\n`);
+				} else {
+					await runtime.execute(entry.manifest.runtime.containerName, cmd.split(' '));
 				}
+			} else if (level === 2) {
+				if (isPtyTerminalEnabled()) {
+					await ensureTerminalSession(entry.manifest.id);
+					sendTerminalInput(entry.manifest.id, '\x03');
+				} else {
+					await runtime.kill(entry.manifest.runtime.containerName, 'SIGINT');
+				}
+			} else {
+				await runtime.stop(composeFile, entry.manifest.runtime.projectName, 30);
 			}
-			await runtime.stop(composeFile, entry.manifest.runtime.projectName, 30);
+
+			// Compose uses `restart: unless-stopped`; mark levels 1/2 as manually stopped
+			// after delivering the graceful signal so Docker does not relaunch the server.
+			if (level !== 3) await runtime.stop(composeFile, entry.manifest.runtime.projectName, 30);
+
 			const db = getDatabaseSync(root);
-			writeAuditEvent(db, 'shard.stop', entry.manifest.slug, { shardId: entry.manifest.id });
+			writeAuditEvent(db, 'shard.stop', entry.manifest.slug, { shardId: entry.manifest.id, level });
 		} catch (err) {
 			return fail(500, { message: err instanceof Error ? err.message : 'Failed to stop' });
 		}
