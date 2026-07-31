@@ -33,7 +33,6 @@
 	let ptyConnecting = false;
 	let ptyAttempting = $state(false);
 	let ptyRetryTimer: ReturnType<typeof setTimeout> | undefined;
-	let ptyRetryCount = 0;
 	let logEventSource: EventSource | null = null;
 	let pullEventSource: EventSource | null = null;
 	let statusEventSource: EventSource | null = null;
@@ -70,121 +69,94 @@
 		logConnected = false;
 	}
 
+	function schedulePtyReconnect() {
+		if (ptyRetryTimer || runtimeState !== 'running' || !terminal) return;
+		ptyAttempting = true;
+		ptyRetryTimer = setTimeout(() => {
+			ptyRetryTimer = undefined;
+			if (runtimeState === 'running' && terminal && !terminalSocket) void connectPty();
+		}, 1000);
+	}
+
+	function closePtySocket(socket: Socket) {
+		if (terminalSocket !== socket) return;
+		terminalSocket = null;
+		terminalAttached = false;
+		logConnected = false;
+		socket.removeAllListeners();
+		socket.disconnect();
+	}
+
 	async function connectPty() {
-		if (!terminal) return;
-		// Keep one Socket.IO connection per terminal. Socket.IO handles transient
-		// network reconnects; only replace a socket that has fully closed.
-		if (terminalSocket?.connected && terminalAttached) return;
-		if (ptyConnecting || terminalSocket?.active) return;
+		if (!terminal || terminalSocket?.connected && terminalAttached || ptyConnecting || terminalSocket?.active) return;
 		ptyConnecting = true;
 		ptyAttempting = true;
 		try {
-		if (terminalSocket) {
-			terminalSocket.removeAllListeners();
-			terminalSocket.disconnect();
-			terminalSocket = null;
-		}
-		const { io } = await import('socket.io-client');
-		const socket = io({
-			path: '/socket.io/',
-			transports: ['websocket', 'polling'],
-			withCredentials: true,
-			autoConnect: false
-		});
-		terminalSocket = socket;
-		socket.on('connect', () => {
-			logConnected = false;
-			terminalAttached = false;
-			socket.emit('terminal:attach', {
-				shardId: shard.id,
-				cols: terminal?.cols ?? 80,
-				rows: terminal?.rows ?? 24
+			if (terminalSocket) closePtySocket(terminalSocket);
+			const { io } = await import('socket.io-client');
+			const socket = io({
+				path: '/socket.io/',
+				transports: ['websocket', 'polling'],
+				withCredentials: true,
+				autoConnect: false,
+				reconnection: false
 			});
-		});
-		let attached = false;
-		socket.on('terminal:attached', () => {
-			logConnected = true;
-			terminalAttached = true;
-			attached = true;
-			ptyRetryCount = 0;
-			ptyAttempting = false;
-		});
-		socket.on('terminal:history', (history: string) => writeTerminalRaw(history));
-		socket.on('terminal:output', (output: string) => writeTerminalRaw(output));
-		socket.on('terminal:error', (message: string) => {
+			terminalSocket = socket;
+			socket.on('connect', () => {
+				logConnected = false;
+				terminalAttached = false;
+				socket.emit('terminal:attach', {
+					shardId: shard.id,
+					cols: terminal?.cols ?? 80,
+					rows: terminal?.rows ?? 24
+				});
+			});
+			socket.on('terminal:attached', () => {
+				logConnected = true;
+				terminalAttached = true;
+				ptyAttempting = false;
+			});
+			socket.on('terminal:history', (history: string) => writeTerminalRaw(history));
+			socket.on('terminal:output', (output: string) => writeTerminalRaw(output));
+			socket.on('terminal:error', (message: string) => {
 				writeTerminal(`\r\n[ERROR] ${message}`);
-
-				if (!attached && terminalSocket === socket) {
-					socket.disconnect();
-					terminalSocket = null;
-
-					if (ptyRetryCount >= 10) {
-						writeTerminal(`\r\n[ERROR] Giving up after 10 retries`);
-						ptyAttempting = false;
-						return;
-					}
-
-					ptyRetryCount++;
-
-					writeTerminal(
-						`\r\n[INFO] Retrying PTY connection (${ptyRetryCount}/10)...`
-					);
-
-					ptyRetryTimer = setTimeout(() => {
-						ptyRetryTimer = undefined;
-
-						if (runtimeState === 'running' && !terminalSocket) {
-							void connectPty();
-						}
-					}, 1000);
-				}
+				closePtySocket(socket);
+				schedulePtyReconnect();
 			});
-		socket.on('terminal:exit', ({ exitCode }: { exitCode: number }) => {
-			if (terminalSocket !== socket) return;
-			logConnected = false;
-			terminalAttached = false;
-			writeTerminal(`\r\n[PROCESS EXITED: ${exitCode}]`);
-			// The status stream will reconnect a fresh attach when Docker is running again.
-			socket.disconnect();
-			terminalSocket = null;
-		});
-		socket.on('connect_error', (error) => {
-			logConnected = false;
-			console.error('Terminal socket connection failed', error);
-		});
-		socket.on('disconnect', () => {
-			if (terminalSocket !== socket) return;
-			logConnected = false;
-			terminalAttached = false;
-		});
-		socket.connect();
+			socket.on('terminal:exit', ({ exitCode }: { exitCode: number }) => {
+				if (terminalSocket !== socket) return;
+				writeTerminal(`\r\n[PROCESS EXITED: ${exitCode}]`);
+				closePtySocket(socket);
+				schedulePtyReconnect();
+			});
+			socket.on('connect_error', (error) => {
+				console.error('Terminal socket connection failed', error);
+				closePtySocket(socket);
+				schedulePtyReconnect();
+			});
+			socket.on('disconnect', () => {
+				if (terminalSocket !== socket) return;
+				terminalSocket = null;
+				terminalAttached = false;
+				logConnected = false;
+				schedulePtyReconnect();
+			});
+			console.log("[INFO] Attempting to connect to docker terminal")
+			socket.connect();
 		} finally {
 			ptyConnecting = false;
 		}
 	}
 
 	function disconnectPty() {
-		terminalSocket?.emit('terminal:detach');
-		terminalSocket?.disconnect();
-		terminalSocket = null;
-		terminalAttached = false;
-		logConnected = false;
-		ptyRetryCount = 0;
+		const socket = terminalSocket;
+		socket?.emit('terminal:detach');
+		if (socket) closePtySocket(socket);
 		ptyAttempting = false;
 		if (ptyRetryTimer) {
 			clearTimeout(ptyRetryTimer);
 			ptyRetryTimer = undefined;
 		}
-	}
-
-	function connectTerminal() {
-		if (terminalTransport === 'pty') void connectPty();
-		else connectLogs();
-	}
-
-	function disconnectTerminal() {
-		if (terminalTransport === 'pty') disconnectPty();
-		else disconnectLogs();
 	}
 
 	function clearTerminal() {
@@ -356,6 +328,7 @@
 				if (runtimeState === 'starting') return;
 				statusWasStopped = true;
 				runtimeState = 'stopped';
+				if (terminalTransport === 'pty') disconnectPty();
 				return;
 			}
 			if (statusWasStopped && terminalTransport === 'pty') disconnectPty();
@@ -506,11 +479,6 @@
 			<div class="console-wrapper">
 				<div class="terminal-actions">
 					<Button variant="ghost" size="sm" onclick={clearTerminal}>Clear</Button>
-					{#if logConnected}
-						<Button variant="ghost" size="sm" onclick={disconnectTerminal}>Disconnect</Button>
-					{:else}
-						<Button variant="ghost" size="sm" onclick={connectTerminal}>Connect</Button>
-					{/if}
 				</div>
 				<div bind:this={terminalContainer} class="terminal-container" aria-label="Server terminal">
 					{#if terminalError}
