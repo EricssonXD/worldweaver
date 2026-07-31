@@ -4,6 +4,8 @@ import { DockerCliRuntime } from './adapters/runtime/docker-cli';
 import { createOperationWorker, type OperationWorker } from './operations/worker';
 import { createCreateShardHandler } from './operations/handlers/create-shard';
 import { createDeleteShardHandler } from './operations/handlers/delete-shard';
+import { createBackupShardHandler } from './operations/handlers/backup-shard';
+import { createRestoreShardHandler } from './operations/handlers/restore-shard';
 import type { Database } from 'bun:sqlite';
 import type { OperationKind } from './core/operation';
 import type { OperationHandler } from './operations/worker';
@@ -26,6 +28,8 @@ export function createAppServices(db: Database, root: string): AppServices {
 	const handlers = new Map<OperationKind, OperationHandler>();
 	handlers.set('CREATE_SHARD', createCreateShardHandler(root, driverRegistry, runtime));
 	handlers.set('DELETE_SHARD', createDeleteShardHandler(root, runtime));
+	handlers.set('BACKUP', createBackupShardHandler(root, driverRegistry, runtime));
+	handlers.set('RESTORE', createRestoreShardHandler(root, runtime));
 
 	const worker = createOperationWorker({ db, handlers });
 	worker.start();

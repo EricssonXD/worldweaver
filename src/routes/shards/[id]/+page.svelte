@@ -15,6 +15,8 @@
 	let shard = $derived(data.shard);
 	let startup = $derived(data.startup);
 	let inconsistency = $derived(data.inconsistency);
+	let backups = $derived(data.backups);
+	let backupOp = $derived(data.backupOp);
 	let terminalTransport = $derived(data.terminalTransport);
 	// $state(data.x) trips state_referenced_locally; these are intentional one-time
 	// snapshots (mutated later by events/status stream), so wrap the reads in an IIFE.
@@ -473,6 +475,64 @@
 					<form method="post" action="?/restart" use:enhance={submitAction}><Button type="submit" variant="outline" disabled={runtimeState !== 'running'}>Restart</Button></form>
 				{/if}
 			</div>
+		</Card.Content>
+	</Card.Root>
+
+	<Card.Root class="mb-6">
+		<Card.Header>
+			<div class="flex items-center justify-between gap-4">
+				<div>
+					<Card.Title>Backups</Card.Title>
+					<Card.Description>Verifiable local archives of the shard data directory</Card.Description>
+				</div>
+				<form method="post" action="?/backup" use:enhance={submitAction}>
+					<Button type="submit" variant="outline" disabled={runtimeState === 'starting' || backupOp !== null}>
+						{backupOp?.kind === 'RESTORE' ? 'Restoring…' : 'Create Backup'}
+					</Button>
+				</form>
+			</div>
+		</Card.Header>
+		<Card.Content>
+			{#if backupOp}
+				<p class="text-sm text-muted-foreground mb-3" role="status">
+					{backupOp.kind === 'BACKUP' ? 'Backup' : 'Restore'} in progress: {backupOp.message || 'queued'}
+				</p>
+			{/if}
+			{#if backups.length === 0}
+				<p class="text-muted-foreground text-sm">No backups yet.</p>
+			{:else}
+				<div class="grid gap-3">
+					{#each backups as backup}
+						<div class="flex items-center justify-between gap-3 p-3 rounded-md border border-border">
+							<div class="min-w-0">
+								<p class="text-sm font-medium truncate">{backup.backupId}</p>
+								<p class="text-xs text-muted-foreground">
+									{new Date(backup.createdAt).toLocaleString()} &middot; {(backup.archiveSizeBytes / 1024 / 1024).toFixed(1)} MiB &middot; {backup.consistencyMethod}
+								</p>
+							</div>
+							<details>
+								<summary class="text-sm cursor-pointer text-muted-foreground hover:text-foreground" aria-label="Restore {backup.backupId}">Restore</summary>
+								<div class="mt-2 p-3 rounded-md border border-border bg-muted/50">
+									<form method="post" action="?/restore" class="flex items-end gap-3">
+										<input type="hidden" name="backupId" value={backup.backupId} />
+										<div class="flex-1">
+											<label for="restore-{backup.backupId}" class="text-xs font-medium mb-1 block">
+													Type <code class="text-destructive font-bold">{shard.slug}</code> and confirm to overwrite current data
+												</label>
+											<Input id="restore-{backup.backupId}" name="slug" placeholder={shard.slug} required />
+										</div>
+										<label class="flex items-center gap-2 text-xs mb-2">
+											<input type="checkbox" name="confirm" value="on" required />
+											Irreversible
+										</label>
+										<Button type="submit" variant="destructive" size="sm" disabled={backupOp !== null}>Restore</Button>
+									</form>
+								</div>
+							</details>
+						</div>
+					{/each}
+				</div>
+			{/if}
 		</Card.Content>
 	</Card.Root>
 

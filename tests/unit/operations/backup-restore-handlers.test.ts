@@ -1,0 +1,229 @@
+import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
+import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createTestDatabase } from '../../../src/lib/server/adapters/persistence/database';
+import { createOperation } from '../../../src/lib/server/adapters/persistence/operation-store';
+import { createBackupShardHandler } from '../../../src/lib/server/operations/handlers/backup-shard';
+import { createRestoreShardHandler } from '../../../src/lib/server/operations/handlers/restore-shard';
+import { DriverRegistry } from '../../../src/lib/server/drivers/registry';
+import { PaperDriver } from '../../../src/lib/server/drivers/minecraft-paper';
+import { createBackupArchive } from '../../../src/lib/server/adapters/backup/archive';
+import { readManifest } from '../../../src/lib/server/adapters/filesystem/manifest-repo';
+import type { ContainerRuntime, CommandResult } from '../../../src/lib/server/contracts/container-runtime';
+import type { ContainerObservation } from '../../../src/lib/server/core/runtime-state';
+import type { Database } from 'bun:sqlite';
+
+const ROOT = join(tmpdir(), `worldweaver-op-test-${process.pid}-${Date.now()}`);
+const SHARD_ROOT = join(ROOT, 'shards', 'minecraft', 'test-world');
+const SHARD_ID = '3f2a1b4c-5d6e-4f80-9a1b-2c3d4e5f6a7b';
+
+class FakeRuntime implements ContainerRuntime {
+	state: ContainerObservation['state'] = 'running';
+	execCalls: string[][] = [];
+	stopCalls = 0;
+	upCalls = 0;
+
+	async validateCompose(): Promise<void> {}
+	async pull(): Promise<void> {}
+	streamPull(): ReadableStream<Uint8Array> { return new ReadableStream(); }
+	async up(): Promise<void> { this.state = 'running'; this.upCalls++; }
+	async stop(): Promise<void> { this.state = 'stopped'; this.stopCalls++; }
+	async down(): Promise<void> { this.state = 'stopped'; }
+	async inspect(): Promise<ContainerObservation | null> {
+		return { containerName: 'ww-test-1', state: this.state, status: this.state, labels: {} };
+	}
+	streamLogs(): ReadableStream<Uint8Array> { return new ReadableStream(); }
+	async execute(_container: string, argv: string[]): Promise<CommandResult> {
+		this.execCalls.push(argv);
+		return { exitCode: 0, stdout: '', stderr: '' };
+	}
+	async kill(): Promise<void> { this.state = 'stopped'; }
+	async updateRestartPolicy(): Promise<void> {}
+	async currentStats(): Promise<null> { return null; }
+	async listManaged(): Promise<ContainerObservation[]> { return []; }
+}
+
+function seedShard(): void {
+	mkdirSync(join(SHARD_ROOT, 'data', 'world'), { recursive: true });
+	writeFileSync(join(SHARD_ROOT, 'data', 'world', 'level.dat'), 'original-world');
+	const manifest = {
+		schemaVersion: 1,
+		id: SHARD_ID,
+		slug: 'test-world',
+		displayName: 'Test World',
+		driver: 'minecraft.paper',
+		createdAt: '2026-01-01T00:00:00.000Z',
+		runtime: {
+			projectName: 'ww-test',
+			containerName: 'ww-test-1',
+			image: 'itzg/minecraft-server:latest',
+			resources: { memoryMb: 2048, cpuLimit: 2, pidsLimit: 256 },
+			ports: [{ name: 'game', hostPort: 25565, containerPort: 25565, protocol: 'tcp' }]
+		},
+		game: { version: '1.21.1' }
+	};
+	writeFileSync(join(SHARD_ROOT, 'shard.json'), JSON.stringify(manifest, null, 2) + '\n');
+}
+
+function makeDb(): Database {
+	const db = createTestDatabase(join(ROOT, 'test.db'));
+	db.run(`CREATE TABLE operations (
+		id TEXT PRIMARY KEY,
+		kind TEXT NOT NULL,
+		shard_id TEXT,
+		shard_type TEXT,
+		shard_slug TEXT,
+		status TEXT NOT NULL,
+		stage TEXT NOT NULL,
+		message TEXT NOT NULL,
+		details_json TEXT NOT NULL DEFAULT '{}',
+		error_code TEXT,
+		created_at TEXT NOT NULL,
+		started_at TEXT,
+		finished_at TEXT
+	)`);
+	db.run(`CREATE TABLE audit_log (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		action TEXT NOT NULL,
+		target TEXT,
+		details_json TEXT NOT NULL DEFAULT '{}',
+		ip_address TEXT,
+		created_at TEXT NOT NULL
+	)`);
+	return db;
+}
+
+function getOp(db: Database, id: string) {
+	return db.query('SELECT * FROM operations WHERE id = ?').get(id) as { status: string; stage: string };
+}
+
+let db: Database;
+let runtime: FakeRuntime;
+let registry: DriverRegistry;
+
+beforeEach(() => {
+	rmSync(ROOT, { recursive: true, force: true });
+	mkdirSync(ROOT, { recursive: true });
+	seedShard();
+	db = makeDb();
+	runtime = new FakeRuntime();
+	registry = new DriverRegistry();
+	registry.register(new PaperDriver());
+	process.env.WORLDWEAVER_TERMINAL_TRANSPORT = 'legacy';
+});
+
+afterEach(() => {
+	rmSync(ROOT, { recursive: true, force: true });
+	delete process.env.WORLDWEAVER_TERMINAL_TRANSPORT;
+});
+
+describe('BACKUP operation', () => {
+	it('sends save commands, archives data, re-enables saving', async () => {
+		const handler = createBackupShardHandler(ROOT, registry, runtime);
+		const opId = 'op-backup-1';
+		createOperation(db, opId, 'BACKUP', SHARD_ID, 'minecraft', 'test-world');
+
+		await handler(db, { ...getOp(db, opId), id: opId, kind: 'BACKUP', shardId: SHARD_ID, shardType: 'minecraft', shardSlug: 'test-world' } as never);
+
+		const op = getOp(db, opId);
+		expect(op.status).toBe('succeeded');
+		// save-all, save-off, then save-on in the finally path
+		expect(runtime.execCalls.map((c) => c.join(' '))).toEqual([
+			'rcon-cli save-all',
+			'rcon-cli save-off',
+			'rcon-cli save-on'
+		]);
+		expect(runtime.stopCalls).toBe(0);
+		const backups = readdirSync(join(SHARD_ROOT, 'backups'));
+		expect(backups.some((f) => f.endsWith('.tar.zst'))).toBe(true);
+	});
+
+	it('stops the shard when PTY mode cannot prove online consistency', async () => {
+		process.env.WORLDWEAVER_TERMINAL_TRANSPORT = 'pty';
+		const handler = createBackupShardHandler(ROOT, registry, runtime);
+		const opId = 'op-backup-2';
+		createOperation(db, opId, 'BACKUP', SHARD_ID, 'minecraft', 'test-world');
+
+		await handler(db, { ...getOp(db, opId), id: opId, kind: 'BACKUP', shardId: SHARD_ID, shardType: 'minecraft', shardSlug: 'test-world' } as never);
+
+		expect(getOp(db, opId).status).toBe('succeeded');
+		expect(runtime.stopCalls).toBe(1); // stopped for consistency
+		expect(runtime.upCalls).toBe(1); // restarted after
+		expect(runtime.execCalls).toHaveLength(0); // no rcon
+	});
+
+	it('marks the operation failed when a save command fails', async () => {
+		runtime.execute = async () => ({ exitCode: 1, stdout: '', stderr: 'rcon failed' });
+		const handler = createBackupShardHandler(ROOT, registry, runtime);
+		const opId = 'op-backup-3';
+		createOperation(db, opId, 'BACKUP', SHARD_ID, 'minecraft', 'test-world');
+
+		await handler(db, { ...getOp(db, opId), id: opId, kind: 'BACKUP', shardId: SHARD_ID, shardType: 'minecraft', shardSlug: 'test-world' } as never);
+
+		expect(getOp(db, opId).status).toBe('failed');
+	});
+});
+
+describe('RESTORE operation', () => {
+	it('restores data via atomic swap and keeps a safety backup', async () => {
+		// Create a backup, then corrupt the live data.
+		const created = await createBackupArchive({
+			shardRoot: SHARD_ROOT,
+			manifest: readManifest(SHARD_ROOT)!,
+			consistencyMethod: 'save-commands',
+			tmpWorkspace: join(ROOT, 'tmp', 'pre')
+		});
+		writeFileSync(join(SHARD_ROOT, 'data', 'world', 'level.dat'), 'corrupted-world');
+
+		const handler = createRestoreShardHandler(ROOT, runtime);
+		const opId = 'op-restore-1';
+		createOperation(db, opId, 'RESTORE', SHARD_ID, 'minecraft', 'test-world');
+		db.run('UPDATE operations SET details_json = ? WHERE id = ?', [JSON.stringify({ backupId: created.backupId }), opId]);
+
+		await handler(db, { ...getOp(db, opId), id: opId, kind: 'RESTORE', shardId: SHARD_ID, shardType: 'minecraft', shardSlug: 'test-world', detailsJson: JSON.stringify({ backupId: created.backupId }) } as never);
+
+		const op = getOp(db, opId);
+		expect(op.status).toBe('succeeded');
+		// Data restored, safety backup retained in the operation tmp dir.
+		expect(readFileSync(join(SHARD_ROOT, 'data', 'world', 'level.dat'), 'utf8')).toBe('original-world');
+		expect(readFileSync(join(ROOT, 'tmp', opId, 'previous-data', 'world', 'level.dat'), 'utf8')).toBe('corrupted-world');
+		// Shard was running → stopped, then started.
+		expect(runtime.stopCalls).toBe(1);
+		expect(runtime.upCalls).toBe(1);
+	});
+
+	it('rejects a backup for a different shard without touching data', async () => {
+		const created = await createBackupArchive({
+			shardRoot: SHARD_ROOT,
+			manifest: readManifest(SHARD_ROOT)!,
+			consistencyMethod: 'save-commands',
+			tmpWorkspace: join(ROOT, 'tmp', 'pre')
+		});
+		// Tamper with the backup manifest so it claims another shard.
+		const manifestPath = join(SHARD_ROOT, 'backups', `${created.backupId}.json`);
+		const tampered = JSON.parse(readFileSync(manifestPath, 'utf8'));
+		tampered.shardId = 'other-shard-id';
+		writeFileSync(manifestPath, JSON.stringify(tampered));
+
+		const handler = createRestoreShardHandler(ROOT, runtime);
+		const opId = 'op-restore-2';
+		createOperation(db, opId, 'RESTORE', SHARD_ID, 'minecraft', 'test-world');
+
+		await handler(db, { ...getOp(db, opId), id: opId, kind: 'RESTORE', shardId: SHARD_ID, shardType: 'minecraft', shardSlug: 'test-world', detailsJson: JSON.stringify({ backupId: created.backupId }) } as never);
+
+		expect(getOp(db, opId).status).toBe('failed');
+		expect(readFileSync(join(SHARD_ROOT, 'data', 'world', 'level.dat'), 'utf8')).toBe('original-world');
+		expect(runtime.stopCalls).toBe(0);
+	});
+
+	it('fails when the backup id is missing from details', async () => {
+		const handler = createRestoreShardHandler(ROOT, runtime);
+		const opId = 'op-restore-3';
+		createOperation(db, opId, 'RESTORE', SHARD_ID, 'minecraft', 'test-world');
+
+		await handler(db, { ...getOp(db, opId), id: opId, kind: 'RESTORE', shardId: SHARD_ID, shardType: 'minecraft', shardSlug: 'test-world', detailsJson: '{}' } as never);
+
+		expect(getOp(db, opId).status).toBe('failed');
+	});
+});

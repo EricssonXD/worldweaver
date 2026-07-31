@@ -16,6 +16,8 @@ import { ensureTerminalSession, releaseTerminalSession, sendTerminalInput } from
 import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
 import { reconcileShards } from '$lib/server/use-cases/shards/reconcile';
 import type { InconsistencyReason } from '$lib/server/core/reconcile';
+import { listBackups, readBackupManifest } from '$lib/server/adapters/backup/archive';
+import { shardFamily } from '$lib/server/core/shard';
 import {
 	claimOperation,
 	completeOperation,
@@ -85,6 +87,14 @@ export async function load({ params }) {
 		report.shards.inconsistent.find((i) => i.shardId === entry.manifest.id) ?? null;
 	if (inconsistency) runtimeState = 'inconsistent';
 
+	const backups = listBackups(join(entry.shardRoot, 'backups'));
+	const backupOp =
+		latestOperation &&
+		(latestOperation.kind === 'BACKUP' || latestOperation.kind === 'RESTORE') &&
+		(latestOperation.status === 'queued' || latestOperation.status === 'running')
+			? { kind: latestOperation.kind, status: latestOperation.status, message: latestOperation.message }
+			: null;
+
 	return {
 		terminalTransport: getTerminalTransport(),
 		shard: {
@@ -101,6 +111,8 @@ export async function load({ params }) {
 		runtimeState,
 		stats,
 		inconsistency,
+		backups,
+		backupOp,
 		startup: startupInProgress
 			? { status: 'starting', message: latestOperation.message }
 			: latestOperation?.kind === 'START_SHARD' && latestOperation.status === 'failed'
@@ -345,7 +357,7 @@ export const actions = {
 
 		const db = getDatabaseSync(root);
 		const operationId = crypto.randomUUID();
-		createOperation(db, operationId, 'DELETE_SHARD', entry.manifest.id, entry.manifest.driver, entry.manifest.slug);
+		createOperation(db, operationId, 'DELETE_SHARD', entry.manifest.id, shardFamily(entry.manifest.driver), entry.manifest.slug);
 		writeAuditEvent(db, 'shard.deleted_to_trash.requested', entry.manifest.slug, {
 			shardId: entry.manifest.id
 		});
@@ -387,6 +399,52 @@ export const actions = {
 		} finally {
 			releaseTerminalSession(entry.manifest.id);
 		}
+	},
+
+	backup: async ({ params }) => {
+		const root = resolveRoot();
+		const entry = scanManifests(root).valid.find(e => e.manifest.id === params.id);
+		if (!entry) return fail(404, { message: 'Shard not found' });
+
+		const inconsistent = await mutationBlocked(entry.manifest);
+		if (inconsistent) return inconsistent;
+
+		const db = getDatabaseSync(root);
+		const operationId = crypto.randomUUID();
+		createOperation(db, operationId, 'BACKUP', entry.manifest.id, shardFamily(entry.manifest.driver), entry.manifest.slug);
+		writeAuditEvent(db, 'shard.backup.requested', entry.manifest.slug, { shardId: entry.manifest.id });
+		return { success: true, operationId };
+	},
+
+	restore: async ({ params, request }) => {
+		const data = await request.formData();
+		const backupId = String(data.get('backupId') ?? '');
+		const slug = String(data.get('slug') ?? '').trim();
+		if (!backupId) return fail(400, { message: 'Missing backup id' });
+		if (data.get('confirm') !== 'on') return fail(400, { message: 'Confirm the irreversible restore' });
+
+		const root = resolveRoot();
+		const entry = scanManifests(root).valid.find(e => e.manifest.id === params.id);
+		if (!entry) return fail(404, { message: 'Shard not found' });
+		if (slug !== entry.manifest.slug) {
+			return fail(400, { message: 'Type the shard slug exactly to restore' });
+		}
+
+		const inconsistent = await mutationBlocked(entry.manifest);
+		if (inconsistent) return inconsistent;
+
+		const backupManifest = readBackupManifest(join(entry.shardRoot, 'backups'), backupId);
+		if (!backupManifest) return fail(400, { message: 'Backup not found or invalid' });
+		if (backupManifest.shardId !== entry.manifest.id) {
+			return fail(400, { message: 'Backup belongs to a different shard' });
+		}
+
+		const db = getDatabaseSync(root);
+		const operationId = crypto.randomUUID();
+		createOperation(db, operationId, 'RESTORE', entry.manifest.id, shardFamily(entry.manifest.driver), entry.manifest.slug);
+		db.run('UPDATE operations SET details_json = ? WHERE id = ?', [JSON.stringify({ backupId }), operationId]);
+		writeAuditEvent(db, 'shard.restore.requested', entry.manifest.slug, { shardId: entry.manifest.id, backupId });
+		return { success: true, operationId };
 	}
 };
 
