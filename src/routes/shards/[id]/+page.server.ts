@@ -14,6 +14,8 @@ import { getTerminalTransport, isPtyTerminalEnabled } from '$lib/server/terminal
 import { dispatchTerminalCommand } from '$lib/server/terminal/command';
 import { ensureTerminalSession, releaseTerminalSession, sendTerminalInput } from '$lib/server/terminal/socket';
 import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
+import { reconcileShards } from '$lib/server/use-cases/shards/reconcile';
+import type { InconsistencyReason } from '$lib/server/core/reconcile';
 import {
 	claimOperation,
 	completeOperation,
@@ -76,6 +78,13 @@ export async function load({ params }) {
 		}
 	}
 
+	// Correlate this shard's container labels with its manifest (WW-044).
+	// An inconsistent shard is blocked from mutation; the UI shows recovery guidance.
+	const report = await reconcileShards(root, db, runtime);
+	const inconsistency =
+		report.shards.inconsistent.find((i) => i.shardId === entry.manifest.id) ?? null;
+	if (inconsistency) runtimeState = 'inconsistent';
+
 	return {
 		terminalTransport: getTerminalTransport(),
 		shard: {
@@ -91,6 +100,7 @@ export async function load({ params }) {
 		},
 		runtimeState,
 		stats,
+		inconsistency,
 		startup: startupInProgress
 			? { status: 'starting', message: latestOperation.message }
 			: latestOperation?.kind === 'START_SHARD' && latestOperation.status === 'failed'
@@ -105,6 +115,9 @@ export const actions = {
 		const scan = scanManifests(root);
 		const entry = scan.valid.find(e => e.manifest.id === params.id);
 		if (!entry) return fail(404, { message: 'Shard not found' });
+
+		const inconsistent = await mutationBlocked(entry.manifest);
+		if (inconsistent) return inconsistent;
 
 		const services = getAppServices();
 		const driver = services.drivers.get(entry.manifest.driver);
@@ -189,6 +202,9 @@ export const actions = {
 		const entry = scanManifests(root).valid.find(e => e.manifest.id === params.id);
 		if (!entry) return fail(404, { message: 'Shard not found' });
 
+		const inconsistent = await mutationBlocked(entry.manifest);
+		if (inconsistent) return inconsistent;
+
 		const data = await request.formData();
 		const autoRestart = data.get('autoRestart') === 'on';
 		writeManifest(entry.shardRoot, {
@@ -211,6 +227,9 @@ export const actions = {
 		const scan = scanManifests(root);
 		const entry = scan.valid.find(e => e.manifest.id === params.id);
 		if (!entry) return fail(404, { message: 'Shard not found' });
+
+		const inconsistent = await mutationBlocked(entry.manifest);
+		if (inconsistent) return inconsistent;
 
 		const services = getAppServices();
 		const driver = services.drivers.get(entry.manifest.driver);
@@ -277,6 +296,9 @@ export const actions = {
 		const entry = scan.valid.find(e => e.manifest.id === params.id);
 		if (!entry) return fail(404, { message: 'Shard not found' });
 
+		const inconsistent = await mutationBlocked(entry.manifest);
+		if (inconsistent) return inconsistent;
+
 		const services = getAppServices();
 		const driver = services.drivers.get(entry.manifest.driver);
 		const runtime = new DockerCliRuntime();
@@ -317,6 +339,9 @@ export const actions = {
 		if (confirmSlug !== entry.manifest.slug) {
 			return fail(400, { message: 'Type the shard slug exactly to confirm deletion' });
 		}
+
+		const inconsistent = await mutationBlocked(entry.manifest);
+		if (inconsistent) return inconsistent;
 
 		const db = getDatabaseSync(root);
 		const operationId = crypto.randomUUID();
@@ -364,6 +389,24 @@ export const actions = {
 		}
 	}
 };
+
+/**
+ * WW-044: mutations are blocked while a shard's container labels disagree
+ * with its manifest (or a duplicate container exists). Returns a fail()
+ * response when blocked, null when safe to proceed.
+ */
+async function mutationBlocked(manifest: ShardManifestV1): Promise<ReturnType<typeof fail> | null> {
+	const root = resolveRoot();
+	const report = await reconcileShards(root, getDatabaseSync(root), new DockerCliRuntime());
+	const inconsistency = report.shards.inconsistent.find((i) => i.shardId === manifest.id);
+	if (!inconsistency) return null;
+
+	return fail(409, {
+		message:
+			'Shard is inconsistent with its container labels; mutations are blocked. ' +
+			'Inspect the container (docker inspect) and repair the labels or the manifest first.'
+	});
+}
 
 interface StartRun {
 	shardId: string;

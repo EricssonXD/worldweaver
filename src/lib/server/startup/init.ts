@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import { getDatabase } from '$lib/server/adapters/persistence/database';
 import { resolveRoot, ensureDirectories } from '$lib/server/adapters/filesystem/root';
+import { interruptRunningOperations } from '$lib/server/adapters/persistence/operation-store';
 import { createAppServices } from '$lib/server/composition';
 
 let initialized = false;
@@ -14,6 +15,9 @@ export function initialize(): void {
 
 	const db = getDatabase(root);
 	runEmbeddedMigrations(db);
+
+	// Operations left 'running' by a crash are stale; the worker only claims 'queued'.
+	interruptRunningOperations(db);
 
 	// Start background operation worker
 	createAppServices(db, root);

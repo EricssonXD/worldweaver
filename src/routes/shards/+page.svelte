@@ -5,7 +5,14 @@
 	import type { ShardListItem } from './+page.server';
 
 	let { data } = $props();
-	let { shards, invalidCount } = $derived(data);
+	let { shards, reconcile } = $derived(data);
+
+	let findingCount = $derived(
+		reconcile.shards.orphaned.length +
+			reconcile.shards.inconsistent.length +
+			reconcile.invalidManifests.length +
+			reconcile.abandonedTmpDirs.length
+	);
 </script>
 
 <div class="p-6 max-w-5xl mx-auto">
@@ -16,13 +23,47 @@
 		</a>
 	</div>
 
-	{#if invalidCount > 0}
+	{#if findingCount > 0}
 		<Card.Root class="mb-4 border-destructive">
-			<Card.Content>
-				<p class="text-sm text-destructive">
-					{invalidCount} shard manifest{invalidCount === 1 ? '' : 's'} with errors.
-					Check the server logs for details.
-				</p>
+			<Card.Header>
+				<Card.Title class="text-destructive">Reconciliation needed</Card.Title>
+				<Card.Description>
+					Docker containers or shard files disagree with each other. Nothing is changed automatically; repair manually below.
+				</Card.Description>
+			</Card.Header>
+			<Card.Content class="space-y-3 text-sm">
+				{#each reconcile.shards.inconsistent as shard}
+					<div>
+						<p class="font-medium">Shard {shard.shardId} is inconsistent</p>
+						<ul class="list-disc pl-5 mt-1 text-muted-foreground">
+							{#each shard.reasons as reason}
+								{#if reason.kind === 'duplicate-container'}
+									<li>Container <code>{reason.containerName}</code> duplicates another container with the same shard id. Stop and remove the extra container, or delete the shard's workspace.</li>
+								{:else}
+									<li>Container <code>{reason.containerName}</code> has label <code>{reason.label}</code> = <code>{reason.actual}</code>, expected <code>{reason.expected}</code>. Repair the label (<code>docker label</code> or recreate) or fix the manifest.</li>
+								{/if}
+							{/each}
+						</ul>
+					</div>
+				{/each}
+				{#each reconcile.shards.orphaned as orphan}
+					<div>
+						<p class="font-medium">Orphaned container <code>{orphan.containerName}</code></p>
+						<p class="text-muted-foreground">No shard manifest matches this container{orphan.shardId ? ` (label shard-id ${orphan.shardId})` : ''}. Stop and remove it manually (<code>docker rm</code>) or restore its workspace.</p>
+					</div>
+				{/each}
+				{#each reconcile.invalidManifests as invalid}
+					<div>
+						<p class="font-medium">Invalid manifest in <code>{invalid.shardRoot}</code></p>
+						<p class="text-muted-foreground">{invalid.errors.join('; ')}</p>
+					</div>
+				{/each}
+				{#each reconcile.abandonedTmpDirs as tmpDir}
+					<div>
+						<p class="font-medium">Abandoned tmp directory <code>{tmpDir}</code></p>
+						<p class="text-muted-foreground">Belongs to no active operation. Safe to delete when no operation is running.</p>
+					</div>
+				{/each}
 			</Card.Content>
 		</Card.Root>
 	{/if}

@@ -14,6 +14,7 @@
 
 	let shard = $derived(data.shard);
 	let startup = $derived(data.startup);
+	let inconsistency = $derived(data.inconsistency);
 	let terminalTransport = $derived(data.terminalTransport);
 	// $state(data.x) trips state_referenced_locally; these are intentional one-time
 	// snapshots (mutated later by events/status stream), so wrap the reads in an IIFE.
@@ -323,6 +324,7 @@
 		if (runtimeState === 'starting') connectPullProgress();
 		statusEventSource = new EventSource(`/shards/${shard.id}/status`);
 		statusEventSource.addEventListener('state', (event) => {
+			if (runtimeState === 'inconsistent') return; // reconciliation is authoritative
 			if (event.data !== 'running' && event.data !== 'stopped') return;
 			if (event.data === 'stopped') {
 				if (runtimeState === 'starting') return;
@@ -384,6 +386,28 @@
 
 <div class="p-6 max-w-5xl mx-auto">
 	<a href="/shards" class="text-sm text-muted-foreground hover:underline mb-4 inline-block">&larr; Back to Shards</a>
+
+	{#if inconsistency}
+		<Card.Root class="mb-4 border-destructive">
+			<Card.Header>
+				<Card.Title class="text-destructive">Shard is inconsistent</Card.Title>
+				<Card.Description>
+					Container labels disagree with this shard's manifest. Mutations are blocked until you repair it manually.
+				</Card.Description>
+			</Card.Header>
+			<Card.Content>
+				<ul class="list-disc pl-5 text-sm space-y-2">
+					{#each inconsistency.reasons as reason}
+						{#if reason.kind === 'duplicate-container'}
+							<li>Container <code>{reason.containerName}</code> duplicates another container with the same shard id. Stop and remove the extra container (<code>docker rm {reason.containerName}</code>).</li>
+						{:else}
+							<li>Container <code>{reason.containerName}</code> has label <code>{reason.label}</code> = <code>{reason.actual}</code>, expected <code>{reason.expected}</code>. Repair the label or the manifest.</li>
+						{/if}
+					{/each}
+				</ul>
+			</Card.Content>
+		</Card.Root>
+	{/if}
 
 	{#if pullError}
 		<div class="mb-4 p-3 rounded-md bg-destructive/10 text-destructive text-sm" role="alert">

@@ -1,6 +1,8 @@
 import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
 import { scanManifests, type ManifestScanEntry } from '$lib/server/adapters/filesystem/manifest-repo';
 import { resolveRoot } from '$lib/server/adapters/filesystem/root';
+import { DockerCliRuntime } from '$lib/server/adapters/runtime/docker-cli';
+import { reconcileShards } from '$lib/server/use-cases/shards/reconcile';
 
 export interface ShardListItem {
 	id: string;
@@ -25,8 +27,12 @@ export async function load() {
 		port: entry.manifest.runtime.ports[0]?.hostPort ?? 0
 	}));
 
+	// Deterministic view after restart or external Docker changes (WW-044).
+	// Read-only report; Docker unavailability yields an empty report, not an error.
+	const reconcile = await reconcileShards(root, db, new DockerCliRuntime());
+
 	return {
 		shards,
-		invalidCount: scan.invalid.length
+		reconcile
 	};
 }
