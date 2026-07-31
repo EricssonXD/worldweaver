@@ -29,7 +29,9 @@
 	let terminalSocket: Socket | null = null;
 	let terminalAttached = false;
 	let ptyConnecting = false;
+	let ptyAttempting = $state(false);
 	let ptyRetryTimer: ReturnType<typeof setTimeout> | undefined;
+	let ptyRetryCount = 0;
 	let logEventSource: EventSource | null = null;
 	let pullEventSource: EventSource | null = null;
 	let statusEventSource: EventSource | null = null;
@@ -73,6 +75,7 @@
 		if (terminalSocket?.connected && terminalAttached) return;
 		if (ptyConnecting || terminalSocket?.active) return;
 		ptyConnecting = true;
+		ptyAttempting = true;
 		try {
 		if (terminalSocket) {
 			terminalSocket.removeAllListeners();
@@ -101,21 +104,39 @@
 			logConnected = true;
 			terminalAttached = true;
 			attached = true;
+			ptyRetryCount = 0;
+			ptyAttempting = false;
 		});
 		socket.on('terminal:history', (history: string) => writeTerminalRaw(history));
 		socket.on('terminal:output', (output: string) => writeTerminalRaw(output));
 		socket.on('terminal:error', (message: string) => {
-			writeTerminal(`\r\n[ERROR] ${message}`);
-			if (!attached && terminalSocket === socket) {
-				// Initial attach failed — retry without requiring a page refresh or click.
-				socket.disconnect();
-				terminalSocket = null;
-				ptyRetryTimer = setTimeout(() => {
-					ptyRetryTimer = undefined;
-					if (runtimeState === 'running' && !terminalSocket) void connectPty();
-				}, 1000);
-			}
-		});
+				writeTerminal(`\r\n[ERROR] ${message}`);
+
+				if (!attached && terminalSocket === socket) {
+					socket.disconnect();
+					terminalSocket = null;
+
+					if (ptyRetryCount >= 10) {
+						writeTerminal(`\r\n[ERROR] Giving up after 10 retries`);
+						ptyAttempting = false;
+						return;
+					}
+
+					ptyRetryCount++;
+
+					writeTerminal(
+						`\r\n[INFO] Retrying PTY connection (${ptyRetryCount}/10)...`
+					);
+
+					ptyRetryTimer = setTimeout(() => {
+						ptyRetryTimer = undefined;
+
+						if (runtimeState === 'running' && !terminalSocket) {
+							void connectPty();
+						}
+					}, 1000);
+				}
+			});
 		socket.on('terminal:exit', ({ exitCode }: { exitCode: number }) => {
 			if (terminalSocket !== socket) return;
 			logConnected = false;
@@ -146,6 +167,8 @@
 		terminalSocket = null;
 		terminalAttached = false;
 		logConnected = false;
+		ptyRetryCount = 0;
+		ptyAttempting = false;
 		if (ptyRetryTimer) {
 			clearTimeout(ptyRetryTimer);
 			ptyRetryTimer = undefined;
@@ -338,6 +361,7 @@
 			runtimeState = 'running';
 		});
 
+
 		return () => {
 			disposed = true;
 			resizeObserver?.disconnect();
@@ -466,7 +490,13 @@
 				</div>
 				<div class="flex items-center gap-2 text-xs text-muted-foreground">
 					<span class:status-dot-active={logConnected} class="status-dot"></span>
-					{logConnected ? 'Connected' : terminalReady ? 'Reconnecting...' : 'Loading...'}
+					{logConnected
+						? 'Connected'
+						: terminalReady
+							? ptyAttempting
+								? 'Reconnecting...'
+								: 'Disconnected'
+							: 'Loading...'}
 				</div>
 			</div>
 		</Card.Header>
