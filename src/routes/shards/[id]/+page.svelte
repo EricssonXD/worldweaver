@@ -15,8 +15,10 @@
 	let shard = $derived(data.shard);
 	let startup = $derived(data.startup);
 	let terminalTransport = $derived(data.terminalTransport);
-	let runtimeState = $state(data.runtimeState);
-	let autoRestart = $state(data.shard.autoRestart);
+	// $state(data.x) trips state_referenced_locally; these are intentional one-time
+	// snapshots (mutated later by events/status stream), so wrap the reads in an IIFE.
+	let runtimeState = $state((() => data.runtimeState)());
+	let autoRestart = $state((() => data.shard.autoRestart)());
 	let commandInput = $state('');
 	let commandHistory = $state<string[]>([]);
 	let historyIndex = $state(-1);
