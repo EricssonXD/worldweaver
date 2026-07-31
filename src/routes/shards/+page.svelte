@@ -18,9 +18,12 @@
 <div class="p-6 max-w-5xl mx-auto">
 	<div class="flex items-center justify-between mb-6">
 		<h1 class="text-2xl font-bold">Shards</h1>
-		<a href="/shards/new">
-			<Button>Create Shard</Button>
-		</a>
+		<div class="flex items-center gap-2">
+			<a href="/trash"><Button variant="outline">Trash</Button></a>
+			<a href="/shards/new">
+				<Button>Create Shard</Button>
+			</a>
+		</div>
 	</div>
 
 	{#if findingCount > 0}
