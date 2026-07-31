@@ -35,7 +35,8 @@
 	let terminalAttached = false;
 	let ptyConnecting = false;
 	let ptyAttempting = $state(false);
-	let ptyRetryTimer: ReturnType<typeof setTimeout> | undefined;
+	let ptyRetryInterval: ReturnType<typeof setInterval> | undefined;
+	let ptyAttemptStartedAt = 0;
 	let logEventSource: EventSource | null = null;
 	let pullEventSource: EventSource | null = null;
 	let statusEventSource: EventSource | null = null;
@@ -72,13 +73,31 @@
 		logConnected = false;
 	}
 
-	function schedulePtyReconnect() {
-		if (ptyRetryTimer || runtimeState !== 'running' || !terminal) return;
-		ptyAttempting = true;
-		ptyRetryTimer = setTimeout(() => {
-			ptyRetryTimer = undefined;
-			if (runtimeState === 'running' && terminal && !terminalSocket) void connectPty();
+	// 1s retry loop, guaranteed to keep firing no matter which failure event did
+	// (or didn't) fire. The old event-chained schedule died permanently whenever a
+	// socket hung mid-connect without emitting connect_error.
+	function stopPtyRetry() {
+		if (ptyRetryInterval) {
+			clearInterval(ptyRetryInterval);
+			ptyRetryInterval = undefined;
+		}
+	}
+
+	function startPtyRetry() {
+		if (ptyRetryInterval || runtimeState !== 'running' || !terminal) return;
+		ptyRetryInterval = setInterval(() => {
+			if (runtimeState !== 'running' || !terminal) {
+				stopPtyRetry();
+				return;
+			}
+			// Break attempts that hang silently (server half-up, eaten poll request):
+			// without this, terminalSocket stays set and the loop would skip forever.
+			if (terminalSocket && !terminalAttached && Date.now() - ptyAttemptStartedAt > 15_000) {
+				closePtySocket(terminalSocket);
+			}
+			if (!terminalSocket && !ptyConnecting) void connectPty();
 		}, 1000);
+		void connectPty(); // immediate first attempt, don't wait for the first tick
 	}
 
 	function closePtySocket(socket: Socket) {
@@ -86,16 +105,16 @@
 		terminalSocket = null;
 		terminalAttached = false;
 		logConnected = false;
+		ptyAttempting = false;
 		socket.removeAllListeners();
 		socket.disconnect();
 	}
 
 	async function connectPty() {
-		if (!terminal || terminalSocket?.connected && terminalAttached || ptyConnecting || terminalSocket?.active) return;
+		if (!terminal || ptyConnecting || terminalSocket) return;
 		ptyConnecting = true;
 		ptyAttempting = true;
 		try {
-			if (terminalSocket) closePtySocket(terminalSocket);
 			const { io } = await import('socket.io-client');
 			const socket = io({
 				path: '/socket.io/',
@@ -105,6 +124,7 @@
 				reconnection: false
 			});
 			terminalSocket = socket;
+			ptyAttemptStartedAt = Date.now();
 			socket.on('connect', () => {
 				logConnected = false;
 				terminalAttached = false;
@@ -124,25 +144,21 @@
 			socket.on('terminal:error', (message: string) => {
 				writeTerminal(`\r\n[ERROR] ${message}`);
 				closePtySocket(socket);
-				schedulePtyReconnect();
 			});
 			socket.on('terminal:exit', ({ exitCode }: { exitCode: number }) => {
 				if (terminalSocket !== socket) return;
 				writeTerminal(`\r\n[PROCESS EXITED: ${exitCode}]`);
 				closePtySocket(socket);
-				schedulePtyReconnect();
 			});
 			socket.on('connect_error', (error) => {
 				console.error('Terminal socket connection failed', error);
 				closePtySocket(socket);
-				schedulePtyReconnect();
 			});
 			socket.on('disconnect', () => {
 				if (terminalSocket !== socket) return;
 				terminalSocket = null;
 				terminalAttached = false;
 				logConnected = false;
-				schedulePtyReconnect();
 			});
 			console.log("[INFO] Attempting to connect to docker terminal")
 			socket.connect();
@@ -156,10 +172,6 @@
 		socket?.emit('terminal:detach');
 		if (socket) closePtySocket(socket);
 		ptyAttempting = false;
-		if (ptyRetryTimer) {
-			clearTimeout(ptyRetryTimer);
-			ptyRetryTimer = undefined;
-		}
 	}
 
 	function clearTerminal() {
@@ -359,9 +371,8 @@
 	$effect(() => {
 		data;
 		if (runtimeState === 'starting') connectPullProgress();
-		if (runtimeState === 'running' && terminalTransport === 'pty' && terminal && !logConnected) {
-			void connectPty();
-		}
+		if (runtimeState === 'running' && terminalTransport === 'pty' && terminalReady) startPtyRetry();
+		else stopPtyRetry();
 	});
 
 	type ActionSubmit = () => (input: {
