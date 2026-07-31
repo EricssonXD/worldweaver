@@ -246,10 +246,9 @@ describe('smoke tests', () => {
 			body: '',
 			redirect: 'manual'
 		});
-		expect(start.status).toBe(303);
-		expect(start.headers.get('location')).toBe(`/shards/${shardId}`);
+		expect(start.status).toBe(200);
 
-		const startedPage = await fetch(`${baseUrl}${start.headers.get('location')}`, {
+		const startedPage = await fetch(`${baseUrl}/shards/${shardId}`, {
 			headers: { Cookie: `session=${session}` }
 		});
 		const startedHtml = await startedPage.text();
@@ -259,7 +258,7 @@ describe('smoke tests', () => {
 		let runningHtml = startedHtml;
 		for (let attempt = 0; attempt < 20 && !runningHtml.includes('>running<'); attempt++) {
 			await new Promise(resolve => setTimeout(resolve, 150));
-			const page = await fetch(`${baseUrl}${start.headers.get('location')}`, {
+			const page = await fetch(`${baseUrl}/shards/${shardId}`, {
 				headers: { Cookie: `session=${session}` }
 			});
 			runningHtml = await page.text();
@@ -284,7 +283,7 @@ describe('smoke tests', () => {
 				body: new URLSearchParams({ level: String(level) }),
 				redirect: 'manual'
 			});
-			expect(stop.status).toBe(303);
+			expect(stop.status).toBe(200);
 		}
 		const invalidStop = await fetch(`${baseUrl}/shards/${shardId}?/stop`, {
 			method: 'POST', headers, body: new URLSearchParams({ level: '4' })
@@ -314,11 +313,11 @@ describe('smoke tests', () => {
 		const startCancel = await fetch(`${baseUrl}/shards/${cancelId}?/start`, {
 			method: 'POST', headers, body: '', redirect: 'manual'
 		});
-		expect(startCancel.status).toBe(303);
+		expect(startCancel.status).toBe(200);
 		const cancel = await fetch(`${baseUrl}/shards/${cancelId}?/cancel`, {
 			method: 'POST', headers, body: '', redirect: 'manual'
 		});
-		expect(cancel.status).toBe(303);
+		expect(cancel.status).toBe(200);
 
 		let cancelledHtml = '';
 		for (let attempt = 0; attempt < 30 && !cancelledHtml.includes('Startup failed: Startup cancelled'); attempt++) {

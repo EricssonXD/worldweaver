@@ -157,7 +157,7 @@ export const actions = {
 			controller
 		});
 
-		redirect(303, `/shards/${params.id}`);
+		return { success: true, runtimeState: 'starting' };
 	},
 
 	cancel: async ({ params }) => {
@@ -181,7 +181,7 @@ export const actions = {
 			completeOperation(db, operation.id, 'failed', 'Startup cancelled', 'CANCELLED');
 		}
 
-		redirect(303, `/shards/${params.id}`);
+		return { success: true, runtimeState: 'stopped' };
 	},
 
 	setAutoRestart: async ({ params, request }) => {
@@ -200,7 +200,7 @@ export const actions = {
 		if (await runtime.inspect(entry.manifest.runtime.containerName)) {
 			await runtime.updateRestartPolicy(entry.manifest.runtime.containerName, autoRestart);
 		}
-		redirect(303, `/shards/${params.id}`);
+		return { success: true, autoRestart };
 	},
 
 	stop: async ({ params, request }) => {
@@ -252,7 +252,7 @@ export const actions = {
 			return fail(500, { message: err instanceof Error ? err.message : 'Failed to stop' });
 		}
 
-		redirect(303, `/shards/${params.id}`);
+		return { success: true, runtimeState: 'stopped' };
 	},
 
 	restart: async ({ params }) => {
@@ -286,7 +286,7 @@ export const actions = {
 			return fail(500, { message: err instanceof Error ? err.message : 'Failed to restart' });
 		}
 
-		redirect(303, `/shards/${params.id}`);
+		return { success: true, runtimeState: 'running' };
 	},
 
 	delete: async ({ params, request }) => {

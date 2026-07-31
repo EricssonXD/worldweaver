@@ -16,6 +16,7 @@
 	let startup = $derived(data.startup);
 	let terminalTransport = $derived(data.terminalTransport);
 	let runtimeState = $state(data.runtimeState);
+	let autoRestart = $state(data.shard.autoRestart);
 	let commandInput = $state('');
 	let commandHistory = $state<string[]>([]);
 	let historyIndex = $state(-1);
@@ -26,6 +27,7 @@
 	let terminalContainer: HTMLDivElement;
 	let terminal: Terminal | null = null;
 	let terminalSocket: Socket | null = null;
+	let terminalAttached = false;
 	let logEventSource: EventSource | null = null;
 	let pullEventSource: EventSource | null = null;
 	let statusEventSource: EventSource | null = null;
@@ -63,9 +65,10 @@
 
 	async function connectPty() {
 		if (!terminal) return;
-		// If we already have a connected socket, don't create a new one.
-		if (terminalSocket?.connected) return;
-		// Clean up any stale disconnected socket before creating a new one.
+		// Keep one Socket.IO connection per terminal. Socket.IO handles transient
+		// network reconnects; only replace a socket that has fully closed.
+		if (terminalSocket?.connected && terminalAttached) return;
+		if (terminalSocket?.active) return;
 		if (terminalSocket) {
 			terminalSocket.removeAllListeners();
 			terminalSocket.disconnect();
@@ -81,6 +84,7 @@
 		terminalSocket = socket;
 		socket.on('connect', () => {
 			logConnected = false;
+			terminalAttached = false;
 			socket.emit('terminal:attach', {
 				shardId: shard.id,
 				cols: terminal?.cols ?? 80,
@@ -88,12 +92,16 @@
 			});
 		});
 		let attached = false;
-		socket.on('terminal:attached', () => { logConnected = true; attached = true; });
-		socket.on('terminal:history', (history: string) => writeTerminalRaw(history));
-		socket.on('terminal:output', (output: string) => writeTerminalRaw(output));
-		socket.on('terminal:status', (status: { state: string }) => {
-			runtimeState = status.state as 'stopped' | 'starting' | 'running';
+		socket.on('terminal:attached', () => {
+			logConnected = true;
+			terminalAttached = true;
+			attached = true;
 		});
+		socket.on('terminal:history', (history: string) => writeTerminalRaw(history));
+		socket.on('terminal:status', (status: { state: string }) => {
+			if (status.state === 'running' || status.state === 'stopped') runtimeState = status.state;
+		});
+		socket.on('terminal:output', (output: string) => writeTerminalRaw(output));
 		socket.on('terminal:error', (message: string) => {
 			writeTerminal(`\r\n[ERROR] ${message}`);
 			if (!attached) {
@@ -105,17 +113,20 @@
 		socket.on('terminal:exit', ({ exitCode }: { exitCode: number }) => {
 			logConnected = false;
 			writeTerminal(`\r\n[PROCESS EXITED: ${exitCode}]`);
-			// If auto-restart is on, the container will come back — the status poll will
-			// update runtimeState and trigger a reconnect via the $effect below.
+			// Tear down the socket so the reconnection path creates a fresh
+			// connection — otherwise connectPty() sees a connected socket and
+			// refuses to reconnect.
+			socket.disconnect();
+			terminalSocket = null;
 		});
 		socket.on('connect_error', (error) => {
 			logConnected = false;
 			console.error('Terminal socket connection failed', error);
-			socket.disconnect();
-			terminalSocket = null;
-			connectLogs();
 		});
-		socket.on('disconnect', () => (logConnected = false));
+		socket.on('disconnect', () => {
+			logConnected = false;
+			terminalAttached = false;
+		});
 		socket.connect();
 	}
 
@@ -123,6 +134,7 @@
 		terminalSocket?.emit('terminal:detach');
 		terminalSocket?.disconnect();
 		terminalSocket = null;
+		terminalAttached = false;
 		logConnected = false;
 	}
 
@@ -177,6 +189,18 @@
 		commandBusy = true;
 		writeTerminal(`\r\n> ${command}`);
 
+		if (terminalTransport === 'pty') {
+			cancel();
+			if (!terminalSocket?.connected || !terminalAttached) {
+				commandBusy = false;
+				writeTerminal('\r\n[ERROR] Terminal is not connected');
+				return;
+			}
+			terminalSocket.emit('terminal:input', { data: `${command}\n` });
+			commandBusy = false;
+			return;
+		}
+
 		return async ({ result, update }) => {
 			commandBusy = false;
 			if (result.type === 'success') {
@@ -191,18 +215,24 @@
 	};
 
 	function connectPullProgress() {
+		if (pullEventSource) return;
+		pullProgress = [];
+		pullError = null;
 		pullEventSource = new EventSource(`/shards/${shard.id}/pull`);
 		pullEventSource.onmessage = (event: MessageEvent) => {
 			pullProgress = [...pullProgress, event.data].slice(-200);
 		};
 		pullEventSource.addEventListener('done', () => {
 			pullEventSource?.close();
-			window.location.reload();
+			pullEventSource = null;
+			runtimeState = 'running';
 		});
 		pullEventSource.addEventListener('error', (event: Event) => {
 			const messageEvent = event as MessageEvent;
 			pullError = messageEvent.data || 'Startup failed';
 			pullEventSource?.close();
+			pullEventSource = null;
+			runtimeState = 'stopped';
 		});
 	}
 
@@ -280,12 +310,12 @@
 		})();
 
 		if (runtimeState === 'starting') connectPullProgress();
-
-		// Track container state via SSE while on this page
-		statusEventSource = new EventSource(`/shards/${shard.id}/status`);
-		statusEventSource.addEventListener('state', (event) => {
-			runtimeState = event.data;
-		});
+		if (terminalTransport === 'legacy') {
+			statusEventSource = new EventSource(`/shards/${shard.id}/status`);
+			statusEventSource.addEventListener('state', (event) => {
+				if (event.data === 'running' || event.data === 'stopped') runtimeState = event.data;
+			});
+		}
 
 		return () => {
 			disposed = true;
@@ -305,10 +335,31 @@
 	// reload needed.
 	$effect(() => {
 		data;
+		if (runtimeState === 'starting') connectPullProgress();
 		if (runtimeState === 'running' && terminalTransport === 'pty' && terminal && !logConnected) {
 			void connectPty();
 		}
 	});
+
+	type ActionSubmit = () => (input: {
+		result: { type: string; data?: unknown };
+		update: (options: { reset: boolean; invalidateAll: boolean }) => Promise<void>;
+	}) => Promise<void>;
+
+	const submitAction: ActionSubmit = () => {
+		return async ({ result, update }) => {
+			if (result.type === 'success') {
+				const action = result.data as { runtimeState?: string; autoRestart?: boolean };
+				if (action.runtimeState === 'starting' || action.runtimeState === 'running' || action.runtimeState === 'stopped') {
+					runtimeState = action.runtimeState;
+				}
+				if (typeof action.autoRestart === 'boolean') autoRestart = action.autoRestart;
+			} else if (result.type === 'failure') {
+				writeTerminal(`\r\n[ERROR] ${(result.data as { message?: string })?.message ?? 'Action failed'}`);
+			}
+			await update({ reset: false, invalidateAll: false });
+		};
+	};
 </script>
 
 <div class="p-6 max-w-5xl mx-auto">
@@ -347,35 +398,35 @@
 			</div>
 		</Card.Header>
 		<Card.Content>
-			<form method="post" action="?/setAutoRestart" class="mb-4 flex items-center gap-2 text-sm">
-				<input id="auto-restart" name="autoRestart" type="checkbox" checked={shard.autoRestart} onchange={(event) => event.currentTarget.form?.requestSubmit()} />
+			<form method="post" action="?/setAutoRestart" use:enhance={submitAction} class="mb-4 flex items-center gap-2 text-sm">
+				<input id="auto-restart" name="autoRestart" type="checkbox" checked={autoRestart} onchange={(event) => event.currentTarget.form?.requestSubmit()} />
 				<label for="auto-restart">Auto-restart server</label>
 			</form>
 			<div class="flex gap-2">
 				{#if runtimeState === 'starting'}
-					<form method="post" action="?/cancel"><Button type="submit" variant="destructive">Force Quit</Button></form>
+					<form method="post" action="?/cancel" use:enhance={submitAction}><Button type="submit" variant="destructive">Force Quit</Button></form>
 				{:else}
-					<form method="post" action="?/start"><Button type="submit" variant="default" disabled={runtimeState !== 'stopped'}>Start</Button></form>
+					<form method="post" action="?/start" use:enhance={submitAction}><Button type="submit" variant="default" disabled={runtimeState !== 'stopped'}>Start</Button></form>
 					<div class="stop-control">
-						<form method="post" action="?/stop">
+						<form method="post" action="?/stop" use:enhance={submitAction}>
 							<input type="hidden" name="level" value="1" />
 							<Button type="submit" variant="secondary" disabled={runtimeState !== 'running'}>Stop</Button>
 						</form>
 						<details class="stop-menu">
 							<summary aria-label="More stop options" title="More stop options"><ChevronDown size={16} /></summary>
 							<div class="stop-menu-items">
-								<form method="post" action="?/stop">
+								<form method="post" action="?/stop" use:enhance={submitAction}>
 									<input type="hidden" name="level" value="2" />
 									<button type="submit" disabled={runtimeState !== 'running'}>Send Ctrl+C</button>
 								</form>
-								<form method="post" action="?/stop">
+								<form method="post" action="?/stop" use:enhance={submitAction}>
 									<input type="hidden" name="level" value="3" />
 									<button type="submit" disabled={runtimeState !== 'running'}>Stop container</button>
 								</form>
 							</div>
 						</details>
 					</div>
-					<form method="post" action="?/restart"><Button type="submit" variant="outline" disabled={runtimeState !== 'running'}>Restart</Button></form>
+					<form method="post" action="?/restart" use:enhance={submitAction}><Button type="submit" variant="outline" disabled={runtimeState !== 'running'}>Restart</Button></form>
 				{/if}
 			</div>
 		</Card.Content>

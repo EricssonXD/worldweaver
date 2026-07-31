@@ -11,7 +11,6 @@ import { runProcess } from '$lib/server/adapters/runtime/process-runner';
 
 const SOCKET_PATH = '/socket.io/';
 const HISTORY_LIMIT = 256_000;
-const LOG_PRELOAD_LINES = 500;
 
 const ORPHAN_TIMEOUT_MS = 30_000;
 const DOCKER_SOCKET_PATH = process.env.DOCKER_SOCKET_PATH ?? '/var/run/docker.sock';
@@ -164,7 +163,7 @@ export function attachDockerContainer(containerName: string): Promise<Duplex> {
 		socket.on('data', onData);
 		socket.once('error', fail);
 		socket.once('connect', () => socket.write(
-			`POST /containers/${encodeURIComponent(containerName)}/attach?stream=1&stdout=1&stderr=1&stdin=1 HTTP/1.1\r\n` +
+			`POST /containers/${encodeURIComponent(containerName)}/attach?logs=1&stream=1&stdout=1&stderr=1&stdin=1 HTTP/1.1\r\n` +
 			'Host: docker\r\nConnection: Upgrade\r\nUpgrade: tcp\r\nContent-Length: 0\r\n\r\n'
 		));
 	});
@@ -181,20 +180,8 @@ function resizeDockerContainer(containerName: string, cols: number, rows: number
 }
 
 async function createSession(shardId: string, containerName: string, cols: number, rows: number): Promise<TerminalSession> {
-	// Preload recent Docker logs as history so the terminal has context.
-	let initialHistory = '';
-	try {
-		const logResult = await runProcess({
-			executable: 'docker',
-			args: ['logs', '--tail', String(LOG_PRELOAD_LINES), containerName],
-			timeoutMs: 10_000
-		});
-		initialHistory = (logResult.stdout || '') + (logResult.stderr || '');
-	} catch {
-		// Container may not exist yet — proceed without history.
-	}
-
-	// Docker's hijacked attach stream is the PTY; unlike `docker attach`, it does not require the server process itself to have a TTY.
+	// One Docker attach stream carries both replayed history and live stdin/stdout.
+	// This avoids a logs→attach gap where output can be lost between requests.
 	const stream = await attachDockerContainer(containerName);
 	const process: TerminalProcess = {
 		write: (data) => stream.write(data),
@@ -206,7 +193,7 @@ async function createSession(shardId: string, containerName: string, cols: numbe
 	const session: TerminalSession = {
 		pty: process,
 		clients: new Set(),
-		history: initialHistory.slice(-HISTORY_LIMIT),
+		history: '',
 		closed: false,
 		containerName
 	};
@@ -221,7 +208,10 @@ async function createSession(shardId: string, containerName: string, cols: numbe
 	process.onExit(({ exitCode, signal }) => {
 		session.closed = true;
 		clearInterval(session.statusTimer);
-		for (const client of session.clients) client.emit('terminal:exit', { exitCode, signal });
+		for (const client of session.clients) {
+			client.emit('terminal:status', { state: 'stopped', containerName: session.containerName });
+			client.emit('terminal:exit', { exitCode, signal });
+		}
 		if (sessions.get(shardId) === session) sessions.delete(shardId);
 	});
 

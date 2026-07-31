@@ -22,6 +22,7 @@ describe('Docker attach response', () => {
 	});
 
 	it('forwards output and input through the hijacked socket', async () => {
+		let requestText = '';
 		const server = createServer((client) => {
 			let request = Buffer.alloc(0);
 			let responded = false;
@@ -30,6 +31,7 @@ describe('Docker attach response', () => {
 				request = Buffer.concat([request, chunk]);
 				if (request.indexOf('\r\n\r\n') < 0) return;
 				responded = true;
+				requestText = request.toString();
 				client.write('HTTP/1.1 101 UPGRADED\r\nConnection: Upgrade\r\n\r\nserver-output');
 			});
 		});
@@ -41,6 +43,7 @@ describe('Docker attach response', () => {
 			const output = new Promise<string>((resolve) => stream.once('data', (data) => resolve(data.toString())));
 			stream.write('client-input');
 			expect(await output).toBe('server-output');
+			expect(requestText).toContain('/attach?logs=1&stream=1&stdout=1&stderr=1&stdin=1');
 			expect(await received.promise).toBe('client-input');
 			stream.destroy();
 		} finally {
