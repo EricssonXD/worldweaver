@@ -12,7 +12,7 @@ import type { ShardManifestV1 } from '$lib/server/core/shard';
 import type { ServerDriver } from '$lib/server/contracts/server-driver';
 import { getTerminalTransport, isPtyTerminalEnabled } from '$lib/server/terminal/config';
 import { dispatchTerminalCommand } from '$lib/server/terminal/command';
-import { ensureTerminalSession, sendTerminalInput } from '$lib/server/terminal/socket';
+import { ensureTerminalSession, releaseTerminalSession, sendTerminalInput } from '$lib/server/terminal/socket';
 import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
 import {
 	claimOperation,
@@ -222,26 +222,40 @@ export const actions = {
 			if (manifest) generateCompose(entry.shardRoot, manifest, driver);
 		}
 
+		let resultingState: 'running' | 'stopped' = 'stopped';
 		try {
 			if (level === 1) {
 				const cmd = driver.gracefulStopCommand(entry.manifest);
 				if (!cmd) {
-					// No server-level command; the container stop below is the fallback.
+					await runtime.stop(composeFile, entry.manifest.runtime.projectName, 30);
 				} else if (isPtyTerminalEnabled()) {
 					await ensureTerminalSession(entry.manifest.id);
-					sendTerminalInput(entry.manifest.id, `${cmd}\n`);
-					await waitForContainerExit(runtime, entry.manifest.runtime.containerName);
+					if (!sendTerminalInput(entry.manifest.id, `${cmd}\n`)) throw new Error('PTY terminal is not connected');
+					resultingState = await waitForContainerState(
+						runtime,
+						entry.manifest.runtime.containerName,
+						entry.manifest.runtime.autoRestart === true
+					);
 				} else {
-					await runtime.execute(entry.manifest.runtime.containerName, cmd.split(' '));
+					await runtime.execute(entry.manifest.runtime.containerName, ['rcon-cli', ...cmd.split(' ')]);
+					resultingState = await waitForContainerState(
+						runtime,
+						entry.manifest.runtime.containerName,
+						entry.manifest.runtime.autoRestart === true
+					);
 				}
 			} else if (level === 2) {
 				if (isPtyTerminalEnabled()) {
 					await ensureTerminalSession(entry.manifest.id);
-					sendTerminalInput(entry.manifest.id, '\x03');
-					await waitForContainerExit(runtime, entry.manifest.runtime.containerName);
+					if (!sendTerminalInput(entry.manifest.id, '\x03')) throw new Error('PTY terminal is not connected');
 				} else {
 					await runtime.kill(entry.manifest.runtime.containerName, 'SIGINT');
 				}
+				resultingState = await waitForContainerState(
+					runtime,
+					entry.manifest.runtime.containerName,
+					entry.manifest.runtime.autoRestart === true
+				);
 			} else {
 				await runtime.stop(composeFile, entry.manifest.runtime.projectName, 30);
 			}
@@ -250,9 +264,11 @@ export const actions = {
 			writeAuditEvent(db, 'shard.stop', entry.manifest.slug, { shardId: entry.manifest.id, level });
 		} catch (err) {
 			return fail(500, { message: err instanceof Error ? err.message : 'Failed to stop' });
+		} finally {
+			releaseTerminalSession(entry.manifest.id);
 		}
 
-		return { success: true, runtimeState: 'stopped' };
+		return { success: true, runtimeState: resultingState, terminalReconnect: level !== 3 };
 	},
 
 	restart: async ({ params }) => {
@@ -343,6 +359,8 @@ export const actions = {
 			return { success: true, output: result.output };
 		} catch (err) {
 			return fail(500, { message: err instanceof Error ? err.message : 'Command failed' });
+		} finally {
+			releaseTerminalSession(entry.manifest.id);
 		}
 	}
 };
@@ -441,13 +459,32 @@ async function runStart(task: StartRun): Promise<void> {
 	}
 }
 
-async function waitForContainerExit(runtime: DockerCliRuntime, containerName: string): Promise<void> {
+async function waitForContainerState(
+	runtime: DockerCliRuntime,
+	containerName: string,
+	autoRestart: boolean
+): Promise<'running' | 'stopped'> {
 	const deadline = Date.now() + 30_000;
+	// Stop actions are only enabled from running; treat the command as the
+	// transition trigger even if Docker reports stopped before our first poll.
+	let sawRunning = true;
+	let sawStopped = false;
+
 	while (Date.now() < deadline) {
 		const observation = await runtime.inspect(containerName);
-		if (!observation || observation.state !== 'running') return;
+		if (observation?.state === 'running') {
+			if (autoRestart && sawStopped) return 'running';
+			sawRunning = true;
+		} else if (sawRunning) {
+			sawStopped = true;
+			if (!autoRestart) return 'stopped';
+		}
 		await new Promise(resolve => setTimeout(resolve, 500));
 	}
+
+	throw new Error(autoRestart
+		? 'Container did not restart within 30 seconds'
+		: 'Container did not stop within 30 seconds');
 }
 
 function needsComposeRegeneration(composeFile: string): boolean {

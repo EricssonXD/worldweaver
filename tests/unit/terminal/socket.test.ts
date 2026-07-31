@@ -21,6 +21,18 @@ describe('Docker attach response', () => {
 		expect(parseDockerAttachHeaders(Buffer.from('HTTP/1.1 101 UPGRADED\r\n'))).toBeNull();
 	});
 
+	it('times out when Docker never completes the attach handshake', async () => {
+		const server = createServer(() => {});
+		await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+
+		try {
+			await expect(attachDockerContainer('test-container', 20)).rejects.toThrow('timed out');
+		} finally {
+			server.close();
+			rmSync(socketPath, { force: true });
+		}
+	});
+
 	it('forwards output and input through the hijacked socket', async () => {
 		let requestText = '';
 		const server = createServer((client) => {

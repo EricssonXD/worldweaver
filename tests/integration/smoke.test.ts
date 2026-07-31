@@ -68,6 +68,11 @@ case "$1" in
       *" down "*) rm -f "$state_dir/$container" ;;
     esac
     ;;
+  exec)
+    [ "$4" = "stop" ] && rm -f "$state_dir/$2"
+    printf 'fake docker %s\\n' "$*"
+    ;;
+  kill) rm -f "$state_dir/$4" ;;
   *) printf 'fake docker %s\\n' "$*" ;;
 esac
 exit 0
@@ -277,6 +282,12 @@ describe('smoke tests', () => {
 		expect(commandResult.data).toContain('fake docker exec');
 
 		for (const level of [1, 2, 3]) {
+			if (level !== 1) {
+				const restart = await fetch(`${baseUrl}/shards/${shardId}?/restart`, {
+					method: 'POST', headers, body: '', redirect: 'manual'
+				});
+				expect(restart.status).toBe(200);
+			}
 			const stop = await fetch(`${baseUrl}/shards/${shardId}?/stop`, {
 				method: 'POST',
 				headers,
@@ -329,5 +340,5 @@ describe('smoke tests', () => {
 		}
 		expect(cancelledHtml).toContain('Startup failed: Startup cancelled');
 		expect(cancelledHtml).toContain('>stopped<');
-	});
+	}, 15000);
 });

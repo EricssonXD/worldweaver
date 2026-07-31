@@ -7,19 +7,16 @@ import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
 import { getSession } from '$lib/server/adapters/persistence/session-store';
 import { resolveRoot } from '$lib/server/adapters/filesystem/root';
 import { scanManifests } from '$lib/server/adapters/filesystem/manifest-repo';
-import { runProcess } from '$lib/server/adapters/runtime/process-runner';
-
 const SOCKET_PATH = '/socket.io/';
 const HISTORY_LIMIT = 256_000;
-
-const ORPHAN_TIMEOUT_MS = 30_000;
+const DOCKER_ATTACH_TIMEOUT_MS = 10_000;
 const DOCKER_SOCKET_PATH = process.env.DOCKER_SOCKET_PATH ?? '/var/run/docker.sock';
-const STATUS_POLL_MS = 3_000;
 
 interface TerminalProcess {
 	write(data: string): void;
 	resize(cols: number, rows: number): void;
 	kill(): void;
+	isAlive(): boolean;
 	onData(callback: (data: string) => void): void;
 	onExit(callback: (event: { exitCode: number; signal?: string }) => void): void;
 }
@@ -28,8 +25,6 @@ interface TerminalSession {
 	pty: TerminalProcess;
 	clients: Set<Socket>;
 	history: string;
-	orphanTimer?: ReturnType<typeof setTimeout>;
-	statusTimer?: ReturnType<typeof setInterval>;
 	closed: boolean;
 	containerName: string;
 }
@@ -89,15 +84,12 @@ function appendHistory(session: TerminalSession, data: string): void {
 
 function removeClient(shardId: string, socket: Socket): void {
 	const session = sessions.get(shardId);
-	if (!session) return;
-	if (!session.clients.delete(socket) || session.clients.size > 0) return;
+	if (!session || !session.clients.delete(socket) || session.clients.size > 0) return;
 
-	session.orphanTimer = setTimeout(() => {
-		if (session.clients.size === 0) {
-			session.pty.kill();
-			sessions.delete(shardId);
-		}
-	}, ORPHAN_TIMEOUT_MS);
+	// Recreate the Docker attach on the next connection instead of retaining a
+	// possibly dead stream that can accept writes but never produce output.
+	session.pty.kill();
+	if (sessions.get(shardId) === session) sessions.delete(shardId);
 }
 
 export function parseDockerAttachHeaders(data: Buffer): { statusCode: number; head: Buffer } | null {
@@ -122,25 +114,31 @@ function bridgeDockerSocket(socket: Duplex, head: Buffer): Duplex {
 		}
 	});
 	socket.on('data', (chunk) => stream.push(chunk));
-	socket.once('end', () => stream.push(null));
+	socket.once('end', () => {
+		stream.push(null);
+		stream.destroy();
+	});
 	socket.once('close', () => stream.destroy());
 	socket.once('error', (error) => stream.destroy(error));
 	if (head.length > 0) stream.push(head);
 	return stream;
 }
 
-export function attachDockerContainer(containerName: string): Promise<Duplex> {
+export function attachDockerContainer(containerName: string, timeoutMs = DOCKER_ATTACH_TIMEOUT_MS): Promise<Duplex> {
 	return new Promise((resolve, reject) => {
 		const socket = createConnection({ path: DOCKER_SOCKET_PATH });
 		let buffer = Buffer.alloc(0);
 		let settled = false;
+		let timeout: ReturnType<typeof setTimeout>;
 
 		const fail = (error: Error) => {
 			if (settled) return;
 			settled = true;
+			clearTimeout(timeout);
 			socket.destroy();
 			reject(error);
 		};
+		timeout = setTimeout(() => fail(new Error('Docker attach timed out')), timeoutMs);
 		const onData = (chunk: Buffer) => {
 			buffer = Buffer.concat([buffer, chunk]);
 			if (buffer.length > 65_536) return fail(new Error('Docker attach response headers too large'));
@@ -157,6 +155,7 @@ export function attachDockerContainer(containerName: string): Promise<Duplex> {
 				return fail(new Error(`Docker attach failed (${response.statusCode})`));
 			}
 			settled = true;
+			clearTimeout(timeout);
 			resolve(bridgeDockerSocket(socket, response.head));
 		};
 
@@ -187,6 +186,7 @@ async function createSession(shardId: string, containerName: string, cols: numbe
 		write: (data) => stream.write(data),
 		resize: (width, height) => resizeDockerContainer(containerName, width, height),
 		kill: () => stream.destroy(),
+		isAlive: () => !stream.destroyed && !stream.writableEnded,
 		onData: (callback) => stream.on('data', (data) => callback(data.toString())),
 		onExit: (callback) => stream.once('close', () => callback({ exitCode: 0 }))
 	};
@@ -207,11 +207,7 @@ async function createSession(shardId: string, containerName: string, cols: numbe
 	});
 	process.onExit(({ exitCode, signal }) => {
 		session.closed = true;
-		clearInterval(session.statusTimer);
-		for (const client of session.clients) {
-			client.emit('terminal:status', { state: 'stopped', containerName: session.containerName });
-			client.emit('terminal:exit', { exitCode, signal });
-		}
+		for (const client of session.clients) client.emit('terminal:exit', { exitCode, signal });
 		if (sessions.get(shardId) === session) sessions.delete(shardId);
 	});
 
@@ -223,8 +219,8 @@ async function createSession(shardId: string, containerName: string, cols: numbe
 async function getOrCreateSession(shardId: string, containerName: string, cols: number, rows: number): Promise<TerminalSession> {
 	const existing = sessions.get(shardId);
 	if (existing) {
-		// If the session's Docker attach stream died (container restarted), recreate.
-		if (!existing.closed) return existing;
+		if (!existing.closed && existing.pty.isAlive()) return existing;
+		existing.pty.kill();
 		sessions.delete(shardId);
 	}
 
@@ -257,14 +253,19 @@ async function attachSocket(socket: Socket, payload: unknown): Promise<void> {
 	if (currentShardId && currentShardId !== shardId) removeClient(currentShardId, socket);
 
 	const session = await getOrCreateSession(shardId, entry.manifest.runtime.containerName, cols, rows);
-	if (session.orphanTimer) clearTimeout(session.orphanTimer);
+	if (!socket.connected) {
+		if (session.clients.size === 0 && sessions.get(shardId) === session) {
+			session.pty.kill();
+			sessions.delete(shardId);
+		}
+		return;
+	}
 	if (!session.clients.has(socket)) {
 		session.clients.add(socket);
 		socket.data.terminalShardId = shardId;
 		socket.emit('terminal:history', session.history);
 	}
 	session.pty.resize(cols, rows);
-	startStatusPolling(session);
 	socket.emit('terminal:attached', { shardId, cols, rows });
 }
 
@@ -363,39 +364,21 @@ export const terminalSocketWebsocket = {
 	maxPayloadLength: 1_000_000
 };
 
-// ── Status polling per session ──────────────────────────────────────────
-
-function startStatusPolling(session: TerminalSession): void {
-	if (session.statusTimer) return;
-	session.statusTimer = setInterval(async () => {
-		if (session.clients.size === 0 || session.closed) {
-			clearInterval(session.statusTimer);
-			session.statusTimer = undefined;
-			return;
-		}
-		try {
-			const result = await runProcess({
-				executable: 'docker',
-				args: ['inspect', '--format', '{{.State.Status}}|{{.State.Running}}', session.containerName],
-				timeoutMs: 5_000
-			});
-			const trimmed = result.stdout.trim();
-			const [state, running] = trimmed.split('|');
-			const runtimeState = (running === 'true' && state === 'running') ? 'running' : 'stopped';
-			for (const client of session.clients) {
-				client.emit('terminal:status', { state: runtimeState, containerName: session.containerName });
-			}
-		} catch {
-			// Docker unavailable — skip this poll.
-		}
-	}, STATUS_POLL_MS);
-}
-
 export function sendTerminalInput(shardId: string, data: string): boolean {
 	const session = sessions.get(shardId);
-	if (!session) return false;
+	if (!session || session.closed || !session.pty.isAlive()) {
+		if (session && sessions.get(shardId) === session) sessions.delete(shardId);
+		return false;
+	}
 	session.pty.write(data);
 	return true;
+}
+
+export function releaseTerminalSession(shardId: string): void {
+	const session = sessions.get(shardId);
+	if (!session || session.clients.size > 0) return;
+	session.pty.kill();
+	if (sessions.get(shardId) === session) sessions.delete(shardId);
 }
 
 export async function handleTerminalSocket(

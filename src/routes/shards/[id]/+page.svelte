@@ -28,9 +28,12 @@
 	let terminal: Terminal | null = null;
 	let terminalSocket: Socket | null = null;
 	let terminalAttached = false;
+	let ptyConnecting = false;
+	let ptyRetryTimer: ReturnType<typeof setTimeout> | undefined;
 	let logEventSource: EventSource | null = null;
 	let pullEventSource: EventSource | null = null;
 	let statusEventSource: EventSource | null = null;
+	let statusWasStopped = false;
 	let pullProgress = $state<string[]>([]);
 	let pullError = $state<string | null>(null);
 
@@ -68,7 +71,9 @@
 		// Keep one Socket.IO connection per terminal. Socket.IO handles transient
 		// network reconnects; only replace a socket that has fully closed.
 		if (terminalSocket?.connected && terminalAttached) return;
-		if (terminalSocket?.active) return;
+		if (ptyConnecting || terminalSocket?.active) return;
+		ptyConnecting = true;
+		try {
 		if (terminalSocket) {
 			terminalSocket.removeAllListeners();
 			terminalSocket.disconnect();
@@ -98,24 +103,25 @@
 			attached = true;
 		});
 		socket.on('terminal:history', (history: string) => writeTerminalRaw(history));
-		socket.on('terminal:status', (status: { state: string }) => {
-			if (status.state === 'running' || status.state === 'stopped') runtimeState = status.state;
-		});
 		socket.on('terminal:output', (output: string) => writeTerminalRaw(output));
 		socket.on('terminal:error', (message: string) => {
 			writeTerminal(`\r\n[ERROR] ${message}`);
-			if (!attached) {
-				// Initial attach failed — clean up so reconnect can retry
+			if (!attached && terminalSocket === socket) {
+				// Initial attach failed — retry without requiring a page refresh or click.
 				socket.disconnect();
 				terminalSocket = null;
+				ptyRetryTimer = setTimeout(() => {
+					ptyRetryTimer = undefined;
+					if (runtimeState === 'running' && !terminalSocket) void connectPty();
+				}, 1000);
 			}
 		});
 		socket.on('terminal:exit', ({ exitCode }: { exitCode: number }) => {
+			if (terminalSocket !== socket) return;
 			logConnected = false;
+			terminalAttached = false;
 			writeTerminal(`\r\n[PROCESS EXITED: ${exitCode}]`);
-			// Tear down the socket so the reconnection path creates a fresh
-			// connection — otherwise connectPty() sees a connected socket and
-			// refuses to reconnect.
+			// The status stream will reconnect a fresh attach when Docker is running again.
 			socket.disconnect();
 			terminalSocket = null;
 		});
@@ -124,10 +130,14 @@
 			console.error('Terminal socket connection failed', error);
 		});
 		socket.on('disconnect', () => {
+			if (terminalSocket !== socket) return;
 			logConnected = false;
 			terminalAttached = false;
 		});
 		socket.connect();
+		} finally {
+			ptyConnecting = false;
+		}
 	}
 
 	function disconnectPty() {
@@ -136,6 +146,10 @@
 		terminalSocket = null;
 		terminalAttached = false;
 		logConnected = false;
+		if (ptyRetryTimer) {
+			clearTimeout(ptyRetryTimer);
+			ptyRetryTimer = undefined;
+		}
 	}
 
 	function connectTerminal() {
@@ -310,12 +324,19 @@
 		})();
 
 		if (runtimeState === 'starting') connectPullProgress();
-		if (terminalTransport === 'legacy') {
-			statusEventSource = new EventSource(`/shards/${shard.id}/status`);
-			statusEventSource.addEventListener('state', (event) => {
-				if (event.data === 'running' || event.data === 'stopped') runtimeState = event.data;
-			});
-		}
+		statusEventSource = new EventSource(`/shards/${shard.id}/status`);
+		statusEventSource.addEventListener('state', (event) => {
+			if (event.data !== 'running' && event.data !== 'stopped') return;
+			if (event.data === 'stopped') {
+				if (runtimeState === 'starting') return;
+				statusWasStopped = true;
+				runtimeState = 'stopped';
+				return;
+			}
+			if (statusWasStopped && terminalTransport === 'pty') disconnectPty();
+			statusWasStopped = false;
+			runtimeState = 'running';
+		});
 
 		return () => {
 			disposed = true;
@@ -330,9 +351,8 @@
 	});
 
 	// Reconnect terminal when runtimeState becomes 'running' after a stop/restart cycle.
-	// The server-side status poll on the Socket.IO channel updates runtimeState in real time;
-	// when the container comes back, this effect fires and reconnects the terminal — no page
-	// reload needed.
+	// The status stream is authoritative for Docker state; when the container comes
+	// back, this effect reconnects the terminal without a page reload.
 	$effect(() => {
 		data;
 		if (runtimeState === 'starting') connectPullProgress();
@@ -349,11 +369,12 @@
 	const submitAction: ActionSubmit = () => {
 		return async ({ result, update }) => {
 			if (result.type === 'success') {
-				const action = result.data as { runtimeState?: string; autoRestart?: boolean };
+				const action = result.data as { runtimeState?: string; autoRestart?: boolean; terminalReconnect?: boolean };
 				if (action.runtimeState === 'starting' || action.runtimeState === 'running' || action.runtimeState === 'stopped') {
 					runtimeState = action.runtimeState;
 				}
 				if (typeof action.autoRestart === 'boolean') autoRestart = action.autoRestart;
+				if (action.terminalReconnect && terminalTransport === 'pty') disconnectPty();
 			} else if (result.type === 'failure') {
 				writeTerminal(`\r\n[ERROR] ${(result.data as { message?: string })?.message ?? 'Action failed'}`);
 			}
