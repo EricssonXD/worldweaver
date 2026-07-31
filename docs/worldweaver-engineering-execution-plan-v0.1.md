@@ -15,14 +15,14 @@
 | Phase 1 — Domain spine & module boundaries | ✅ | 5 | 6 |
 | Phase 2 — Filesystem, DB, auth | ✅ | 6 | 7 |
 | Phase 3 — Privileged host adapters | 🟡 | 4 | 6 |
-| Phase 4 — Operations, ports, reconciliation | 🟡 | 3 | 6 |
-| Phase 5 — Paper vertical slice | 🟡 | 4 | 8 |
-| Phase 6 — Live management & safe deletion | 🟡 | 3 | 6 |
-| Phase 7 — Backup & restore | ❌ | 0 | 5 |
+| Phase 4 — Operations, ports, reconciliation | 🟡 | 4 | 6 |
+| Phase 5 — Paper vertical slice | 🟡 | 5 | 8 |
+| Phase 6 — Live management & safe deletion | 🟡 | 4 | 6 |
+| Phase 7 — Backup & restore | 🟡 | 4 | 5 |
 | Phase 8 — Vanilla, Modrinth, update | ❌ | 0 | 5 |
 | Phase 9 — Core Keeper | ❌ | 0 | 4 |
 | Phase 10 — Release hardening & deployment | ❌ | 0 | 7 |
-| **Total** | | **28** | **65** |
+| **Total** | | **36** | **65** |
 
 **Legend:** ✅ Done &nbsp; 🟡 Partial &nbsp; ❌ Not started &nbsp; ⬜ Unknown
 
@@ -2043,7 +2043,7 @@ Never record passwords, setup tokens, session tokens, RCON passwords, or full en
 
 ---
 
-## ❌ WW-044 — Implement startup reconciliation
+## ✅ WW-044 — Implement startup reconciliation
 
 **Prerequisites:** WW-032, WW-031, WW-040.  
 **Goal:** Produce a deterministic view after restart or external Docker changes.
@@ -2256,7 +2256,7 @@ Do not expose raw Docker IDs by default.
 
 ---
 
-## ❌ WW-057 — Paper persistence test
+## ✅ WW-057 — Paper persistence test
 
 **Prerequisites:** WW-052 and WW-054.  
 **Goal:** Prove shard data survives container recreation.
@@ -2400,7 +2400,7 @@ Do not purge automatically.
 
 ---
 
-## ❌ WW-065 — Implement trash listing and explicit purge
+## ✅ WW-065 — Implement trash listing and explicit purge
 
 **Prerequisites:** WW-064.  
 **Goal:** Allow owner-controlled permanent removal.
@@ -2427,7 +2427,7 @@ Before removal:
 
 # Phase 7 — Backup and restore
 
-## ❌ WW-070 — Implement backup archive adapter
+## ✅ WW-070 — Implement backup archive adapter
 
 **Prerequisites:** WW-021 and WW-030.  
 **Goal:** Create verifiable local backups.
@@ -2456,7 +2456,7 @@ Create in a temporary path and publish atomically.
 
 ---
 
-## ❌ WW-071 — Implement backup operation
+## ✅ WW-071 — Implement backup operation
 
 **Prerequisites:** WW-070, WW-041, Paper driver.  
 **Goal:** Coordinate game consistency and archive creation.
@@ -2476,7 +2476,7 @@ If online consistency cannot be proven, stop first.
 
 ---
 
-## ❌ WW-072 — Implement backup list and create UI
+## ✅ WW-072 — Implement backup list and create UI
 
 **Prerequisites:** WW-071 and design docs.  
 **Goal:** Show backup metadata and create operation progress.
@@ -2485,7 +2485,7 @@ Never derive trust from filename alone; parse and validate backup manifest.
 
 ---
 
-## ❌ WW-073 — Implement restore preflight
+## ✅ WW-073 — Implement restore preflight
 
 **Prerequisites:** WW-070.  
 **Goal:** Reject unsafe or corrupt backups before touching shard data.
@@ -2506,7 +2506,7 @@ Validate:
 
 ---
 
-## ❌ WW-074 — Implement restore operation
+## ✅ WW-074 — Implement restore operation
 
 **Prerequisites:** WW-071 and WW-073.  
 **Goal:** Restore with a safety backup and atomic swap.
