@@ -3,7 +3,7 @@ import { resolveRoot } from '$lib/server/adapters/filesystem/root';
 import { scanManifests } from '$lib/server/adapters/filesystem/manifest-repo';
 import { DockerCliRuntime } from '$lib/server/adapters/runtime/docker-cli';
 
-export async function GET({ params, request }) {
+export async function GET({ params, request, url }) {
 	const root = resolveRoot();
 	const scan = scanManifests(root);
 	const entry = scan.valid.find(e => e.manifest.id === params.id);
@@ -11,6 +11,9 @@ export async function GET({ params, request }) {
 	if (!entry) {
 		error(404, 'Shard not found');
 	}
+
+	const tail = url.searchParams.get('tail') ?? '200';
+	const until = url.searchParams.get('until') ?? undefined;
 
 	const runtime = new DockerCliRuntime();
 
@@ -43,7 +46,8 @@ export async function GET({ params, request }) {
 
 	const logStream = runtime.streamLogs(
 		entry.manifest.runtime.containerName,
-		abortController.signal
+		abortController.signal,
+		{ tail, until }
 	);
 
 	const stream = new ReadableStream({

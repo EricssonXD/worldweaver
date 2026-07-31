@@ -7,12 +7,15 @@ import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
 import { getSession } from '$lib/server/adapters/persistence/session-store';
 import { resolveRoot } from '$lib/server/adapters/filesystem/root';
 import { scanManifests } from '$lib/server/adapters/filesystem/manifest-repo';
+import { runProcess } from '$lib/server/adapters/runtime/process-runner';
 
 const SOCKET_PATH = '/socket.io/';
 const HISTORY_LIMIT = 256_000;
+const LOG_PRELOAD_LINES = 500;
 
 const ORPHAN_TIMEOUT_MS = 30_000;
 const DOCKER_SOCKET_PATH = process.env.DOCKER_SOCKET_PATH ?? '/var/run/docker.sock';
+const STATUS_POLL_MS = 3_000;
 
 interface TerminalProcess {
 	write(data: string): void;
@@ -27,6 +30,9 @@ interface TerminalSession {
 	clients: Set<Socket>;
 	history: string;
 	orphanTimer?: ReturnType<typeof setTimeout>;
+	statusTimer?: ReturnType<typeof setInterval>;
+	closed: boolean;
+	containerName: string;
 }
 
 const sessions = new Map<string, TerminalSession>();
@@ -175,6 +181,19 @@ function resizeDockerContainer(containerName: string, cols: number, rows: number
 }
 
 async function createSession(shardId: string, containerName: string, cols: number, rows: number): Promise<TerminalSession> {
+	// Preload recent Docker logs as history so the terminal has context.
+	let initialHistory = '';
+	try {
+		const logResult = await runProcess({
+			executable: 'docker',
+			args: ['logs', '--tail', String(LOG_PRELOAD_LINES), containerName],
+			timeoutMs: 10_000
+		});
+		initialHistory = (logResult.stdout || '') + (logResult.stderr || '');
+	} catch {
+		// Container may not exist yet — proceed without history.
+	}
+
 	// Docker's hijacked attach stream is the PTY; unlike `docker attach`, it does not require the server process itself to have a TTY.
 	const stream = await attachDockerContainer(containerName);
 	const process: TerminalProcess = {
@@ -184,7 +203,13 @@ async function createSession(shardId: string, containerName: string, cols: numbe
 		onData: (callback) => stream.on('data', (data) => callback(data.toString())),
 		onExit: (callback) => stream.once('close', () => callback({ exitCode: 0 }))
 	};
-	const session: TerminalSession = { pty: process, clients: new Set(), history: '' };
+	const session: TerminalSession = {
+		pty: process,
+		clients: new Set(),
+		history: initialHistory.slice(-HISTORY_LIMIT),
+		closed: false,
+		containerName
+	};
 
 	process.onData((data) => {
 		appendHistory(session, data);
@@ -194,6 +219,8 @@ async function createSession(shardId: string, containerName: string, cols: numbe
 		for (const client of session.clients) client.emit('terminal:error', error.message);
 	});
 	process.onExit(({ exitCode, signal }) => {
+		session.closed = true;
+		clearInterval(session.statusTimer);
 		for (const client of session.clients) client.emit('terminal:exit', { exitCode, signal });
 		if (sessions.get(shardId) === session) sessions.delete(shardId);
 	});
@@ -205,7 +232,11 @@ async function createSession(shardId: string, containerName: string, cols: numbe
 
 async function getOrCreateSession(shardId: string, containerName: string, cols: number, rows: number): Promise<TerminalSession> {
 	const existing = sessions.get(shardId);
-	if (existing) return existing;
+	if (existing) {
+		// If the session's Docker attach stream died (container restarted), recreate.
+		if (!existing.closed) return existing;
+		sessions.delete(shardId);
+	}
 
 	let pending = pendingSessions.get(shardId);
 	if (!pending) {
@@ -243,6 +274,7 @@ async function attachSocket(socket: Socket, payload: unknown): Promise<void> {
 		socket.emit('terminal:history', session.history);
 	}
 	session.pty.resize(cols, rows);
+	startStatusPolling(session);
 	socket.emit('terminal:attached', { shardId, cols, rows });
 }
 
@@ -340,6 +372,34 @@ export const terminalSocketWebsocket = {
 	},
 	maxPayloadLength: 1_000_000
 };
+
+// ── Status polling per session ──────────────────────────────────────────
+
+function startStatusPolling(session: TerminalSession): void {
+	if (session.statusTimer) return;
+	session.statusTimer = setInterval(async () => {
+		if (session.clients.size === 0 || session.closed) {
+			clearInterval(session.statusTimer);
+			session.statusTimer = undefined;
+			return;
+		}
+		try {
+			const result = await runProcess({
+				executable: 'docker',
+				args: ['inspect', '--format', '{{.State.Status}}|{{.State.Running}}', session.containerName],
+				timeoutMs: 5_000
+			});
+			const trimmed = result.stdout.trim();
+			const [state, running] = trimmed.split('|');
+			const runtimeState = (running === 'true' && state === 'running') ? 'running' : 'stopped';
+			for (const client of session.clients) {
+				client.emit('terminal:status', { state: runtimeState, containerName: session.containerName });
+			}
+		} catch {
+			// Docker unavailable — skip this poll.
+		}
+	}, STATUS_POLL_MS);
+}
 
 export function sendTerminalInput(shardId: string, data: string): boolean {
 	const session = sessions.get(shardId);

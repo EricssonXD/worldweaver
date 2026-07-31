@@ -230,6 +230,7 @@ export const actions = {
 				} else if (isPtyTerminalEnabled()) {
 					await ensureTerminalSession(entry.manifest.id);
 					sendTerminalInput(entry.manifest.id, `${cmd}\n`);
+					await waitForContainerExit(runtime, entry.manifest.runtime.containerName);
 				} else {
 					await runtime.execute(entry.manifest.runtime.containerName, cmd.split(' '));
 				}
@@ -237,6 +238,7 @@ export const actions = {
 				if (isPtyTerminalEnabled()) {
 					await ensureTerminalSession(entry.manifest.id);
 					sendTerminalInput(entry.manifest.id, '\x03');
+					await waitForContainerExit(runtime, entry.manifest.runtime.containerName);
 				} else {
 					await runtime.kill(entry.manifest.runtime.containerName, 'SIGINT');
 				}
@@ -436,6 +438,15 @@ async function runStart(task: StartRun): Promise<void> {
 		}
 		task.progress.lines.push(`[error] ${task.progress.error}`);
 		task.progress.done = true;
+	}
+}
+
+async function waitForContainerExit(runtime: DockerCliRuntime, containerName: string): Promise<void> {
+	const deadline = Date.now() + 30_000;
+	while (Date.now() < deadline) {
+		const observation = await runtime.inspect(containerName);
+		if (!observation || observation.state !== 'running') return;
+		await new Promise(resolve => setTimeout(resolve, 500));
 	}
 }
 

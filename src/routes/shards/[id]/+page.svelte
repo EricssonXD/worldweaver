@@ -15,7 +15,7 @@
 	let shard = $derived(data.shard);
 	let startup = $derived(data.startup);
 	let terminalTransport = $derived(data.terminalTransport);
-	let runtimeState = $derived(startup?.status === 'starting' ? 'starting' : data.runtimeState);
+	let runtimeState = $state(data.runtimeState);
 	let commandInput = $state('');
 	let commandHistory = $state<string[]>([]);
 	let historyIndex = $state(-1);
@@ -28,6 +28,7 @@
 	let terminalSocket: Socket | null = null;
 	let logEventSource: EventSource | null = null;
 	let pullEventSource: EventSource | null = null;
+	let statusEventSource: EventSource | null = null;
 	let pullProgress = $state<string[]>([]);
 	let pullError = $state<string | null>(null);
 
@@ -61,7 +62,15 @@
 	}
 
 	async function connectPty() {
-		if (terminalSocket || !terminal) return;
+		if (!terminal) return;
+		// If we already have a connected socket, don't create a new one.
+		if (terminalSocket?.connected) return;
+		// Clean up any stale disconnected socket before creating a new one.
+		if (terminalSocket) {
+			terminalSocket.removeAllListeners();
+			terminalSocket.disconnect();
+			terminalSocket = null;
+		}
 		const { io } = await import('socket.io-client');
 		const socket = io({
 			path: '/socket.io/',
@@ -82,6 +91,9 @@
 		socket.on('terminal:attached', () => { logConnected = true; attached = true; });
 		socket.on('terminal:history', (history: string) => writeTerminalRaw(history));
 		socket.on('terminal:output', (output: string) => writeTerminalRaw(output));
+		socket.on('terminal:status', (status: { state: string }) => {
+			runtimeState = status.state as 'stopped' | 'starting' | 'running';
+		});
 		socket.on('terminal:error', (message: string) => {
 			writeTerminal(`\r\n[ERROR] ${message}`);
 			if (!attached) {
@@ -93,6 +105,8 @@
 		socket.on('terminal:exit', ({ exitCode }: { exitCode: number }) => {
 			logConnected = false;
 			writeTerminal(`\r\n[PROCESS EXITED: ${exitCode}]`);
+			// If auto-restart is on, the container will come back — the status poll will
+			// update runtimeState and trigger a reconnect via the $effect below.
 		});
 		socket.on('connect_error', (error) => {
 			logConnected = false;
@@ -267,22 +281,31 @@
 
 		if (runtimeState === 'starting') connectPullProgress();
 
+		// Track container state via SSE while on this page
+		statusEventSource = new EventSource(`/shards/${shard.id}/status`);
+		statusEventSource.addEventListener('state', (event) => {
+			runtimeState = event.data;
+		});
+
 		return () => {
 			disposed = true;
 			resizeObserver?.disconnect();
 			disconnectPty();
 			disconnectLogs();
 			pullEventSource?.close();
+			statusEventSource?.close();
 			terminal?.dispose();
 			terminal = null;
 		};
 	});
 
-	// Reconnect terminal when runtimeState becomes 'running' after navigation/reconnect failures
+	// Reconnect terminal when runtimeState becomes 'running' after a stop/restart cycle.
+	// The server-side status poll on the Socket.IO channel updates runtimeState in real time;
+	// when the container comes back, this effect fires and reconnects the terminal — no page
+	// reload needed.
 	$effect(() => {
 		data;
 		if (runtimeState === 'running' && terminalTransport === 'pty' && terminal && !logConnected) {
-			if (terminalSocket) disconnectPty();
 			void connectPty();
 		}
 	});
