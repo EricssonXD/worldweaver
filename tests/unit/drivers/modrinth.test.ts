@@ -69,6 +69,21 @@ describe('ModrinthDriver', () => {
 		expect(spec.readiness.timeoutSeconds).toBeGreaterThanOrEqual(600);
 	});
 
+	it('deploys MODRINTH_EXCLUDE_FILES from manifest disabledMods', () => {
+		const input = driver.parseCreateInput(VALID_INPUT);
+		const manifest = driver.createManifest(input, context);
+		(manifest.game as Record<string, unknown>).disabledMods = ['notenoughanimations', 'sodium'];
+		const spec = driver.createDeployment(manifest, { rconPassword: 'secret' });
+		expect(spec.environment.MODRINTH_EXCLUDE_FILES).toBe('notenoughanimations,sodium');
+	});
+
+	it('omits MODRINTH_EXCLUDE_FILES when no mods are disabled', () => {
+		const input = driver.parseCreateInput(VALID_INPUT);
+		const manifest = driver.createManifest(input, context);
+		const spec = driver.createDeployment(manifest, { rconPassword: 'secret' });
+		expect(spec.environment.MODRINTH_EXCLUDE_FILES).toBeUndefined();
+	});
+
 	it('graceful stop and backup behave like the other Minecraft variants', async () => {
 		const input = driver.parseCreateInput(VALID_INPUT);
 		const manifest = driver.createManifest(input, context);
