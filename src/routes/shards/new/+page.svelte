@@ -8,6 +8,60 @@
 
 	let { data, form } = $props();
 	let driver = $state(untrack(() => data.drivers[0]?.id ?? 'minecraft.paper'));
+	let isModrinth = $derived(driver === 'minecraft.modrinth');
+
+	// Modrinth pack selection state
+	let searchQuery = $state('');
+	let searchBusy = $state(false);
+	let searchResults = $state<{ projectId: string; slug: string; title: string; description: string }[]>([]);
+	let searchError = $state<string | null>(null);
+	let selectedProject = $state<{ projectId: string; slug: string; title: string } | null>(null);
+	let versions = $state<{ versionId: string; versionNumber: string; releaseDate: string }[]>([]);
+	let versionsBusy = $state(false);
+	let loader = $state('fabric');
+	let minecraftVersion = $state('1.21.1');
+
+	async function doSearch() {
+		if (!searchQuery.trim() || searchBusy) return;
+		searchBusy = true;
+		searchError = null;
+		try {
+			const res = await fetch(`/shards/new/modrinth/search?q=${encodeURIComponent(searchQuery.trim())}`);
+			const body = await res.json();
+			if (!res.ok) {
+				searchError = body.message ?? 'Search failed';
+				searchResults = [];
+			} else {
+				searchResults = body;
+			}
+		} catch {
+			searchError = 'Search failed — catalog unreachable';
+			searchResults = [];
+		} finally {
+			searchBusy = false;
+		}
+	}
+
+	async function selectProject(project: { projectId: string; slug: string; title: string }) {
+		selectedProject = project;
+		versions = [];
+		versionsBusy = true;
+		try {
+			const res = await fetch(
+				`/shards/new/modrinth/versions?project=${encodeURIComponent(project.projectId)}&gameVersion=${encodeURIComponent(minecraftVersion)}&loader=${loader}`
+			);
+			const body = await res.json();
+			if (!res.ok) {
+				searchError = body.message ?? 'Could not load versions';
+			} else {
+				versions = body;
+			}
+		} catch {
+			searchError = 'Could not load versions';
+		} finally {
+			versionsBusy = false;
+		}
+	}
 </script>
 
 <div class="p-6 max-w-2xl mx-auto">
@@ -27,7 +81,7 @@
 			{/if}
 
 			<form method="post" class="space-y-4">
-				<Field.Field>
+			<Field.Field>
 					<Field.FieldLabel for="driver">Server Type</Field.FieldLabel>
 					<select
 						id="driver"
@@ -40,6 +94,95 @@
 						{/each}
 					</select>
 				</Field.Field>
+
+				{#if isModrinth}
+					<Field.Field>
+						<Field.FieldLabel for="mcVersion">Minecraft Version</Field.FieldLabel>
+						<Input id="mcVersion" name="minecraftVersion" type="text" bind:value={minecraftVersion} required placeholder="1.21.1" />
+					</Field.Field>
+
+					<Field.Field>
+						<Field.FieldLabel for="loader">Mod Loader</Field.FieldLabel>
+						<select
+							id="loader"
+							name="loader"
+							bind:value={loader}
+							class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+						>
+							<option value="fabric">Fabric</option>
+							<option value="forge">Forge</option>
+							<option value="quilt">Quilt</option>
+						</select>
+					</Field.Field>
+
+					<Field.Field>
+						<Field.FieldLabel for="searchQuery">Search Modrinth Modpack</Field.FieldLabel>
+						<div class="flex gap-2">
+							<Input id="searchQuery" bind:value={searchQuery} type="text" placeholder="e.g. Better Minecraft" />
+							<Button type="button" variant="outline" onclick={doSearch} disabled={searchBusy}>
+								{searchBusy ? 'Searching...' : 'Search'}
+							</Button>
+						</div>
+						<Field.FieldDescription>Choose a project, then an exact version. The version ID is pinned for reproducibility.</Field.FieldDescription>
+					</Field.Field>
+
+					{#if searchError}
+						<div class="p-3 rounded-md bg-destructive/10 text-destructive text-sm">{searchError}</div>
+					{/if}
+
+					{#if !selectedProject && searchResults.length > 0}
+						<ul class="divide-y divide-border rounded-md border">
+							{#each searchResults as r}
+								<li>
+									<button
+										type="button"
+										class="w-full text-left px-3 py-2 hover:bg-accent text-sm"
+										onclick={() => selectProject(r)}
+									>
+										<span class="font-medium">{r.title}</span>
+										<span class="block text-xs text-muted-foreground">{r.description}</span>
+									</button>
+								</li>
+							{/each}
+						</ul>
+					{/if}
+
+					{#if selectedProject}
+						<Field.Field>
+							<Field.FieldLabel>Selected Pack</Field.FieldLabel>
+							<div class="flex items-center justify-between rounded-md border px-3 py-2">
+								<span class="text-sm">{selectedProject.title}</span>
+								<Button type="button" variant="ghost" size="sm" onclick={() => { selectedProject = null; versions = []; }}>
+									Change
+								</Button>
+							</div>
+							<input type="hidden" name="modpackProjectId" value={selectedProject.projectId} />
+						</Field.Field>
+
+						<Field.Field>
+							<Field.FieldLabel for="modpackVersionId">Version</Field.FieldLabel>
+							{#if versionsBusy}
+								<p class="text-sm text-muted-foreground">Loading versions...</p>
+							{:else if versions.length === 0}
+								<p class="text-sm text-muted-foreground">
+									No server-compatible {loader} versions for Minecraft {minecraftVersion}.
+									Try another version or loader.
+								</p>
+							{:else}
+								<select
+									id="modpackVersionId"
+									name="modpackVersionId"
+									required
+									class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+								>
+									{#each versions as v}
+										<option value={v.versionId}>{v.versionNumber} ({new Date(v.releaseDate).toLocaleDateString()})</option>
+									{/each}
+								</select>
+							{/if}
+						</Field.Field>
+					{/if}
+				{/if}
 
 				<Field.FieldGroup class="gap-4">
 					<Field.Field>

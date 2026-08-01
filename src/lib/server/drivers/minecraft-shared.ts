@@ -38,6 +38,7 @@ export interface MinecraftDriverConfig {
 }
 
 const MINECRAFT_IMAGE = 'itzg/minecraft-server:latest';
+export { MINECRAFT_IMAGE };
 const GAME_PORT = 25565;
 
 function parseMinecraftCreateInput(raw: unknown): MinecraftCreateInput {

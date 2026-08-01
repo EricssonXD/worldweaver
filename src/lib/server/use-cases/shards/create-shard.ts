@@ -21,6 +21,9 @@ export interface CreateShardFormInput {
 	port?: number;
 	onlineMode?: boolean;
 	whitelistEnabled?: boolean;
+	modpackProjectId?: string;
+	modpackVersionId?: string;
+	loader?: string;
 }
 
 /**

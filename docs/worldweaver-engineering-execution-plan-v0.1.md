@@ -2581,7 +2581,7 @@ Requirements:
 
 ---
 
-## ❌ WW-082 — Freeze Modrinth image integration contract
+## ✅ WW-082 — Freeze Modrinth image integration contract
 
 **Prerequisites:** WW-050 and WW-081.  
 **Goal:** Verify the pinned Minecraft image's current Modrinth environment contract.
@@ -2598,7 +2598,7 @@ Do not copy variable names from memory. Use the pinned upstream documentation an
 
 ---
 
-## ❌ WW-083 — Implement Modrinth driver and creation UI
+## ✅ WW-083 — Implement Modrinth driver and creation UI
 
 **Prerequisites:** WW-082.  
 **Goal:** Create a modpack shard from exact selected IDs.

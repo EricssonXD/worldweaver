@@ -25,6 +25,9 @@ export const actions = {
 		const port = data.get('port') ? parseInt(data.get('port') as string) : 0;
 		const onlineMode = data.get('onlineMode') !== 'off';
 		const whitelistEnabled = data.get('whitelistEnabled') === 'on';
+		const modpackProjectId = data.get('modpackProjectId') as string | null;
+		const modpackVersionId = data.get('modpackVersionId') as string | null;
+		const loader = data.get('loader') as string | null;
 
 		if (!driver || !displayName || !slug) {
 			return fail(400, { message: 'Driver, display name, and slug are required' });
@@ -48,7 +51,10 @@ export const actions = {
 					cpuLimit,
 					port,
 					onlineMode,
-					whitelistEnabled
+					whitelistEnabled,
+					modpackProjectId: modpackProjectId ?? undefined,
+					modpackVersionId: modpackVersionId ?? undefined,
+					loader: loader ?? undefined
 				}
 			});
 
