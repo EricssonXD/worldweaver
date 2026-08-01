@@ -27,9 +27,9 @@ class FakeRuntime {
 }
 
 class FakeCatalog {
-	versions: { versionId: string }[] = [];
+	versions: { versionId: string; loaders: string[]; gameVersions: string[] }[] = [];
 	unavailable = false;
-	async getVersions(): Promise<{ versionId: string }[]> {
+	async getVersions(): Promise<{ versionId: string; loaders: string[]; gameVersions: string[] }[]> {
 		if (this.unavailable) throw new Error('catalog down');
 		return this.versions;
 	}
@@ -154,7 +154,7 @@ function enqueueOp(db: Database, id: string, details: unknown) {
 
 describe('UPDATE operation', () => {
 	it('fails when the target version is not in the catalog (invalid target)', async () => {
-		catalog.versions = [{ versionId: 'ver-new' }];
+		catalog.versions = [{ versionId: 'ver-new', loaders: ['serverpack', 'fabric'], gameVersions: ['1.21.1'] }];
 		const op = enqueueOp(db, 'op-invalid', { targetVersionId: 'ver-nonexistent' });
 		await makeHandler()(db, op);
 
@@ -179,7 +179,7 @@ describe('UPDATE operation', () => {
 	});
 
 	it('rejects a target equal to the installed version', async () => {
-		catalog.versions = [{ versionId: 'ver-old' }];
+		catalog.versions = [{ versionId: 'ver-old', loaders: ['serverpack', 'fabric'], gameVersions: ['1.21.1'] }];
 		const op = enqueueOp(db, 'op-same', { targetVersionId: 'ver-old' });
 		await makeHandler()(db, op);
 
@@ -189,7 +189,7 @@ describe('UPDATE operation', () => {
 	});
 
 	it('blocks the update when the pre-update backup fails', async () => {
-		catalog.versions = [{ versionId: 'ver-new' }];
+		catalog.versions = [{ versionId: 'ver-new', loaders: ['serverpack', 'fabric'], gameVersions: ['1.21.1'] }];
 		// Remove data dir so createBackupArchive throws.
 		rmSync(join(SHARD_ROOT, 'data'), { recursive: true, force: true });
 
@@ -203,7 +203,7 @@ describe('UPDATE operation', () => {
 	});
 
 	it('publishes the new version and keeps the pre-update backup on success', async () => {
-		catalog.versions = [{ versionId: 'ver-new' }];
+		catalog.versions = [{ versionId: 'ver-new', loaders: ['serverpack', 'fabric'], gameVersions: ['1.21.1'] }];
 		const op = enqueueOp(db, 'op-ok', { targetVersionId: 'ver-new' });
 		await makeHandler()(db, op);
 
@@ -213,8 +213,12 @@ describe('UPDATE operation', () => {
 		// Manifest + env + compose published.
 		const manifest = readManifest(SHARD_ROOT)!;
 		expect(manifest.game.modpackVersionId).toBe('ver-new');
+		// Loader re-derived from the target version, not the request.
+		expect(manifest.game.loader).toBe('fabric');
+		expect(manifest.game.version).toBe('1.21.1');
 		const env = readFileSync(join(SHARD_ROOT, '.env'), 'utf8');
 		expect(env).toContain('MODRINTH_VERSION=ver-new');
+		expect(env).toContain('MODRINTH_LOADER=fabric');
 
 		// Compose references the env file (version lives in .env).
 		const compose = readFileSync(join(SHARD_ROOT, 'compose.yaml'), 'utf8');
@@ -230,7 +234,7 @@ describe('UPDATE operation', () => {
 	});
 
 	it('fails when the updated container never becomes ready', async () => {
-		catalog.versions = [{ versionId: 'ver-new' }];
+		catalog.versions = [{ versionId: 'ver-new', loaders: ['serverpack', 'fabric'], gameVersions: ['1.21.1'] }];
 		runtime.state = 'exited';
 		const op = enqueueOp(db, 'op-fail', { targetVersionId: 'ver-new' });
 		await makeHandler({ readinessTimeoutMs: 300 })(db, op);

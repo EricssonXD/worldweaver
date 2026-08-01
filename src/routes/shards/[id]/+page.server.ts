@@ -377,7 +377,6 @@ export const actions = {
 	update: async ({ params, request }) => {
 		const data = await request.formData();
 		const targetVersionId = data.get('targetVersionId') as string;
-		const targetMinecraftVersion = data.get('targetMinecraftVersion') as string | null;
 
 		const root = resolveRoot();
 		const scan = scanManifests(root);
@@ -397,10 +396,7 @@ export const actions = {
 		const operationId = crypto.randomUUID();
 		createOperation(db, operationId, 'UPDATE_SHARD', entry.manifest.id, shardFamily(entry.manifest.driver), entry.manifest.slug);
 		db.run('UPDATE operations SET details_json = ? WHERE id = ?', [
-			JSON.stringify({
-				targetVersionId,
-				targetMinecraftVersion: targetMinecraftVersion ?? null
-			}),
+			JSON.stringify({ targetVersionId }),
 			operationId
 		]);
 		writeAuditEvent(db, 'shard.update.requested', entry.manifest.slug, {

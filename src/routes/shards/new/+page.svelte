@@ -20,10 +20,9 @@
 	let searchResults = $state<{ projectId: string; slug: string; title: string; description: string }[]>([]);
 	let searchError = $state<string | null>(null);
 	let selectedProject = $state<{ projectId: string; slug: string; title: string } | null>(null);
-	let versions = $state<{ versionId: string; versionNumber: string; releaseDate: string; gameVersions: string[] }[]>([]);
+	let versions = $state<{ versionId: string; versionNumber: string; releaseDate: string; gameVersions: string[]; loader: string | null }[]>([]);
 	let versionsBusy = $state(false);
-	let loader = $state('fabric');
-	// Derive the Minecraft version from the selected modpack version (baked in).
+	// The modpack version declares its Minecraft version — derived from the selection.
 	let minecraftVersion = $state('LATEST');
 
 	async function loadGameVersions() {
@@ -67,7 +66,7 @@
 		versionsBusy = true;
 		try {
 			const res = await fetch(
-				`/shards/new/modrinth/versions?project=${encodeURIComponent(selectedProject.projectId)}&loader=${loader}`
+				`/shards/new/modrinth/versions?project=${encodeURIComponent(selectedProject.projectId)}`
 			);
 			const body = await res.json();
 			if (!res.ok) {
@@ -90,7 +89,7 @@
 	function onVersionSelect(event: Event) {
 		const versionId = (event.currentTarget as HTMLSelectElement).value;
 		const version = versions.find((v) => v.versionId === versionId);
-		// The modpack version declares its Minecraft version — derive it.
+		// The modpack version declares its Minecraft version — derive it for display.
 		minecraftVersion = version?.gameVersions?.[0] ?? 'LATEST';
 	}
 
@@ -131,21 +130,6 @@
 
 				{#if isModrinth}
 					<Field.Field>
-						<Field.FieldLabel for="loader">Mod Loader</Field.FieldLabel>
-						<select
-							id="loader"
-							name="loader"
-							bind:value={loader}
-							onchange={() => void loadVersions()}
-							class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-						>
-							<option value="fabric">Fabric</option>
-							<option value="forge">Forge</option>
-							<option value="quilt">Quilt</option>
-						</select>
-					</Field.Field>
-
-					<Field.Field>
 						<Field.FieldLabel for="searchQuery">Search Modrinth Modpack</Field.FieldLabel>
 						<div class="flex gap-2">
 							<Input id="searchQuery" bind:value={searchQuery} type="text" placeholder="e.g. Better Minecraft" />
@@ -154,8 +138,8 @@
 							</Button>
 						</div>
 						<Field.FieldDescription>
-							Choose a project, then the exact modpack version. The Minecraft version and loader are baked
-							into the modpack version — no separate version choice needed.
+							Choose a project, then the exact modpack version. The mod loader and Minecraft version are
+							bundled into the modpack version — no separate choices needed.
 						</Field.FieldDescription>
 					</Field.Field>
 
@@ -198,8 +182,7 @@
 								<p class="text-sm text-muted-foreground">Loading versions...</p>
 							{:else if versions.length === 0}
 								<p class="text-sm text-muted-foreground">
-									No server-compatible {loader} versions for this modpack.
-									Try another loader.
+									No server-compatible versions found for this modpack.
 								</p>
 							{:else}
 								<select
@@ -212,12 +195,12 @@
 									<option value="">Select a version...</option>
 									{#each versions as v}
 										<option value={v.versionId}>
-											{v.versionNumber} (MC {v.gameVersions?.[0] ?? '?'})
+											{v.versionNumber} · {v.loader ?? 'unknown'} · MC {v.gameVersions?.[0] ?? '?'}
 										</option>
 									{/each}
 								</select>
 							{/if}
-							<!-- Derived from the selected modpack version — never user-entered. -->
+							<!-- Shown for reference; the server re-derives these from the catalog. -->
 							<input type="hidden" name="minecraftVersion" value={minecraftVersion} />
 						</Field.Field>
 					{/if}

@@ -4,7 +4,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Input } from '$lib/components/ui/input';
-	import { onMount, untrack } from 'svelte';
+	import { onMount } from 'svelte';
 	import { ChevronDown } from '@lucide/svelte';
 	import '@xterm/xterm/css/xterm.css';
 	import type { Terminal } from '@xterm/xterm';
@@ -43,15 +43,8 @@
 	let statusWasStopped = false;
 	let pullProgress = $state<string[]>([]);
 	let pullError = $state<string | null>(null);
-	let updateVersions = $state<{ versionId: string; versionNumber: string; releaseDate: string; gameVersions: string[] }[]>([]);
+	let updateVersions = $state<{ versionId: string; versionNumber: string; releaseDate: string; gameVersions: string[]; loader: string | null }[]>([]);
 	let updateError = $state<string | null>(null);
-	let targetMinecraftVersion = $state(untrack(() => data.shard.modrinth?.minecraftVersion ?? 'LATEST'));
-
-	function onUpdateVersionSelect(event: Event) {
-		const versionId = (event.currentTarget as HTMLSelectElement).value;
-		const version = updateVersions.find((v) => v.versionId === versionId);
-		targetMinecraftVersion = version?.gameVersions?.[0] ?? 'LATEST';
-	}
 
 	async function loadUpdateVersions() {
 		if (!shard.modrinth) return;
@@ -656,16 +649,16 @@
 						<select
 							id="updateVersion"
 							name="targetVersionId"
-							onchange={onUpdateVersionSelect}
 							class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
 							required
 						>
 							<option value="">Select a version...</option>
 							{#each updateVersions as v}
-								<option value={v.versionId}>{v.versionNumber} (MC {v.gameVersions?.[0] ?? '?'})</option>
+								<option value={v.versionId}>
+									{v.versionNumber} · {v.loader ?? 'unknown'} · MC {v.gameVersions?.[0] ?? '?'}
+								</option>
 							{/each}
 						</select>
-						<input type="hidden" name="targetMinecraftVersion" value={targetMinecraftVersion} />
 					</div>
 					<Button type="submit" variant="outline" disabled={updateVersions.length === 0}>
 						Update Modpack

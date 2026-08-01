@@ -38,6 +38,30 @@ export const actions = {
 			const db = getDatabaseSync(root);
 			const services = getAppServices();
 
+			// Modrinth: the modpack version is authoritative — its loader and Minecraft
+			// version come from the catalog, never from user-entered or hidden fields.
+			let resolvedLoader: string | undefined;
+			let resolvedMinecraftVersion = minecraftVersion;
+			if (driver === 'minecraft.modrinth') {
+				if (!modpackProjectId || !modpackVersionId) {
+					return fail(400, { message: 'Select a modpack project and version' });
+				}
+				let version;
+				try {
+					version = await services.catalog.getVersion(modpackVersionId);
+				} catch {
+					return fail(400, { message: 'Could not verify the selected modpack version — try again' });
+				}
+				if (version.versionId !== modpackVersionId) {
+					return fail(400, { message: 'Selected modpack version could not be verified' });
+				}
+				resolvedLoader = version.loaders.find((l) => ['fabric', 'forge', 'quilt'].includes(l));
+				if (!resolvedLoader) {
+					return fail(400, { message: 'Selected modpack version has no fabric/forge/quilt loader' });
+				}
+				resolvedMinecraftVersion = version.gameVersions[0] ?? 'LATEST';
+			}
+
 			const result = createShardUseCase({
 				db,
 				root,
@@ -46,7 +70,7 @@ export const actions = {
 					driver,
 					displayName,
 					slug,
-					minecraftVersion,
+					minecraftVersion: resolvedMinecraftVersion,
 					memoryMb,
 					cpuLimit,
 					port,
@@ -54,7 +78,7 @@ export const actions = {
 					whitelistEnabled,
 					modpackProjectId: modpackProjectId ?? undefined,
 					modpackVersionId: modpackVersionId ?? undefined,
-					loader: loader ?? undefined
+					loader: resolvedLoader
 				}
 			});
 
