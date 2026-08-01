@@ -27,7 +27,7 @@ import {
 } from '$lib/server/adapters/persistence/operation-store';
 import { startupProgressMap } from '$lib/server/startup-state';
 import { join, dirname } from 'node:path';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync } from 'node:fs';
 
 export async function load({ params }) {
 	const root = resolveRoot();
@@ -95,6 +95,32 @@ export async function load({ params }) {
 			? { kind: latestOperation.kind, status: latestOperation.status, message: latestOperation.message }
 			: null;
 
+	// Mods for Modrinth shards: jars in data/mods plus disabled entries that
+	// were renamed away and are no longer on disk.
+	let mods: { filename: string; disabled: boolean }[] = [];
+	if (entry.manifest.driver === 'minecraft.modrinth') {
+		const disabledPaths = Array.isArray(entry.manifest.game.disabledMods)
+			? (entry.manifest.game.disabledMods as string[]).filter((p) => typeof p === 'string')
+			: [];
+		const seen = new Set<string>();
+		try {
+			for (const name of readdirSync(join(entry.shardRoot, 'data', 'mods'))) {
+				if (!name.endsWith('.jar')) continue;
+				if (!statSync(join(entry.shardRoot, 'data', 'mods', name)).isFile()) continue;
+				seen.add(name);
+				mods.push({ filename: name, disabled: false });
+			}
+		} catch {
+			// mods dir may not exist yet — fine, disabled entries still show.
+		}
+		for (const path of disabledPaths) {
+			const filename = path.replace(/^mods\//, '');
+			if (seen.has(filename)) continue;
+			mods.push({ filename, disabled: true });
+		}
+		mods.sort((a, b) => a.filename.localeCompare(b.filename));
+	}
+
 	return {
 		terminalTransport: getTerminalTransport(),
 		shard: {
@@ -113,7 +139,8 @@ export async function load({ params }) {
 					? {
 							projectId: entry.manifest.game.modpackProjectId as string,
 							currentVersionId: entry.manifest.game.modpackVersionId as string,
-							minecraftVersion: entry.manifest.game.version as string
+							minecraftVersion: entry.manifest.game.version as string,
+							disabledMods: (entry.manifest.game.disabledMods as string[]) ?? []
 						}
 					: null
 		},
@@ -122,6 +149,7 @@ export async function load({ params }) {
 		inconsistency,
 		backups,
 		backupOp,
+		mods,
 		startup: startupInProgress
 			? { status: 'starting', message: latestOperation.message }
 			: latestOperation?.kind === 'START_SHARD' && latestOperation.status === 'failed'
@@ -405,6 +433,86 @@ export const actions = {
 		});
 
 		redirect(303, `/shards/${params.id}`);
+	},
+
+	toggleMod: async ({ params, request }) => {
+		const root = resolveRoot();
+		const entry = scanManifests(root).valid.find((e) => e.manifest.id === params.id);
+		if (!entry) return fail(404, { message: 'Shard not found' });
+		if (entry.manifest.driver !== 'minecraft.modrinth') {
+			return fail(400, { message: 'Mods are only manageable for Modrinth shards' });
+		}
+
+		const inconsistent = await mutationBlocked(entry.manifest);
+		if (inconsistent) return inconsistent;
+
+		const data = await request.formData();
+		const filename = String(data.get('filename') ?? '').trim();
+		if (!/^[A-Za-z0-9._+-]+\.jar$/.test(filename)) {
+			return fail(400, { message: 'Invalid mod filename' });
+		}
+
+		const manifest = readManifest(entry.shardRoot);
+		if (!manifest) return fail(400, { message: 'Shard manifest not found' });
+
+		const current = Array.isArray(manifest.game.disabledMods)
+			? (manifest.game.disabledMods as string[]).filter((p) => typeof p === 'string')
+			: [];
+		const pathEntry = `mods/${filename}`;
+		const wasDisabled = current.includes(pathEntry);
+		const next = wasDisabled
+			? current.filter((p) => p !== pathEntry)
+			: [...current, pathEntry];
+
+		// Disable renames the jar (loaders skip non-.jar names) and records the
+		// path so the image's missing-file check ignores it on the next start;
+		// enable moves it back and clears the entry.
+		const modsDir = join(entry.shardRoot, 'data', 'mods');
+		const jarPath = join(modsDir, filename);
+		const renamedPath = join(modsDir, `${filename}.disabled`);
+		try {
+			if (wasDisabled) {
+				if (existsSync(renamedPath)) renameSync(renamedPath, jarPath);
+			} else if (existsSync(jarPath)) {
+				renameSync(jarPath, renamedPath);
+			}
+		} catch (err) {
+			return fail(500, { message: err instanceof Error ? err.message : 'Could not move mod file' });
+		}
+
+		const updated: ShardManifestV1 = { ...manifest, game: { ...manifest.game, disabledMods: next } };
+		writeManifest(entry.shardRoot, updated);
+
+		const services = getAppServices();
+		const driver = services.drivers.get(manifest.driver);
+		const composeFile = join(entry.shardRoot, 'compose.yaml');
+		const spec = driver.createDeployment(updated, { rconPassword: crypto.randomUUID() });
+		if (needsComposeRegeneration(composeFile)) generateCompose(entry.shardRoot, updated, driver);
+		writeComposeEnvironment(entry.shardRoot, spec, updated.runtime.autoRestart === true);
+
+		const db = getDatabaseSync(root);
+		writeAuditEvent(db, 'shard.mod.toggled', entry.manifest.slug, {
+			shardId: entry.manifest.id,
+			filename,
+			disabled: !wasDisabled
+		});
+
+		// Env changes only reach the container on recreate — restart to apply now.
+		const runtime = new DockerCliRuntime();
+		let restarted = false;
+		try {
+			if ((await runtime.inspect(entry.manifest.runtime.containerName))?.state === 'running') {
+				await runtime.stop(composeFile, entry.manifest.runtime.projectName, 30);
+				const dataDir = join(entry.shardRoot, 'data');
+				if (!existsSync(dataDir)) mkdirSync(dataDir, { recursive: true, mode: 0o777 });
+				await runtime.up(composeFile, entry.manifest.runtime.projectName);
+				restarted = true;
+			}
+		} catch (err) {
+			return fail(500, { message: err instanceof Error ? err.message : 'Failed to restart server' });
+		}
+
+		return { success: true, filename, disabled: !wasDisabled, restarted };
 	},
 
 	command: async ({ params, request }) => {

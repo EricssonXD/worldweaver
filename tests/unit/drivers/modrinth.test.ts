@@ -69,19 +69,19 @@ describe('ModrinthDriver', () => {
 		expect(spec.readiness.timeoutSeconds).toBeGreaterThanOrEqual(600);
 	});
 
-	it('deploys MODRINTH_EXCLUDE_FILES from manifest disabledMods', () => {
+	it('deploys MODRINTH_IGNORE_MISSING_FILES from manifest disabledMods', () => {
 		const input = driver.parseCreateInput(VALID_INPUT);
 		const manifest = driver.createManifest(input, context);
-		(manifest.game as Record<string, unknown>).disabledMods = ['notenoughanimations', 'sodium'];
+		(manifest.game as Record<string, unknown>).disabledMods = ['mods/notenoughanimations.jar', 'mods/sodium.jar'];
 		const spec = driver.createDeployment(manifest, { rconPassword: 'secret' });
-		expect(spec.environment.MODRINTH_EXCLUDE_FILES).toBe('notenoughanimations,sodium');
+		expect(spec.environment.MODRINTH_IGNORE_MISSING_FILES).toBe('mods/notenoughanimations.jar,mods/sodium.jar');
 	});
 
-	it('omits MODRINTH_EXCLUDE_FILES when no mods are disabled', () => {
+	it('omits MODRINTH_IGNORE_MISSING_FILES when no mods are disabled', () => {
 		const input = driver.parseCreateInput(VALID_INPUT);
 		const manifest = driver.createManifest(input, context);
 		const spec = driver.createDeployment(manifest, { rconPassword: 'secret' });
-		expect(spec.environment.MODRINTH_EXCLUDE_FILES).toBeUndefined();
+		expect(spec.environment.MODRINTH_IGNORE_MISSING_FILES).toBeUndefined();
 	});
 
 	it('graceful stop and backup behave like the other Minecraft variants', async () => {

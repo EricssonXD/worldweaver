@@ -22,6 +22,7 @@
 	// snapshots (mutated later by events/status stream), so wrap the reads in an IIFE.
 	let runtimeState = $state((() => data.runtimeState)());
 	let autoRestart = $state((() => data.shard.autoRestart)());
+	let mods = $state((() => data.mods)());
 	let commandInput = $state('');
 	let commandHistory = $state<string[]>([]);
 	let historyIndex = $state(-1);
@@ -418,6 +419,20 @@
 			await update({ reset: false, invalidateAll: false });
 		};
 	};
+	const submitToggleMod: ActionSubmit = () => {
+		return async ({ result, update }) => {
+			if (result.type === 'success') {
+				const action = result.data as { filename?: string; disabled?: boolean; restarted?: boolean };
+				if (action.filename && typeof action.disabled === 'boolean') {
+					mods = mods.map((m) => (m.filename === action.filename ? { ...m, disabled: action.disabled! } : m));
+				}
+				if (action.restarted) runtimeState = 'running';
+			} else if (result.type === 'failure') {
+				writeTerminal(`\r\n[ERROR] ${(result.data as { message?: string })?.message ?? 'Action failed'}`);
+			}
+			await update({ reset: false, invalidateAll: false });
+		};
+	};
 </script>
 
 <div class="p-6 max-w-5xl mx-auto">
@@ -665,6 +680,43 @@
 						Update Modpack
 					</Button>
 				</form>
+			</Card.Content>
+		</Card.Root>
+	{/if}
+
+	{#if shard.modrinth}
+		<Card.Root class="mb-6">
+			<Card.Header>
+				<Card.Title>Mods</Card.Title>
+				<Card.Description>
+					Disabled mods are renamed to .disabled and excluded from re-install on the next start.
+					Toggling while the server is running restarts it to apply.
+				</Card.Description>
+			</Card.Header>
+			<Card.Content>
+				{#if mods.length === 0}
+					<p class="text-muted-foreground text-sm">No mods found yet — start the server once to install the modpack.</p>
+				{:else}
+					<ul class="divide-y divide-border">
+						{#each mods as mod (mod.filename)}
+							<li class="flex items-center justify-between gap-3 py-2">
+								<span class="text-sm font-mono truncate" title={mod.filename}>{mod.filename}</span>
+								<form method="post" action="?/toggleMod" use:enhance={submitToggleMod}>
+									<input type="hidden" name="filename" value={mod.filename} />
+									<label class="flex items-center gap-2 text-sm cursor-pointer select-none">
+										<input
+											type="checkbox"
+											checked={mod.disabled}
+											onchange={(event) => event.currentTarget.form?.requestSubmit()}
+											disabled={runtimeState === 'starting'}
+										/>
+										<span>{mod.disabled ? 'Disabled' : 'Enabled'}</span>
+									</label>
+								</form>
+							</li>
+						{/each}
+					</ul>
+				{/if}
 			</Card.Content>
 		</Card.Root>
 	{/if}

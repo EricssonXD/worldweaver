@@ -162,8 +162,9 @@ function createModrinthDeployment(
 	const loader = (manifest.game.loader as ModrinthLoader) ?? 'fabric';
 	const onlineMode = (manifest.game.onlineMode as boolean) ?? true;
 	const whitelist = (manifest.game.whitelistEnabled as boolean) ?? false;
-	// Partial filenames of mods to skip — the image re-syncs the modpack on
-	// every start, so a renamed jar is re-downloaded. This is the persistent way.
+	// Paths relative to /data whose absence is expected: the UI renames a jar to
+	// "foo.jar.disabled" and lists it here, so the image's missing-file check
+	// skips it instead of re-downloading it on the next start.
 	const disabledMods = Array.isArray(manifest.game.disabledMods)
 		? (manifest.game.disabledMods as string[]).filter((m) => m.trim().length > 0)
 		: [];
@@ -186,7 +187,7 @@ function createModrinthDeployment(
 			FORCE_WORLD_OWNERSHIP: 'FALSE',
 			...(onlineMode ? { ONLINE_MODE: 'TRUE' } : { ONLINE_MODE: 'FALSE' }),
 			...(whitelist ? { ENABLE_WHITELIST: 'true' } : {}),
-			...(disabledMods.length > 0 ? { MODRINTH_EXCLUDE_FILES: disabledMods.join(',') } : {})
+			...(disabledMods.length > 0 ? { MODRINTH_IGNORE_MISSING_FILES: disabledMods.join(',') } : {})
 		},
 		ports: manifest.runtime.ports,
 		resources: manifest.runtime.resources,
