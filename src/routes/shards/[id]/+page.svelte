@@ -508,6 +508,7 @@
 					</div>
 					<form method="post" action="?/restart" use:enhance={submitAction}><Button type="submit" variant="outline" disabled={runtimeState !== 'running'}>Restart</Button></form>
 				{/if}
+				<a href={`/shards/${shard.id}/files`}><Button type="button" variant="outline">Files</Button></a>
 			</div>
 		</Card.Content>
 	</Card.Root>

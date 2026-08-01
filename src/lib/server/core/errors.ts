@@ -29,6 +29,8 @@ export type ErrorCode =
 	| 'TRASH_SLUG_MISMATCH'
 	| 'TRASH_ENTRY_SYMLINK'
 	| 'TRASH_ENTRY_ACTIVE'
+	| 'FILE_NOT_FOUND'
+	| 'FILE_IS_DIRECTORY'
 	| 'INTERNAL_ERROR';
 
 export class WorldweaverError extends Error {

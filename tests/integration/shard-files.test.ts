@@ -1,0 +1,216 @@
+// @ts-nocheck — integration test, not part of SvelteKit build
+import { describe, it, expect, beforeAll, afterAll } from 'bun:test';
+import { spawn } from 'node:child_process';
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { resolve, join } from 'node:path';
+
+const PROJECT_ROOT = resolve(import.meta.dir, '../..');
+const TEST_ROOT = '/tmp/worldweaver-files-integration';
+const PORT = 5298 + Math.floor(Math.random() * 100); // avoid port collisions
+
+let server: ReturnType<typeof spawn>;
+let baseUrl: string;
+
+function waitForServer(url: string, maxRetries = 40): Promise<void> {
+	return new Promise((resolvePromise, reject) => {
+		let attempts = 0;
+		const tryFetch = () => {
+			attempts++;
+			fetch(url)
+				.then((r) => {
+					if (r.status === 200) resolvePromise();
+					else setTimeout(tryFetch, 500);
+				})
+				.catch(() => {
+					if (attempts >= maxRetries) {
+						reject(new Error(`Server not ready after ${maxRetries} attempts`));
+					} else {
+						setTimeout(tryFetch, 500);
+					}
+				});
+		};
+		tryFetch();
+	});
+}
+
+beforeAll(async () => {
+	rmSync(TEST_ROOT, { recursive: true, force: true });
+	mkdirSync(TEST_ROOT, { recursive: true });
+
+	// Build production server first
+	const build = Bun.spawnSync(['bun', 'run', 'build'], { cwd: PROJECT_ROOT });
+	if (build.exitCode !== 0) {
+		throw new Error(`Build failed: ${build.stderr.toString()}`);
+	}
+
+	// Seed database with a dev owner (same as bun run setup:dev)
+	const seed = Bun.spawnSync(['bun', 'run', 'setup:dev'], {
+		cwd: PROJECT_ROOT,
+		env: { ...process.env, WORLDWEAVER_ROOT: TEST_ROOT }
+	});
+	if (seed.exitCode !== 0) {
+		throw new Error(`Setup script failed: ${seed.stderr.toString()}`);
+	}
+
+	baseUrl = `http://127.0.0.1:${PORT}`;
+
+	server = spawn(process.execPath, ['./build/index.js'], {
+		cwd: PROJECT_ROOT,
+		env: {
+			...process.env,
+			WORLDWEAVER_ROOT: TEST_ROOT,
+			WORLDWEAVER_TERMINAL_TRANSPORT: 'legacy',
+			ORIGIN: baseUrl,
+			PORT: String(PORT),
+			HOST: '127.0.0.1'
+		},
+		stdio: ['ignore', 'pipe', 'pipe'],
+		shell: false
+	});
+
+	server.stderr.on('data', (d) => console.log('Server stderr:', d.toString()));
+
+	await waitForServer(`${baseUrl}/health`);
+}, 60000);
+
+afterAll(() => {
+	try { server.kill('SIGTERM'); } catch {}
+	rmSync(TEST_ROOT, { recursive: true, force: true });
+});
+
+describe('shard file browser (read-only)', () => {
+	let session: string;
+	let shardId: string;
+
+	it('login and create a shard', async () => {
+		const login = await fetch(`${baseUrl}/login`, {
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/x-www-form-urlencoded',
+				Origin: baseUrl,
+				Accept: 'application/json'
+			},
+			body: 'username=admin&password=admin',
+			redirect: 'manual'
+		});
+		expect(login.status).toBe(200);
+		session = login.headers.get('set-cookie')?.match(/session=([^;]+)/)?.[1];
+		expect(session).toBeTruthy();
+
+		const create = await fetch(`${baseUrl}/shards/new`, {
+			method: 'POST',
+			headers: {
+				Cookie: `session=${session}`,
+				Origin: baseUrl,
+				'Content-Type': 'application/x-www-form-urlencoded',
+				Accept: 'text/html'
+			},
+			body: new URLSearchParams({
+				driver: 'minecraft.paper',
+				displayName: 'Files Test',
+				slug: 'files-test',
+				minecraftVersion: '1.21.1',
+				memoryMb: '2048',
+				cpuLimit: '2',
+				port: '25580',
+				onlineMode: 'on'
+			}),
+			redirect: 'manual'
+		});
+		expect(create.status).toBe(303);
+
+		// Shard dir is created synchronously; grab the id from the listing.
+		const shardsPage = await fetch(`${baseUrl}/shards`, { headers: { Cookie: `session=${session}` } });
+		const html = await shardsPage.text();
+		shardId = html.match(/href="\/shards\/([0-9a-f-]+)"/)?.[1];
+		expect(shardId).toBeTruthy();
+
+		// Seed the data dir: real files, a subdir, a symlink pointing outside.
+		const dataDir = join(TEST_ROOT, 'shards', 'minecraft', 'files-test', 'data');
+		mkdirSync(join(dataDir, 'world'), { recursive: true });
+		writeFileSync(join(dataDir, 'server.properties'), 'motd=Integration Test\n');
+		writeFileSync(join(dataDir, 'world', 'level.dat'), Buffer.from([0xff, 0xfe, 0x00, 0x01]));
+		symlinkSync('/etc', join(dataDir, 'escape'));
+	});
+
+	it('redirects unauthenticated requests to login', async () => {
+		const res = await fetch(`${baseUrl}/shards/${shardId}/files`, { redirect: 'manual' });
+		expect(res.status).toBe(303);
+		expect(res.headers.get('location')).toBe('/login');
+	});
+
+	it('lists the data dir root', async () => {
+		const res = await fetch(`${baseUrl}/shards/${shardId}/files`, {
+			headers: { Cookie: `session=${session}` }
+		});
+		expect(res.status).toBe(200);
+		const html = await res.text();
+		expect(html).toContain('server.properties');
+		expect(html).toContain('world/');
+		expect(html).not.toContain('escape'); // symlinks omitted from listing
+	});
+
+	it('navigates into a subdirectory', async () => {
+		const res = await fetch(`${baseUrl}/shards/${shardId}/files?path=world`, {
+			headers: { Cookie: `session=${session}` }
+		});
+		expect(res.status).toBe(200);
+		const html = await res.text();
+		expect(html).toContain('level.dat');
+		expect(html).not.toContain('server.properties');
+	});
+
+	it('rejects traversal when listing', async () => {
+		const res = await fetch(`${baseUrl}/shards/${shardId}/files?path=../shard.json`, {
+			headers: { Cookie: `session=${session}` }
+		});
+		expect(res.status).toBe(400);
+	});
+
+	it('reads a file content preview', async () => {
+		const res = await fetch(
+			`${baseUrl}/shards/${shardId}/files/content?path=server.properties`,
+			{ headers: { Cookie: `session=${session}` } }
+		);
+		expect(res.status).toBe(200);
+		const body = await res.json();
+		expect(body.content).toBe('motd=Integration Test\n');
+		expect(body.binary).toBe(false);
+		expect(body.truncated).toBe(false);
+	});
+
+	it('flags binary files', async () => {
+		const res = await fetch(
+			`${baseUrl}/shards/${shardId}/files/content?path=world/level.dat`,
+			{ headers: { Cookie: `session=${session}` } }
+		);
+		expect(res.status).toBe(200);
+		const body = await res.json();
+		expect(body.binary).toBe(true);
+	});
+
+	it('rejects traversal and absolute paths when reading', async () => {
+		for (const bad of ['../shard.json', '/etc/passwd', 'escape/passwd']) {
+			const res = await fetch(
+				`${baseUrl}/shards/${shardId}/files/content?path=${encodeURIComponent(bad)}`,
+				{ headers: { Cookie: `session=${session}` } }
+			);
+			expect(res.status).toBe(400);
+		}
+	});
+
+	it('returns 404 for missing files', async () => {
+		const res = await fetch(
+			`${baseUrl}/shards/${shardId}/files/content?path=nope.txt`,
+			{ headers: { Cookie: `session=${session}` } }
+		);
+		expect(res.status).toBe(404);
+	});
+
+	it('returns 404 for unknown shards', async () => {
+		const res = await fetch(`${baseUrl}/shards/00000000-0000-0000-0000-000000000000/files`, {
+			headers: { Cookie: `session=${session}` }
+		});
+		expect(res.status).toBe(404);
+	});
+});
