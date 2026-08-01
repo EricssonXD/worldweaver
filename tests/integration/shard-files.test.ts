@@ -1,7 +1,7 @@
 // @ts-nocheck — integration test, not part of SvelteKit build
 import { describe, it, expect, beforeAll, afterAll } from 'bun:test';
 import { spawn } from 'node:child_process';
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 
 const PROJECT_ROOT = resolve(import.meta.dir, '../..');
@@ -212,5 +212,69 @@ describe('shard file browser (read-only)', () => {
 			headers: { Cookie: `session=${session}` }
 		});
 		expect(res.status).toBe(404);
+	});
+
+	it('searches the data dir recursively', async () => {
+		const res = await fetch(`${baseUrl}/shards/${shardId}/files?q=properties`, {
+			headers: { Cookie: `session=${session}` }
+		});
+		expect(res.status).toBe(200);
+		const html = await res.text();
+		expect(html).toContain('server.properties');
+		expect(html).toContain('result');
+
+		const none = await fetch(`${baseUrl}/shards/${shardId}/files?q=zzzznope`, {
+			headers: { Cookie: `session=${session}` }
+		});
+		expect((await none.text())).toContain('No files match');
+
+		// Symlinks are never followed or listed
+		const symlinkSearch = await fetch(`${baseUrl}/shards/${shardId}/files?q=escape`, {
+			headers: { Cookie: `session=${session}` }
+		});
+		expect((await symlinkSearch.text())).toContain('No files match');
+	});
+
+	it('renames a file via the form action', async () => {
+		const res = await fetch(`${baseUrl}/shards/${shardId}/files?/rename`, {
+			method: 'POST',
+			headers: {
+				Cookie: `session=${session}`,
+				Origin: baseUrl,
+				'Content-Type': 'application/x-www-form-urlencoded',
+				Accept: 'text/html'
+			},
+			body: new URLSearchParams({ path: '', name: 'server.properties', newName: 'renamed.properties' }),
+			redirect: 'manual'
+		});
+		expect(res.status).toBe(200);
+
+		// Side effect on disk
+		const dataDir = join(TEST_ROOT, 'shards', 'minecraft', 'files-test', 'data');
+		expect(existsSync(join(dataDir, 'renamed.properties'))).toBe(true);
+		expect(existsSync(join(dataDir, 'server.properties'))).toBe(false);
+
+		// Listing reflects the rename
+		const page = await fetch(`${baseUrl}/shards/${shardId}/files`, {
+			headers: { Cookie: `session=${session}` }
+		});
+		expect(await page.text()).toContain('renamed.properties');
+	});
+
+	it('rejects rename attempts that escape the data dir', async () => {
+		for (const bad of ['../shard.json', '/etc/passwd', 'escape/passwd']) {
+			const res = await fetch(`${baseUrl}/shards/${shardId}/files?/rename`, {
+				method: 'POST',
+				headers: {
+					Cookie: `session=${session}`,
+					Origin: baseUrl,
+					'Content-Type': 'application/x-www-form-urlencoded',
+					Accept: 'text/html'
+				},
+				body: new URLSearchParams({ path: '', name: 'renamed.properties', newName: bad }),
+				redirect: 'manual'
+			});
+			expect(res.status).toBe(400);
+		}
 	});
 });

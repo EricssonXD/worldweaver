@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeAll, afterAll } from 'bun:test';
-import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { listShardDataDir, readShardDataFile } from '../../../src/lib/server/use-cases/shards/files';
+import { listShardDataDir, readShardDataFile, searchShardDataDir, renameShardDataEntry } from '../../../src/lib/server/use-cases/shards/files';
 import { WorldweaverError } from '../../../src/lib/server/core/errors';
 
 let dataDir: string;
@@ -92,5 +92,92 @@ describe('readShardDataFile', () => {
 	it('throws on missing files and directories', () => {
 		expect(() => readShardDataFile(dataDir, 'nope.txt')).toThrow(WorldweaverError);
 		expect(() => readShardDataFile(dataDir, 'world')).toThrow(WorldweaverError);
+	});
+});
+
+describe('searchShardDataDir', () => {
+	it('finds files by case-insensitive substring', () => {
+		const results = searchShardDataDir(dataDir, 'PROPERTIES');
+		expect(results.map(r => r.path)).toContain('server.properties');
+	});
+
+	it('returns relative paths for nested matches', () => {
+		const results = searchShardDataDir(dataDir, 'level');
+		expect(results.map(r => r.path)).toContain('world/level.dat');
+	});
+
+	it('skips symlinks', () => {
+		expect(searchShardDataDir(dataDir, 'escape')).toEqual([]);
+	});
+
+	it('returns nothing for an empty query', () => {
+		expect(searchShardDataDir(dataDir, '')).toEqual([]);
+	});
+
+	it('caps results and depth', () => {
+		const limited = searchShardDataDir(dataDir, 'a', { maxResults: 3 });
+		expect(limited.length).toBeLessThanOrEqual(3);
+		expect(() => searchShardDataDir(dataDir, 'a', { maxDepth: 0 })).not.toThrow();
+	});
+});
+
+describe('renameShardDataEntry', () => {
+	let renameDir: string;
+
+	beforeAll(() => {
+		renameDir = mkdtempSync(join(tmpdir(), 'worldweaver-rename-'));
+		writeFileSync(join(renameDir, 'old.txt'), 'x');
+		mkdirSync(join(renameDir, 'olddir'));
+		writeFileSync(join(renameDir, 'other.txt'), 'y');
+		symlinkSync('/etc', join(renameDir, 'link'));
+	});
+
+	afterAll(() => {
+		rmSync(renameDir, { recursive: true, force: true });
+	});
+
+	it('renames a file in the root', () => {
+		renameShardDataEntry(renameDir, '', 'old.txt', 'new.txt');
+		expect(existsSync(join(renameDir, 'new.txt'))).toBe(true);
+		expect(existsSync(join(renameDir, 'old.txt'))).toBe(false);
+	});
+
+	it('renames a directory', () => {
+		renameShardDataEntry(renameDir, '', 'olddir', 'newdir');
+		expect(existsSync(join(renameDir, 'newdir'))).toBe(true);
+		expect(existsSync(join(renameDir, 'olddir'))).toBe(false);
+	});
+
+	it('renames a file inside a subdirectory', () => {
+		writeFileSync(join(renameDir, 'newdir', 'nested.txt'), 'z');
+		renameShardDataEntry(renameDir, 'newdir', 'nested.txt', 'renamed.txt');
+		expect(existsSync(join(renameDir, 'newdir', 'renamed.txt'))).toBe(true);
+	});
+
+	it('rejects traversal names', () => {
+		for (const bad of ['../evil', '../../evil', '..']) {
+			expect(() => renameShardDataEntry(renameDir, '', 'other.txt', bad)).toThrow(WorldweaverError);
+		}
+	});
+
+	it('rejects names with separators', () => {
+		expect(() => renameShardDataEntry(renameDir, '', 'other.txt', 'a/b')).toThrow(WorldweaverError);
+	});
+
+	it('rejects empty and same-name targets', () => {
+		expect(() => renameShardDataEntry(renameDir, '', 'other.txt', '')).toThrow(WorldweaverError);
+		expect(() => renameShardDataEntry(renameDir, '', 'other.txt', 'other.txt')).toThrow(WorldweaverError);
+	});
+
+	it('rejects renaming a symlink source', () => {
+		expect(() => renameShardDataEntry(renameDir, '', 'link', 'moved')).toThrow(WorldweaverError);
+	});
+
+	it('rejects missing sources', () => {
+		expect(() => renameShardDataEntry(renameDir, '', 'ghost.txt', 'new.txt')).toThrow(WorldweaverError);
+	});
+
+	it('rejects traversal in the directory path', () => {
+		expect(() => renameShardDataEntry(renameDir, '../outside', 'other.txt', 'new.txt')).toThrow(WorldweaverError);
 	});
 });

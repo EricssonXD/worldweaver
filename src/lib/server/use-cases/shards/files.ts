@@ -1,4 +1,5 @@
-import { closeSync, existsSync, openSync, readSync, readdirSync, statSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readSync, readdirSync, renameSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { WorldweaverError } from '$lib/server/core/errors';
 import { assertInside, assertNoSymlinkComponents } from '$lib/server/adapters/filesystem/path-guard';
 
@@ -42,10 +43,23 @@ function normalizePath(relPath: string): string {
  */
 function resolveDataPath(dataDir: string, relPath: string): string {
 	const normalized = normalizePath(relPath);
-	if (normalized === '') return dataDir;
+	if (normalized === '') {
+		assertNoSymlinkComponents(dataDir);
+		return dataDir;
+	}
 	const resolved = assertInside(dataDir, normalized);
 	assertNoSymlinkComponents(resolved);
 	return resolved;
+}
+
+/** Reject names that are empty, dot-dirs, or contain separators/NUL. */
+function assertValidName(name: string): void {
+	if (name === '' || name === '.' || name === '..') {
+		throw new WorldweaverError('PATH_OUTSIDE_ROOT', `Invalid name: ${name}`);
+	}
+	if (name.includes('/') || name.includes('\\') || name.includes('\0')) {
+		throw new WorldweaverError('VALIDATION_FAILED', `Name must be a single path segment: ${name}`);
+	}
 }
 
 /**
@@ -84,6 +98,83 @@ export function listShardDataDir(dataDir: string, relPath: string): DataDirListi
 		);
 
 	return { path: normalizePath(relPath), entries };
+}
+
+export interface DataSearchResult {
+	/** Relative path inside the data dir ('' = root). */
+	path: string;
+	name: string;
+	isDirectory: boolean;
+	size: number;
+	mtimeMs: number;
+}
+
+/**
+ * Recursively search the data dir for names containing `query` (case-insensitive).
+ * Symlinks are never followed, so the walk cannot escape the data dir.
+ * ponytail: bounded at 200 results / depth 8 — a full-text index over a
+ * world dir is overkill until searches start hitting the cap.
+ */
+export function searchShardDataDir(
+	dataDir: string,
+	query: string,
+	{ maxResults = 200, maxDepth = 8 }: { maxResults?: number; maxDepth?: number } = {}
+): DataSearchResult[] {
+	const needle = query.toLowerCase();
+	const results: DataSearchResult[] = [];
+
+	function walk(dirAbs: string, dirRel: string, depth: number): void {
+		if (depth > maxDepth || results.length >= maxResults) return;
+		let dirents;
+		try {
+			dirents = readdirSync(dirAbs, { withFileTypes: true });
+		} catch {
+			return; // unreadable dir — skip
+		}
+		for (const dirent of dirents) {
+			if (dirent.isSymbolicLink()) continue;
+			if (results.length >= maxResults) return;
+			const name = dirent.name;
+			const rel = dirRel ? `${dirRel}/${name}` : name;
+			if (name.toLowerCase().includes(needle)) {
+				const entryStat = statSync(join(dirAbs, name));
+				results.push({
+					path: rel,
+					name,
+					isDirectory: dirent.isDirectory(),
+					size: entryStat.size,
+					mtimeMs: entryStat.mtimeMs
+				});
+			}
+			if (dirent.isDirectory()) walk(join(dirAbs, name), rel, depth + 1);
+		}
+	}
+
+	assertNoSymlinkComponents(dataDir);
+	if (needle === '') return results;
+	walk(dataDir, '', 0);
+	return results.sort((a, b) => a.path.localeCompare(b.path));
+}
+
+/**
+ * Rename an entry inside a shard's /data dir. Both source and target go
+ * through the path-guard; the target name must be a single path segment.
+ */
+export function renameShardDataEntry(dataDir: string, dirRelPath: string, name: string, newName: string): void {
+	assertValidName(name);
+	assertValidName(newName);
+
+	const from = resolveDataPath(dataDir, dirRelPath ? `${dirRelPath}/${name}` : name);
+	if (!existsSync(from)) {
+		throw new WorldweaverError('FILE_NOT_FOUND', `File not found: ${name}`);
+	}
+
+	const to = resolveDataPath(dataDir, dirRelPath ? `${dirRelPath}/${newName}` : newName);
+	if (existsSync(to)) {
+		throw new WorldweaverError('FILE_ALREADY_EXISTS', `An entry named "${newName}" already exists`);
+	}
+
+	renameSync(from, to);
 }
 
 /**

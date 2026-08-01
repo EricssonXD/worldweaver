@@ -31,6 +31,7 @@ export type ErrorCode =
 	| 'TRASH_ENTRY_ACTIVE'
 	| 'FILE_NOT_FOUND'
 	| 'FILE_IS_DIRECTORY'
+	| 'FILE_ALREADY_EXISTS'
 	| 'INTERNAL_ERROR';
 
 export class WorldweaverError extends Error {
