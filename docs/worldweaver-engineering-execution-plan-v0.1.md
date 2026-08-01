@@ -2558,7 +2558,7 @@ After implementation, review the `ServerDriver` contract:
 
 ---
 
-## ❌ WW-081 — Implement Modrinth catalog client
+## ✅ WW-081 — Implement Modrinth catalog client
 
 **Prerequisites:** WW-030.  
 **Goal:** Search and select exact server-compatible versions.
