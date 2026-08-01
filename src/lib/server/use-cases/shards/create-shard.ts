@@ -23,7 +23,6 @@ export interface CreateShardFormInput {
 	whitelistEnabled?: boolean;
 	modpackProjectId?: string;
 	modpackVersionId?: string;
-	loader?: string;
 }
 
 /**

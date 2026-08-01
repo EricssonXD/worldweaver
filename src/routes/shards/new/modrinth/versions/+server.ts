@@ -16,7 +16,9 @@ export async function GET({ url }) {
 		// Installable: the version ships an mrpack file. The 'serverpack' loader
 		// tag is only present on packs with a separate server-pack release — most
 		// modpacks (e.g. Better MC) are plain mrpack downloads that the image
-		// installs directly. Loader and Minecraft version are baked into the pack.
+		// installs directly. Loader and Minecraft version are baked into the pack;
+		// the loader shown here is informational only (any loader Modrinth reports,
+		// e.g. neoforge — the image installs the pack's declared loader).
 		const compatible = versions.filter((v) => v.downloadUrl && v.downloadUrl.includes('.mrpack'));
 		return json(
 			compatible.map((v) => ({
@@ -24,7 +26,7 @@ export async function GET({ url }) {
 				versionNumber: v.versionNumber,
 				releaseDate: v.releaseDate,
 				gameVersions: v.gameVersions,
-				loader: v.loaders.find((l) => ['fabric', 'forge', 'quilt'].includes(l)) ?? null
+				loader: v.loaders[0] ?? null
 			}))
 		);
 	} catch (err) {

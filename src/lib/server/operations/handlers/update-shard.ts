@@ -91,20 +91,15 @@ async function executeUpdate(
 
 	const projectId = manifest.game.modpackProjectId as string;
 	updateOperationStage(db, op.id, 'validate-version', 'Verifying target version');
-	// The target version is authoritative: its loader and Minecraft version
-	// are baked into the modpack version, so they are re-derived here.
-	let targetLoader: string;
+	// The target version is authoritative: its Minecraft version is baked into
+	// the modpack version, so it is re-derived here. The mod loader is left to
+	// the image, which installs the loader declared in the target mrpack.
 	let targetMinecraftVersion: string;
 	try {
 		const versions = await catalog.getVersions(projectId);
 		const target = versions.find((v) => v.versionId === targetVersionId);
 		if (!target) {
 			completeOperation(db, op.id, 'failed', 'Target version does not exist for this modpack');
-			return;
-		}
-		targetLoader = target.loaders.find((l) => ['fabric', 'forge', 'quilt'].includes(l)) ?? '';
-		if (!targetLoader) {
-			completeOperation(db, op.id, 'failed', 'Target version has no fabric/forge/quilt loader');
 			return;
 		}
 		targetMinecraftVersion = target.gameVersions[0] ?? 'LATEST';
@@ -138,8 +133,6 @@ async function executeUpdate(
 		game: {
 			...manifest.game,
 			modpackVersionId: targetVersionId,
-			// Loader and Minecraft version come from the target version, not the UI.
-			loader: targetLoader,
 			version: targetMinecraftVersion
 		}
 	};

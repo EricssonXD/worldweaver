@@ -13,7 +13,6 @@ const VALID_INPUT = {
 	modpackProjectId: 'abc123',
 	modpackVersionId: 'ver-xyz',
 	minecraftVersion: '1.21.1',
-	loader: 'fabric',
 	memoryMb: 4096,
 	cpuLimit: 2,
 	port: 0,
@@ -31,7 +30,6 @@ describe('ModrinthDriver', () => {
 		const input = driver.parseCreateInput(VALID_INPUT);
 		expect(input.modpackProjectId).toBe('abc123');
 		expect(input.modpackVersionId).toBe('ver-xyz');
-		expect(input.loader).toBe('fabric');
 	});
 
 	it('rejects missing version ID', () => {
@@ -40,10 +38,11 @@ describe('ModrinthDriver', () => {
 		).toThrow();
 	});
 
-	it('rejects unknown loader', () => {
-		expect(() =>
-			driver.parseCreateInput({ ...VALID_INPUT, loader: 'spigot' })
-		).toThrow();
+	it('ignores loader input (the image installs the pack-declared loader)', () => {
+		// Any loader value — including neoforge — is accepted; the image never
+		// consults it when MODRINTH_VERSION pins the exact version.
+		const input = driver.parseCreateInput({ ...VALID_INPUT, loader: 'neoforge' });
+		expect(input.modpackVersionId).toBe('ver-xyz');
 	});
 
 	it('persists exact IDs in the manifest game block', () => {
@@ -52,7 +51,6 @@ describe('ModrinthDriver', () => {
 		expect(manifest.driver).toBe('minecraft.modrinth');
 		expect(manifest.game.modpackProjectId).toBe('abc123');
 		expect(manifest.game.modpackVersionId).toBe('ver-xyz');
-		expect(manifest.game.loader).toBe('fabric');
 		expect(manifest.game.version).toBe('1.21.1');
 	});
 
@@ -63,7 +61,8 @@ describe('ModrinthDriver', () => {
 		expect(spec.environment.TYPE).toBe('MODRINTH');
 		expect(spec.environment.MODRINTH_MODPACK).toBe('abc123');
 		expect(spec.environment.MODRINTH_VERSION).toBe('ver-xyz');
-		expect(spec.environment.MODRINTH_LOADER).toBe('fabric');
+		// Loader is not passed: the image installs the loader declared in the mrpack.
+		expect(spec.environment.MODRINTH_LOADER).toBeUndefined();
 		expect(spec.environment.VERSION).toBe('1.21.1');
 		// Modpack install can take minutes — readiness timeout must be generous.
 		expect(spec.readiness.timeoutSeconds).toBeGreaterThanOrEqual(600);

@@ -19,8 +19,6 @@ import {
 
 // ── Types ──────────────────────────────────────────────────────────────
 
-export type ModrinthLoader = 'forge' | 'fabric' | 'quilt';
-
 export interface ModrinthCreateInput {
 	displayName: string;
 	slug: string;
@@ -29,7 +27,6 @@ export interface ModrinthCreateInput {
 	/** Exact Modrinth version ID — persisted so the install is reproducible. */
 	modpackVersionId: string;
 	minecraftVersion: string;
-	loader: ModrinthLoader;
 	memoryMb: number;
 	cpuLimit: number;
 	port: number;
@@ -37,7 +34,6 @@ export interface ModrinthCreateInput {
 	whitelistEnabled: boolean;
 }
 
-const VALID_LOADERS: ModrinthLoader[] = ['forge', 'fabric', 'quilt'];
 const GAME_PORT = 25565;
 
 function parseModrinthInput(raw: unknown): ModrinthCreateInput {
@@ -67,14 +63,6 @@ function parseModrinthInput(raw: unknown): ModrinthCreateInput {
 		throw new WorldweaverError('VALIDATION_FAILED', 'Minecraft version is required');
 	}
 
-	const loader = data.loader ?? 'fabric';
-	if (!VALID_LOADERS.includes(loader as ModrinthLoader)) {
-		throw new WorldweaverError(
-			'VALIDATION_FAILED',
-			`Loader must be one of: ${VALID_LOADERS.join(', ')}`
-		);
-	}
-
 	const memoryResult = validateMemoryMb(data.memoryMb ?? 1024);
 	if (!memoryResult.success) {
 		throw new WorldweaverError('VALIDATION_FAILED', memoryResult.issues.map(i => i.message).join('; '));
@@ -99,7 +87,6 @@ function parseModrinthInput(raw: unknown): ModrinthCreateInput {
 		modpackProjectId: data.modpackProjectId as string,
 		modpackVersionId: data.modpackVersionId as string,
 		minecraftVersion: data.minecraftVersion as string,
-		loader: loader as ModrinthLoader,
 		memoryMb: memoryResult.value!,
 		cpuLimit: cpuResult.value!,
 		port: portValue === 0 ? 0 : Number(portValue),
@@ -145,7 +132,6 @@ function createModrinthManifest(
 			version: input.minecraftVersion,
 			modpackProjectId: input.modpackProjectId,
 			modpackVersionId: input.modpackVersionId,
-			loader: input.loader,
 			onlineMode: input.onlineMode,
 			whitelistEnabled: input.whitelistEnabled
 		}
@@ -159,7 +145,6 @@ function createModrinthDeployment(
 	const mcVersion = (manifest.game.version as string) ?? 'latest';
 	const projectId = manifest.game.modpackProjectId as string;
 	const versionId = manifest.game.modpackVersionId as string;
-	const loader = (manifest.game.loader as ModrinthLoader) ?? 'fabric';
 	const onlineMode = (manifest.game.onlineMode as boolean) ?? true;
 	const whitelist = (manifest.game.whitelistEnabled as boolean) ?? false;
 	// Paths relative to /data whose absence is expected: the UI renames a jar to
@@ -177,8 +162,10 @@ function createModrinthDeployment(
 			TYPE: 'MODRINTH',
 			MODRINTH_MODPACK: projectId,
 			// Exact version pin — the image resolves no newer version on restart.
+			// No MODRINTH_LOADER: with a pinned version ID the image ignores it and
+			// installs the loader declared in the mrpack itself (fabric/forge/
+			// quilt/neoforge). The pack is authoritative.
 			MODRINTH_VERSION: versionId,
-			MODRINTH_LOADER: loader,
 			VERSION: mcVersion,
 			ENABLE_RCON: isPtyTerminalEnabled() ? 'false' : 'true',
 			...(isPtyTerminalEnabled()

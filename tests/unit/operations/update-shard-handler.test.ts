@@ -213,12 +213,10 @@ describe('UPDATE operation', () => {
 		// Manifest + env + compose published.
 		const manifest = readManifest(SHARD_ROOT)!;
 		expect(manifest.game.modpackVersionId).toBe('ver-new');
-		// Loader re-derived from the target version, not the request.
-		expect(manifest.game.loader).toBe('fabric');
 		expect(manifest.game.version).toBe('1.21.1');
 		const env = readFileSync(join(SHARD_ROOT, '.env'), 'utf8');
 		expect(env).toContain('MODRINTH_VERSION=ver-new');
-		expect(env).toContain('MODRINTH_LOADER=fabric');
+		expect(env).not.toContain('MODRINTH_LOADER');
 
 		// Compose references the env file (version lives in .env).
 		const compose = readFileSync(join(SHARD_ROOT, 'compose.yaml'), 'utf8');

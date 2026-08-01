@@ -671,7 +671,7 @@
 							<option value="">Select a version...</option>
 							{#each updateVersions as v}
 								<option value={v.versionId}>
-									{v.versionNumber} · {v.loader ?? 'unknown'} · MC {v.gameVersions?.[0] ?? '?'}
+									{v.versionNumber} · {v.loader ?? 'auto'} · MC {v.gameVersions?.[0] ?? '?'}
 								</option>
 							{/each}
 						</select>

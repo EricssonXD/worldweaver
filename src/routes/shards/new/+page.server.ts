@@ -27,7 +27,6 @@ export const actions = {
 		const whitelistEnabled = data.get('whitelistEnabled') === 'on';
 		const modpackProjectId = data.get('modpackProjectId') as string | null;
 		const modpackVersionId = data.get('modpackVersionId') as string | null;
-		const loader = data.get('loader') as string | null;
 
 		if (!driver || !displayName || !slug) {
 			return fail(400, { message: 'Driver, display name, and slug are required' });
@@ -38,9 +37,10 @@ export const actions = {
 			const db = getDatabaseSync(root);
 			const services = getAppServices();
 
-			// Modrinth: the modpack version is authoritative — its loader and Minecraft
-			// version come from the catalog, never from user-entered or hidden fields.
-			let resolvedLoader: string | undefined;
+			// Modrinth: the modpack version is authoritative — its Minecraft version
+			// comes from the catalog, never from user-entered or hidden fields. The
+			// mod loader is left to the image, which installs the loader declared in
+			// the mrpack itself.
 			let resolvedMinecraftVersion = minecraftVersion;
 			if (driver === 'minecraft.modrinth') {
 				if (!modpackProjectId || !modpackVersionId) {
@@ -54,10 +54,6 @@ export const actions = {
 				}
 				if (version.versionId !== modpackVersionId) {
 					return fail(400, { message: 'Selected modpack version could not be verified' });
-				}
-				resolvedLoader = version.loaders.find((l) => ['fabric', 'forge', 'quilt'].includes(l));
-				if (!resolvedLoader) {
-					return fail(400, { message: 'Selected modpack version has no fabric/forge/quilt loader' });
 				}
 				resolvedMinecraftVersion = version.gameVersions[0] ?? 'LATEST';
 			}
@@ -77,8 +73,7 @@ export const actions = {
 					onlineMode,
 					whitelistEnabled,
 					modpackProjectId: modpackProjectId ?? undefined,
-					modpackVersionId: modpackVersionId ?? undefined,
-					loader: resolvedLoader
+					modpackVersionId: modpackVersionId ?? undefined
 				}
 			});
 

@@ -17,11 +17,16 @@ Use the following environment contract for `minecraft.modrinth` shards, verified
 | `TYPE` | `MODRINTH` | Selects the Modrinth modpack install path (equivalent to `MODPACK_PLATFORM=MODRINTH`) |
 | `MODRINTH_MODPACK` | exact project ID | The modpack project (ID preferred over slug for reproducibility) |
 | `MODRINTH_VERSION` | exact version ID | Pins the exact modpack version; the image never auto-resolves a newer version |
-| `MODRINTH_LOADER` | `forge` \| `fabric` \| `quilt` | Mod loader to install |
 | `VERSION` | Minecraft version | Narrow/validate the resolved modpack version |
 | `EULA` | `TRUE` | Required by the image |
 
-The manifest `game` block persists `modpackProjectId` and `modpackVersionId` (exact IDs), plus `version` (Minecraft version) and `loader`. These exact IDs are the reproducibility source of truth — the deployment environment is always derived from them.
+`MODRINTH_LOADER` is deliberately **not** set: when `MODRINTH_VERSION` pins an exact
+version ID, the image fetches that version directly (no loader filtering) and
+installs the mod loader declared in the mrpack's own `index.toml` (forge,
+neoforge, fabric, quilt). Worldweaver therefore does not know or persist a
+loader — the pack is authoritative.
+
+The manifest `game` block persists `modpackProjectId` and `modpackVersionId` (exact IDs), plus `version` (Minecraft version). These exact IDs are the reproducibility source of truth — the deployment environment is always derived from them.
 
 ## Consequences
 
