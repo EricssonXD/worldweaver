@@ -8,6 +8,8 @@ import { createCreateShardHandler } from './operations/handlers/create-shard';
 import { createDeleteShardHandler } from './operations/handlers/delete-shard';
 import { createBackupShardHandler } from './operations/handlers/backup-shard';
 import { createRestoreShardHandler } from './operations/handlers/restore-shard';
+import { createUpdateShardHandler } from './operations/handlers/update-shard';
+import { ModrinthCatalog } from './adapters/catalogs/modrinth';
 import type { Database } from 'bun:sqlite';
 import type { OperationKind } from './core/operation';
 import type { OperationHandler } from './operations/worker';
@@ -28,12 +30,14 @@ export function createAppServices(db: Database, root: string): AppServices {
 	driverRegistry.register(ModrinthDriver);
 
 	const runtime = new DockerCliRuntime();
+	const catalog = new ModrinthCatalog();
 
 	const handlers = new Map<OperationKind, OperationHandler>();
 	handlers.set('CREATE_SHARD', createCreateShardHandler(root, driverRegistry, runtime));
 	handlers.set('DELETE_SHARD', createDeleteShardHandler(root, runtime));
 	handlers.set('BACKUP', createBackupShardHandler(root, driverRegistry, runtime));
 	handlers.set('RESTORE', createRestoreShardHandler(root, runtime));
+	handlers.set('UPDATE_SHARD', createUpdateShardHandler(root, driverRegistry, runtime, catalog));
 
 	const worker = createOperationWorker({ db, handlers });
 	worker.start();

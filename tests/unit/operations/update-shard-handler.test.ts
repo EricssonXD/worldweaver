@@ -1,0 +1,246 @@
+import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
+import { rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Database } from 'bun:sqlite';
+import { createTestDatabase } from '../../../src/lib/server/adapters/persistence/database';
+import { createOperation } from '../../../src/lib/server/adapters/persistence/operation-store';
+import { createUpdateShardHandler } from '../../../src/lib/server/operations/handlers/update-shard';
+import { writeManifest, readManifest } from '../../../src/lib/server/adapters/filesystem/manifest-repo';
+import { DriverRegistry } from '../../../src/lib/server/drivers/registry';
+import { ModrinthDriver } from '../../../src/lib/server/drivers/minecraft-modrinth';
+import { renderCompose } from '../../../src/lib/server/adapters/compose/render';
+import { writeTextAtomic } from '../../../src/lib/server/adapters/filesystem/atomic';
+import { isPtyTerminalEnabled } from '../../../src/lib/server/terminal/config';
+
+const ROOT = '/tmp/worldweaver-test-update';
+const SHARD_ROOT = join(ROOT, 'shards', 'minecraft', 'my-pack');
+
+class FakeRuntime {
+	upCalls = 0;
+	stopCalls = 0;
+	validateCalls: string[] = [];
+	state: string | null = 'running';
+	inspect = async () => (this.state ? { state: this.state } : null);
+	up = async () => { this.upCalls++; };
+	stop = async () => { this.stopCalls++; };
+	validateCompose = async (path: string) => { this.validateCalls.push(path); };
+}
+
+class FakeCatalog {
+	versions: { versionId: string }[] = [];
+	unavailable = false;
+	async getVersions(): Promise<{ versionId: string }[]> {
+		if (this.unavailable) throw new Error('catalog down');
+		return this.versions;
+	}
+}
+
+function makeDb(): Database {
+	const db = createTestDatabase(join(ROOT, 'test.db'));
+	db.run(`CREATE TABLE operations (
+		id TEXT PRIMARY KEY,
+		kind TEXT NOT NULL,
+		shard_id TEXT,
+		shard_type TEXT,
+		shard_slug TEXT,
+		status TEXT NOT NULL,
+		stage TEXT NOT NULL,
+		message TEXT NOT NULL,
+		details_json TEXT NOT NULL DEFAULT '{}',
+		error_code TEXT,
+		created_at TEXT NOT NULL,
+		started_at TEXT,
+		finished_at TEXT
+	)`);
+	db.run(`CREATE TABLE audit_log (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		action TEXT NOT NULL,
+		target TEXT,
+		details_json TEXT NOT NULL DEFAULT '{}',
+		ip_address TEXT,
+		created_at TEXT NOT NULL
+	)`);
+	return db;
+}
+
+function getOp(db: Database, id: string): any {
+	return db.query(
+		`SELECT id, kind, shard_id AS shardId, shard_type AS shardType, shard_slug AS shardSlug,
+		        status, stage, message, details_json AS detailsJson, error_code AS errorCode,
+		        created_at AS createdAt, started_at AS startedAt, finished_at AS finishedAt
+		 FROM operations WHERE id = ?`
+	).get(id);
+}
+
+function seedShard(): { manifest: any } {
+	mkdirSync(join(SHARD_ROOT, 'data', 'world'), { recursive: true });
+	writeFileSync(join(SHARD_ROOT, 'data', 'world', 'level.dat'), 'world-data');
+
+	const manifest = {
+		schemaVersion: 1,
+		id: 'shard-1',
+		slug: 'my-pack',
+		displayName: 'My Pack',
+		driver: 'minecraft.modrinth',
+		createdAt: new Date().toISOString(),
+		runtime: {
+			projectName: 'ww-shard-1',
+			containerName: 'ww-shard-1',
+			autoRestart: false,
+			image: 'itzg/minecraft-server:latest',
+			resources: { memoryMb: 2048, cpuLimit: 2, pidsLimit: 512 },
+			ports: [{ name: 'game', hostPort: 25566, containerPort: 25565, protocol: 'tcp' }]
+		},
+		game: {
+			version: '1.21.1',
+			modpackProjectId: 'proj-1',
+			modpackVersionId: 'ver-old',
+			loader: 'fabric',
+			onlineMode: true,
+			whitelistEnabled: false
+		}
+	};
+	writeManifest(SHARD_ROOT, manifest);
+
+	// Generate the compose/env the handler expects to exist.
+	const registry = new DriverRegistry();
+	registry.register(ModrinthDriver);
+	const spec = ModrinthDriver.createDeployment(manifest, { rconPassword: 'x' });
+	const compose = renderCompose({
+		manifest,
+		spec,
+		workspacePath: SHARD_ROOT,
+		dataPath: join(SHARD_ROOT, 'data'),
+		envFilePath: join(SHARD_ROOT, '.env')
+	});
+	writeTextAtomic(join(SHARD_ROOT, 'compose.yaml'), compose);
+	writeTextAtomic(join(SHARD_ROOT, '.env'), 'EULA=TRUE\n');
+
+	return { manifest };
+}
+
+let db: Database;
+let runtime: FakeRuntime;
+let catalog: FakeCatalog;
+let registry: DriverRegistry;
+
+beforeEach(() => {
+	rmSync(ROOT, { recursive: true, force: true });
+	mkdirSync(ROOT, { recursive: true });
+	seedShard();
+	db = makeDb();
+	runtime = new FakeRuntime();
+	catalog = new FakeCatalog();
+	registry = new DriverRegistry();
+	registry.register(ModrinthDriver);
+	process.env.WORLDWEAVER_TERMINAL_TRANSPORT = 'legacy';
+});
+
+afterEach(() => {
+	db.close();
+	rmSync(ROOT, { recursive: true, force: true });
+	delete process.env.WORLDWEAVER_TERMINAL_TRANSPORT;
+});
+
+function makeHandler(options?: { readinessTimeoutMs?: number }) {
+	return createUpdateShardHandler(ROOT, registry, runtime, catalog as any, options);
+}
+
+function enqueueOp(db: Database, id: string, details: unknown) {
+	createOperation(db, id, 'UPDATE_SHARD', 'shard-1', 'minecraft', 'my-pack');
+	db.run('UPDATE operations SET details_json = ? WHERE id = ?', [JSON.stringify(details), id]);
+	return getOp(db, id);
+}
+
+describe('UPDATE operation', () => {
+	it('fails when the target version is not in the catalog (invalid target)', async () => {
+		catalog.versions = [{ versionId: 'ver-new' }];
+		const op = enqueueOp(db, 'op-invalid', { targetVersionId: 'ver-nonexistent' });
+		await makeHandler()(db, op);
+
+		const result = getOp(db, 'op-invalid');
+		expect(result.status).toBe('failed');
+		expect(result.message).toContain('does not exist');
+		// Manifest untouched
+		expect(readManifest(SHARD_ROOT)!.game.modpackVersionId).toBe('ver-old');
+		// No backup, no compose validation
+		expect(runtime.validateCalls).toHaveLength(0);
+	});
+
+	it('fails when the catalog is unreachable (fail closed)', async () => {
+		catalog.unavailable = true;
+		const op = enqueueOp(db, 'op-down', { targetVersionId: 'ver-new' });
+		await makeHandler()(db, op);
+
+		const result = getOp(db, 'op-down');
+		expect(result.status).toBe('failed');
+		expect(result.message).toContain('Could not verify');
+		expect(readManifest(SHARD_ROOT)!.game.modpackVersionId).toBe('ver-old');
+	});
+
+	it('rejects a target equal to the installed version', async () => {
+		catalog.versions = [{ versionId: 'ver-old' }];
+		const op = enqueueOp(db, 'op-same', { targetVersionId: 'ver-old' });
+		await makeHandler()(db, op);
+
+		const result = getOp(db, 'op-same');
+		expect(result.status).toBe('failed');
+		expect(result.message).toContain('currently installed');
+	});
+
+	it('blocks the update when the pre-update backup fails', async () => {
+		catalog.versions = [{ versionId: 'ver-new' }];
+		// Remove data dir so createBackupArchive throws.
+		rmSync(join(SHARD_ROOT, 'data'), { recursive: true, force: true });
+
+		const op = enqueueOp(db, 'op-nobackup', { targetVersionId: 'ver-new' });
+		await makeHandler()(db, op);
+
+		const result = getOp(db, 'op-nobackup');
+		expect(result.status).toBe('failed');
+		expect(result.message).toContain('data directory');
+		expect(readManifest(SHARD_ROOT)!.game.modpackVersionId).toBe('ver-old');
+	});
+
+	it('publishes the new version and keeps the pre-update backup on success', async () => {
+		catalog.versions = [{ versionId: 'ver-new' }];
+		const op = enqueueOp(db, 'op-ok', { targetVersionId: 'ver-new' });
+		await makeHandler()(db, op);
+
+		const result = getOp(db, 'op-ok');
+		expect(result.status).toBe('succeeded');
+
+		// Manifest + env + compose published.
+		const manifest = readManifest(SHARD_ROOT)!;
+		expect(manifest.game.modpackVersionId).toBe('ver-new');
+		const env = readFileSync(join(SHARD_ROOT, '.env'), 'utf8');
+		expect(env).toContain('MODRINTH_VERSION=ver-new');
+
+		// Compose references the env file (version lives in .env).
+		const compose = readFileSync(join(SHARD_ROOT, 'compose.yaml'), 'utf8');
+		expect(compose).toContain('env_file:');
+
+		// Pre-update backup exists.
+		const backups = readdir(join(SHARD_ROOT, 'backups'));
+		expect(backups.some((f) => f.endsWith('.json'))).toBe(true);
+
+		// Shard stopped then started.
+		expect(runtime.stopCalls).toBe(1);
+		expect(runtime.upCalls).toBe(1);
+	});
+
+	it('fails when the updated container never becomes ready', async () => {
+		catalog.versions = [{ versionId: 'ver-new' }];
+		runtime.state = 'exited';
+		const op = enqueueOp(db, 'op-fail', { targetVersionId: 'ver-new' });
+		await makeHandler({ readinessTimeoutMs: 300 })(db, op);
+
+		const result = getOp(db, 'op-fail');
+		expect(result.status).toBe('failed');
+		expect(result.message).toContain('did not become ready');
+	});
+});
+
+function readdir(dir: string): string[] {
+	return existsSync(dir) ? require('node:fs').readdirSync(dir) : [];
+}

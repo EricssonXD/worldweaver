@@ -2616,7 +2616,7 @@ Flow:
 
 ---
 
-## ❌ WW-084 — Implement Worldweaver-managed update operation
+## ✅ WW-084 — Implement Worldweaver-managed update operation
 
 **Prerequisites:** WW-071 and WW-083.  
 **Goal:** Update only when the owner selects a target version.
@@ -2636,12 +2636,12 @@ Store previous manifest with the operation details or backup metadata.
 
 **Tests:** backup failure blocks update, invalid target, startup failure, successful update.
 
-### Phase 8 gate
+### Phase 8 gate ✅
 
-- Vanilla reuses architecture without special route logic
-- Modrinth exact IDs are persisted
-- upstream integration contract is tested, not assumed
-- update cannot proceed without a valid backup
+- ✅ Vanilla reuses architecture without special route logic
+- ✅ Modrinth exact IDs are persisted
+- ✅ upstream integration contract is tested, not assumed
+- ✅ update cannot proceed without a valid backup
 
 ---
 

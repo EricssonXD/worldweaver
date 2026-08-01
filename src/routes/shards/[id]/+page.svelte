@@ -43,6 +43,27 @@
 	let statusWasStopped = false;
 	let pullProgress = $state<string[]>([]);
 	let pullError = $state<string | null>(null);
+	let updateVersions = $state<{ versionId: string; versionNumber: string; releaseDate: string }[]>([]);
+	let updateError = $state<string | null>(null);
+
+	async function loadUpdateVersions() {
+		if (!shard.modrinth) return;
+		updateError = null;
+		try {
+			const res = await fetch(
+				`/shards/new/modrinth/versions?project=${encodeURIComponent(shard.modrinth.projectId)}&gameVersion=${encodeURIComponent(shard.modrinth.minecraftVersion)}&loader=fabric`
+			);
+			const body = await res.json();
+			if (!res.ok) {
+				updateError = body.message ?? 'Could not load versions';
+			} else {
+				// Exclude the currently installed version from the update list.
+				updateVersions = body.filter((v: { versionId: string }) => v.versionId !== shard.modrinth?.currentVersionId);
+			}
+		} catch {
+			updateError = 'Could not load versions — catalog unreachable';
+		}
+	}
 
 	function writeTerminal(text: string) {
 		if (!terminal || !text) return;
@@ -353,6 +374,8 @@
 		});
 
 
+		if (shard.modrinth) void loadUpdateVersions();
+
 		return () => {
 			disposed = true;
 			resizeObserver?.disconnect();
@@ -607,6 +630,42 @@
 			</form>
 		</Card.Content>
 	</Card.Root>
+
+	{#if shard.modrinth}
+		<Card.Root>
+			<Card.Header>
+				<Card.Title>Update Modpack</Card.Title>
+				<Card.Description>
+					A pre-update backup is created automatically before the new version is installed.
+				</Card.Description>
+			</Card.Header>
+			<Card.Content>
+				{#if updateError}
+					<div class="mb-3 p-3 rounded-md bg-destructive/10 text-destructive text-sm">{updateError}</div>
+				{/if}
+				<form method="post" action="?/update" class="flex items-end gap-3">
+					<div class="flex-1">
+						<label for="updateVersion" class="text-sm font-medium mb-1 block">Target Version</label>
+						<select
+							id="updateVersion"
+							name="targetVersionId"
+							class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+							required
+						>
+							<option value="">Select a version...</option>
+							{#each updateVersions as v}
+								<option value={v.versionId}>{v.versionNumber} ({new Date(v.releaseDate).toLocaleDateString()})</option>
+							{/each}
+						</select>
+						<input type="hidden" name="targetMinecraftVersion" value={shard.modrinth.minecraftVersion} />
+					</div>
+					<Button type="submit" variant="outline" disabled={updateVersions.length === 0}>
+						Update Modpack
+					</Button>
+				</form>
+			</Card.Content>
+		</Card.Root>
+	{/if}
 
 	<Card.Root class="border-destructive">
 		<Card.Header>

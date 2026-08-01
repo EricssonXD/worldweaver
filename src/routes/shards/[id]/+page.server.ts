@@ -107,6 +107,15 @@ export async function load({ params }) {
 			containerName: entry.manifest.runtime.containerName,
 			projectName: entry.manifest.runtime.projectName,
 			autoRestart: entry.manifest.runtime.autoRestart === true,
+			// Modrinth shards expose the pinned pack IDs so the UI can offer updates.
+			modrinth:
+				entry.manifest.driver === 'minecraft.modrinth'
+					? {
+							projectId: entry.manifest.game.modpackProjectId as string,
+							currentVersionId: entry.manifest.game.modpackVersionId as string,
+							minecraftVersion: entry.manifest.game.version as string
+						}
+					: null
 		},
 		runtimeState,
 		stats,
@@ -363,6 +372,43 @@ export const actions = {
 		});
 
 		redirect(303, `/shards`);
+	},
+
+	update: async ({ params, request }) => {
+		const data = await request.formData();
+		const targetVersionId = data.get('targetVersionId') as string;
+		const targetMinecraftVersion = data.get('targetMinecraftVersion') as string | null;
+
+		const root = resolveRoot();
+		const scan = scanManifests(root);
+		const entry = scan.valid.find(e => e.manifest.id === params.id);
+		if (!entry) return fail(404, { message: 'Shard not found' });
+		if (entry.manifest.driver !== 'minecraft.modrinth') {
+			return fail(400, { message: 'Updates are only supported for Modrinth shards' });
+		}
+		if (!targetVersionId) {
+			return fail(400, { message: 'Select a target version' });
+		}
+
+		const inconsistent = await mutationBlocked(entry.manifest);
+		if (inconsistent) return inconsistent;
+
+		const db = getDatabaseSync(root);
+		const operationId = crypto.randomUUID();
+		createOperation(db, operationId, 'UPDATE_SHARD', entry.manifest.id, shardFamily(entry.manifest.driver), entry.manifest.slug);
+		db.run('UPDATE operations SET details_json = ? WHERE id = ?', [
+			JSON.stringify({
+				targetVersionId,
+				targetMinecraftVersion: targetMinecraftVersion ?? null
+			}),
+			operationId
+		]);
+		writeAuditEvent(db, 'shard.update.requested', entry.manifest.slug, {
+			shardId: entry.manifest.id,
+			targetVersionId
+		});
+
+		redirect(303, `/shards/${params.id}`);
 	},
 
 	command: async ({ params, request }) => {
