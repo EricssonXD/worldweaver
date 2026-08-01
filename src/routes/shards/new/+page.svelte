@@ -4,8 +4,10 @@
 	import { Input } from '$lib/components/ui/input';
 	import * as Field from '$lib/components/ui/field';
 	import { Separator } from '$lib/components/ui/separator';
+	import { untrack } from 'svelte';
 
-	let { form } = $props();
+	let { data, form } = $props();
+	let driver = $state(untrack(() => data.drivers[0]?.id ?? 'minecraft.paper'));
 </script>
 
 <div class="p-6 max-w-2xl mx-auto">
@@ -25,7 +27,19 @@
 			{/if}
 
 			<form method="post" class="space-y-4">
-				<input type="hidden" name="driver" value="minecraft.paper" />
+				<Field.Field>
+					<Field.FieldLabel for="driver">Server Type</Field.FieldLabel>
+					<select
+						id="driver"
+						name="driver"
+						bind:value={driver}
+						class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+					>
+						{#each data.drivers as d}
+							<option value={d.id}>{d.displayName}</option>
+						{/each}
+					</select>
+				</Field.Field>
 
 				<Field.FieldGroup class="gap-4">
 					<Field.Field>

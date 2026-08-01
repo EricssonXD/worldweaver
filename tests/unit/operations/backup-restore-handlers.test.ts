@@ -109,7 +109,7 @@ beforeEach(() => {
 	db = makeDb();
 	runtime = new FakeRuntime();
 	registry = new DriverRegistry();
-	registry.register(new PaperDriver());
+	registry.register(PaperDriver);
 	process.env.WORLDWEAVER_TERMINAL_TRANSPORT = 'legacy';
 });
 

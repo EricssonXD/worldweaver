@@ -1,5 +1,6 @@
 import { DriverRegistry } from './drivers/registry';
 import { PaperDriver } from './drivers/minecraft-paper';
+import { VanillaDriver } from './drivers/minecraft-vanilla';
 import { DockerCliRuntime } from './adapters/runtime/docker-cli';
 import { createOperationWorker, type OperationWorker } from './operations/worker';
 import { createCreateShardHandler } from './operations/handlers/create-shard';
@@ -21,7 +22,8 @@ export function createAppServices(db: Database, root: string): AppServices {
 	if (services) return services;
 
 	const driverRegistry = new DriverRegistry();
-	driverRegistry.register(new PaperDriver());
+	driverRegistry.register(PaperDriver);
+	driverRegistry.register(VanillaDriver);
 
 	const runtime = new DockerCliRuntime();
 

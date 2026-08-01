@@ -73,7 +73,7 @@ describe('createShardUseCase', () => {
 		ensureDirectories(TEST_ROOT);
 		db = createTestDb();
 		registry = new DriverRegistry();
-		registry.register(new PaperDriver());
+		registry.register(PaperDriver);
 	});
 
 	afterEach(() => {

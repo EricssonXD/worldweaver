@@ -5,6 +5,13 @@ import { getAppServices } from '$lib/server/composition';
 import { createShardUseCase } from '$lib/server/use-cases/shards/create-shard';
 import { WorldweaverError } from '$lib/server/core/errors';
 
+export async function load() {
+	const services = getAppServices();
+	return {
+		drivers: services.drivers.getAll().map(d => ({ id: d.id, displayName: d.displayName }))
+	};
+}
+
 export const actions = {
 	default: async ({ request }) => {
 		const data = await request.formData();

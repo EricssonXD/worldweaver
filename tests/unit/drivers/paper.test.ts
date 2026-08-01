@@ -3,7 +3,7 @@ import { PaperDriver } from '../../../src/lib/server/drivers/minecraft-paper';
 import { WorldweaverError } from '../../../src/lib/server/core/errors';
 import type { CreateShardContext } from '../../../src/lib/server/contracts/server-driver';
 
-const driver = new PaperDriver();
+const driver = PaperDriver;
 const context: CreateShardContext = {
 	shardRoot: '/srv/worldweaver/shards/minecraft/my-world'
 };

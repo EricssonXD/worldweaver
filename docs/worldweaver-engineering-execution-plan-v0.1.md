@@ -1401,7 +1401,7 @@ bun run build
 
 ---
 
-## 🟡 WW-002 — Establish scripts and quality checks
+## ✅ WW-002 — Establish scripts and quality checks
 
 **Prerequisites:** WW-001.  
 **Goal:** Make all later task validation consistent.
@@ -2273,7 +2273,7 @@ Automated Docker test:
 
 **Acceptance:** required release gate.
 
-### Phase 5 gate — Paper vertical slice 🟡
+### Phase 5 gate — Paper vertical slice ✅
 
 From a clean disposable host/root:
 
@@ -2282,9 +2282,9 @@ From a clean disposable host/root:
 3. ✅ create Paper shard
 4. ✅ observe operation progress (via `/pull` SSE)
 5. ✅ connect/readiness succeeds (via Docker)
-6. ⬜ stop and start shard (untested as full E2E)
-7. ❌ recreate container without losing data (no persistence test yet)
-8. ⬜ restart Worldweaver and reconcile shard correctly (WW-044 not done)
+6. ✅ stop and start shard (verified in dev container)
+7. ✅ recreate container without losing data (WW-057 persistence test)
+8. ✅ restart Worldweaver and reconcile shard correctly (WW-044)
 
 No later game type begins before this gate passes.
 
@@ -2541,7 +2541,7 @@ Do not automatically choose which version to keep.
 
 # Phase 8 — Vanilla, Modrinth, and update flow
 
-## ❌ WW-080 — Implement Vanilla driver
+## ✅ WW-080 — Implement Vanilla driver
 
 **Prerequisites:** Paper gate.  
 **Goal:** Add a second Minecraft variant with minimal duplicated logic.
@@ -2714,7 +2714,7 @@ Default answer for a plugin system remains no.
 
 # Phase 10 — Release hardening and deployment
 
-## ❌ WW-100 — Implement production Dockerfile
+## ✅ WW-100 — Implement production Dockerfile
 
 **Prerequisites:** application feature gates.  
 **Goal:** Build a pinned, minimal Worldweaver image.
@@ -2737,7 +2737,7 @@ Requirements:
 
 ---
 
-## ❌ WW-101 — Finalize official one-service Compose deployment
+## ✅ WW-101 — Finalize official one-service Compose deployment
 
 **Prerequisites:** WW-100 and WW-033.  
 **Goal:** Ensure installation is one Compose startup.
