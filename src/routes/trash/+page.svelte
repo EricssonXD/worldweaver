@@ -4,7 +4,7 @@
 	import { Input } from '$lib/components/ui/input';
 
 	let { data, form } = $props();
-	let { entries } = $derived(data);
+	let { entries = [] } = $derived(data);
 </script>
 
 <div class="p-6 max-w-5xl mx-auto">

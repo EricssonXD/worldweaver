@@ -5,13 +5,13 @@
 	import type { ShardListItem } from './+page.server';
 
 	let { data } = $props();
-	let { shards, reconcile } = $derived(data);
+	let { shards = [], reconcile } = $derived(data);
 
 	let findingCount = $derived(
-		reconcile.shards.orphaned.length +
-			reconcile.shards.inconsistent.length +
-			reconcile.invalidManifests.length +
-			reconcile.abandonedTmpDirs.length
+		(reconcile?.shards?.orphaned?.length ?? 0) +
+			(reconcile?.shards?.inconsistent?.length ?? 0) +
+			(reconcile?.invalidManifests?.length ?? 0) +
+			(reconcile?.abandonedTmpDirs?.length ?? 0)
 	);
 </script>
 
