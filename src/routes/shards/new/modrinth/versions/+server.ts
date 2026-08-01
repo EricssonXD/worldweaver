@@ -13,10 +13,11 @@ export async function GET({ url }) {
 
 	try {
 		const versions = await catalog.getVersions(project);
-		// Server-compatible: the version ships a downloadable server pack file.
-		// The loader and Minecraft version are baked into the modpack version —
-		// no separate game-version or loader filter.
-		const compatible = versions.filter((v) => v.loaders.includes('serverpack') && v.downloadUrl);
+		// Installable: the version ships an mrpack file. The 'serverpack' loader
+		// tag is only present on packs with a separate server-pack release — most
+		// modpacks (e.g. Better MC) are plain mrpack downloads that the image
+		// installs directly. Loader and Minecraft version are baked into the pack.
+		const compatible = versions.filter((v) => v.downloadUrl && v.downloadUrl.includes('.mrpack'));
 		return json(
 			compatible.map((v) => ({
 				versionId: v.versionId,
