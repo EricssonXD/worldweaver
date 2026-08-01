@@ -7,32 +7,29 @@ const VALID_LOADERS = ['forge', 'fabric', 'quilt'];
 
 export async function GET({ url }) {
 	const project = url.searchParams.get('project') ?? '';
-	const gameVersion = url.searchParams.get('gameVersion') ?? '';
-	const loader = url.searchParams.get('loader') ?? 'fabric';
+	const loader = url.searchParams.get('loader') ?? '';
 
-	if (!project || !gameVersion) {
-		return json({ error: 'VALIDATION_FAILED', message: 'project and gameVersion are required' }, { status: 400 });
+	if (!project) {
+		return json({ error: 'VALIDATION_FAILED', message: 'project is required' }, { status: 400 });
 	}
-	if (!VALID_LOADERS.includes(loader)) {
+	if (loader && !VALID_LOADERS.includes(loader)) {
 		return json({ error: 'VALIDATION_FAILED', message: `loader must be one of: ${VALID_LOADERS.join(', ')}` }, { status: 400 });
 	}
 
 	try {
 		const versions = await catalog.getVersions(project);
-		// Server-compatible: version declares the requested loader and game version,
-		// and ships a downloadable server pack file.
+		// Server-compatible: the version ships a downloadable server pack file,
+		// and (when a loader is given) declares it. The Minecraft version is
+		// baked into the modpack version — no separate game-version filter.
 		const compatible = versions.filter(
-			(v) =>
-				v.loaders.includes('serverpack') &&
-				v.loaders.includes(loader) &&
-				v.gameVersions.includes(gameVersion) &&
-				v.downloadUrl
+			(v) => v.loaders.includes('serverpack') && (!loader || v.loaders.includes(loader)) && v.downloadUrl
 		);
 		return json(
 			compatible.map((v) => ({
 				versionId: v.versionId,
 				versionNumber: v.versionNumber,
-				releaseDate: v.releaseDate
+				releaseDate: v.releaseDate,
+				gameVersions: v.gameVersions
 			}))
 		);
 	} catch (err) {

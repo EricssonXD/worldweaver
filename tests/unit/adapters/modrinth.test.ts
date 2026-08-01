@@ -146,3 +146,30 @@ describe('ModrinthCatalog.getVersion', () => {
 		});
 	});
 });
+
+describe('ModrinthCatalog.getGameVersions', () => {
+	it('extracts version strings from tag entries', async () => {
+		mockFetch(
+			jsonResponse([
+				{ version: '1.21.1', version_type: 'release' },
+				{ version: '1.20.4', version_type: 'release' },
+				{ version: '1.21.1-pre1', version_type: 'snapshot' }
+			])
+		);
+		const versions = await catalog.getGameVersions();
+		expect(versions).toEqual(['1.21.1', '1.20.4', '1.21.1-pre1']);
+	});
+
+	it('drops malformed entries', async () => {
+		mockFetch(jsonResponse([{ version: '1.21.1' }, 'garbage', null, { noVersion: true }]));
+		const versions = await catalog.getGameVersions();
+		expect(versions).toEqual(['1.21.1']);
+	});
+
+	it('fails when the response is not an array', async () => {
+		mockFetch(jsonResponse({ version: '1.21.1' }));
+		await expect(catalog.getGameVersions()).rejects.toMatchObject({
+			code: 'CATALOG_RESPONSE_INVALID'
+		});
+	});
+});

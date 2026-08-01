@@ -22,4 +22,5 @@ export interface Catalog {
 	search(query: string, limit?: number): Promise<CatalogSearchResult[]>;
 	getVersions(projectId: string): Promise<CatalogVersion[]>;
 	getVersion(versionId: string): Promise<CatalogVersion>;
+	getGameVersions(): Promise<string[]>;
 }

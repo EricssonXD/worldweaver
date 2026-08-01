@@ -213,4 +213,22 @@ export class ModrinthCatalog implements Catalog {
 
 		return toCatalogVersion(data);
 	}
+
+	async getGameVersions(): Promise<string[]> {
+		const data = await fetchJson<unknown>({
+			url: `${BASE_URL}/tag/game_version`
+		});
+
+		if (!Array.isArray(data)) {
+			throw new WorldweaverError('CATALOG_RESPONSE_INVALID', 'Modrinth game version response is malformed');
+		}
+
+		// Each entry is an object like { version: "1.21.1", version_type: "release", ... }.
+		return data
+			.filter((entry): entry is { version?: unknown } =>
+				typeof entry === 'object' && entry !== null && !Array.isArray(entry)
+			)
+			.map((entry) => entry.version)
+			.filter((v): v is string => typeof v === 'string');
+	}
 }
