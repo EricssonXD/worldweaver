@@ -148,42 +148,9 @@ async function executeCreate(
 	updateOperationStage(db, op.id, 'validate-compose', 'Validating docker-compose configuration');
 	await runtime.validateCompose(join(shardRoot, 'compose.yaml'), updatedManifest.runtime.projectName);
 
-	// Stage: pull image
-	updateOperationStage(db, op.id, 'pull-image', 'Pulling server image');
-	await runtime.pull(join(shardRoot, 'compose.yaml'), updatedManifest.runtime.projectName);
-
-	// Stage: start container
-	updateOperationStage(db, op.id, 'start-container', 'Starting server container');
-	await runtime.up(join(shardRoot, 'compose.yaml'), updatedManifest.runtime.projectName);
-
-	// Stage: wait for readiness
-	updateOperationStage(db, op.id, 'wait-readiness', 'Waiting for server to be ready');
-	const startTime = Date.now();
-	const timeout = spec.readiness.timeoutSeconds * 1000;
-	let ready = false;
-
-	while (Date.now() - startTime < timeout) {
-		const observation = await runtime.inspect(updatedManifest.runtime.containerName);
-		if (observation && observation.state === 'running') {
-			ready = true;
-			break;
-		}
-		await new Promise(r => setTimeout(r, 2000));
-	}
-
-	if (!ready) {
-		completeOperation(db, op.id, 'failed', 'Server did not become ready within timeout', 'READINESS_TIMEOUT');
-		writeAuditEvent(db, 'operation.failed', op.shardSlug!, {
-			operationId: op.id,
-			stage: 'wait-readiness',
-			error: 'READINESS_TIMEOUT'
-		});
-		return;
-	}
-
-	// Stage: complete
-	updateOperationStage(db, op.id, 'completed', 'Server is running');
-	completeOperation(db, op.id, 'succeeded', 'Shard created and running');
+	// Stage: complete — shards are started explicitly from the UI, never at create.
+	updateOperationStage(db, op.id, 'completed', 'Shard created');
+	completeOperation(db, op.id, 'succeeded', 'Shard created');
 	writeAuditEvent(db, 'shard.create.succeeded', op.shardSlug!, {
 		operationId: op.id
 	});
