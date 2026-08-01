@@ -13,7 +13,8 @@
 	let preview = $state<{ name: string; content: string; truncated: boolean; binary: boolean } | null>(null);
 	let previewError = $state<string | null>(null);
 	let loading = $state(false);
-	let renaming = $state<string | null>(null);
+	/** Full relative path of the row currently in rename mode ('' = none). */
+	let renaming = $state('');
 	let newNameValue = $state('');
 
 	const segments = $derived(listing ? (listing.path === '' ? [] : listing.path.split('/')) : []);
@@ -24,6 +25,11 @@
 
 	function dirHref(relPath: string): string {
 		return `/shards/${shard.id}/files?path=${encodeURIComponent(relPath)}`;
+	}
+
+	function parentPath(relPath: string): string {
+		const idx = relPath.lastIndexOf('/');
+		return idx === -1 ? '' : relPath.slice(0, idx);
 	}
 
 	async function openFile(relPath: string) {
@@ -45,9 +51,9 @@
 		}
 	}
 
-	function startRename(name: string) {
-		renaming = name;
-		newNameValue = name;
+	function startRename(relPath: string) {
+		renaming = relPath;
+		newNameValue = relPath.split('/').pop() ?? '';
 		preview = null;
 		previewError = null;
 	}
@@ -65,7 +71,7 @@
 			}
 			preview = null;
 			previewError = null;
-			renaming = null;
+			renaming = '';
 			await update({ reset: true, invalidateAll: true });
 		};
 	};
@@ -76,6 +82,26 @@
 		return `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
 	}
 </script>
+
+{#snippet renameForm(relPath: string)}
+	<form method="post" action="?/rename" use:enhance={renameEnhance} class="flex items-center gap-2 py-1 px-1">
+		<input type="hidden" name="path" value={parentPath(relPath)} />
+		<input type="hidden" name="name" value={relPath.split('/').pop()} />
+		<Input
+			name="newName"
+			bind:value={newNameValue}
+			aria-label="New name for {relPath}"
+			class="max-w-xs"
+			required
+		/>
+		<Button type="submit" variant="default" size="sm">Rename</Button>
+		<button
+			type="button"
+			onclick={() => (renaming = '')}
+			class="text-sm text-muted-foreground hover:underline"
+		>Cancel</button>
+	</form>
+{/snippet}
 
 <div class="p-6 max-w-5xl mx-auto">
 	<a href={`/shards/${shard.id}`} class="text-sm text-muted-foreground hover:underline mb-4 inline-block">&larr; Back to {shard.displayName}</a>
@@ -105,21 +131,35 @@
 					<ul class="divide-y divide-border">
 						{#each search.results as result}
 							<li>
-								{#if result.isDirectory}
-									<a href={dirHref(result.path)} class="flex items-center gap-2 py-2 px-1 rounded hover:bg-muted/50">
-										<Folder size={16} class="text-primary shrink-0" />
-										<span class="text-sm">{result.path}/</span>
-										<span class="ml-auto text-xs text-muted-foreground shrink-0">{formatBytes(result.size)}</span>
-									</a>
+								{#if renaming === result.path}
+									{@render renameForm(result.path)}
 								{:else}
-									<button
-										onclick={() => openFile(result.path)}
-										class="flex items-center gap-2 py-2 px-1 w-full text-left rounded hover:bg-muted/50"
-									>
-										<FileIcon size={16} class="text-muted-foreground shrink-0" />
-										<span class="text-sm truncate">{result.path}</span>
-										<span class="ml-auto text-xs text-muted-foreground shrink-0">{formatBytes(result.size)}</span>
-									</button>
+									<div class="flex items-center gap-2 py-2 px-1">
+										{#if result.isDirectory}
+											<a href={dirHref(result.path)} class="flex items-center gap-2 flex-1 min-w-0 rounded hover:bg-muted/50">
+												<Folder size={16} class="text-primary shrink-0" />
+												<span class="text-sm">{result.path}/</span>
+											</a>
+										{:else}
+											<button
+												onclick={() => openFile(result.path)}
+												class="flex items-center gap-2 flex-1 min-w-0 text-left rounded hover:bg-muted/50"
+											>
+												<FileIcon size={16} class="text-muted-foreground shrink-0" />
+												<span class="text-sm truncate">{result.path}</span>
+											</button>
+										{/if}
+										<span class="text-xs text-muted-foreground shrink-0">{formatBytes(result.size)}</span>
+										<button
+											type="button"
+											onclick={() => startRename(result.path)}
+											aria-label="Rename {result.path}"
+											title="Rename"
+											class="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted shrink-0"
+										>
+											<Pencil size={14} />
+										</button>
+									</div>
 								{/if}
 							</li>
 						{/each}
@@ -145,35 +185,20 @@
 				{:else}
 					<ul class="divide-y divide-border">
 						{#each listing.entries as entry}
+							{@const fullPath = listing.path ? `${listing.path}/${entry.name}` : entry.name}
 							<li>
-								{#if renaming === entry.name}
-									<form method="post" action="?/rename" use:enhance={renameEnhance} class="flex items-center gap-2 py-1 px-1">
-										<input type="hidden" name="path" value={listing.path} />
-										<input type="hidden" name="name" value={entry.name} />
-										<Input
-											name="newName"
-											bind:value={newNameValue}
-											aria-label="New name for {entry.name}"
-											class="max-w-xs"
-											required
-										/>
-										<Button type="submit" variant="default" size="sm">Rename</Button>
-										<button
-											type="button"
-											onclick={() => (renaming = null)}
-											class="text-sm text-muted-foreground hover:underline"
-										>Cancel</button>
-									</form>
+								{#if renaming === fullPath}
+									{@render renameForm(fullPath)}
 								{:else}
 									<div class="flex items-center gap-2 py-2 px-1">
 										{#if entry.isDirectory}
-											<a href={dirHref(listing.path ? `${listing.path}/${entry.name}` : entry.name)} class="flex items-center gap-2 flex-1 min-w-0 rounded hover:bg-muted/50">
+											<a href={dirHref(fullPath)} class="flex items-center gap-2 flex-1 min-w-0 rounded hover:bg-muted/50">
 												<Folder size={16} class="text-primary shrink-0" />
 												<span class="text-sm">{entry.name}/</span>
 											</a>
 										{:else}
 											<button
-												onclick={() => openFile(listing.path ? `${listing.path}/${entry.name}` : entry.name)}
+												onclick={() => openFile(fullPath)}
 												class="flex items-center gap-2 flex-1 min-w-0 text-left rounded hover:bg-muted/50"
 											>
 												<FileIcon size={16} class="text-muted-foreground shrink-0" />
@@ -185,8 +210,8 @@
 										</span>
 										<button
 											type="button"
-											onclick={() => startRename(entry.name)}
-											aria-label="Rename {entry.name}"
+											onclick={() => startRename(fullPath)}
+											aria-label="Rename {fullPath}"
 											title="Rename"
 											class="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted shrink-0"
 										>
