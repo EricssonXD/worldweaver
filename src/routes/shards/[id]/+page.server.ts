@@ -16,6 +16,7 @@ import { ensureTerminalSession, releaseTerminalSession, sendTerminalInput } from
 import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
 import { reconcileShards } from '$lib/server/use-cases/shards/reconcile';
 import type { InconsistencyReason } from '$lib/server/core/reconcile';
+import { validateMemoryMb } from '$lib/server/core/policies/validation';
 import { listBackups, readBackupManifest } from '$lib/server/adapters/backup/archive';
 import { shardFamily } from '$lib/server/core/shard';
 import {
@@ -130,6 +131,7 @@ export async function load({ params }) {
 			driver: entry.manifest.driver,
 			createdAt: entry.manifest.createdAt,
 			port: entry.manifest.runtime.ports[0]?.hostPort ?? 0,
+			memoryMb: entry.manifest.runtime.resources.memoryMb,
 			containerName: entry.manifest.runtime.containerName,
 			projectName: entry.manifest.runtime.projectName,
 			autoRestart: entry.manifest.runtime.autoRestart === true,
@@ -400,6 +402,48 @@ export const actions = {
 		});
 
 		redirect(303, `/shards`);
+	},
+
+	updateMemory: async ({ params, request }) => {
+		const data = await request.formData();
+		const result = validateMemoryMb(data.get('memoryMb'));
+		if (!result.success) return fail(400, { message: result.issues[0]?.message ?? 'Invalid memory allocation' });
+
+		const root = resolveRoot();
+		const entry = scanManifests(root).valid.find((e) => e.manifest.id === params.id);
+		if (!entry) return fail(404, { message: 'Shard not found' });
+		const inconsistent = await mutationBlocked(entry.manifest);
+		if (inconsistent) return inconsistent;
+
+		const manifest = readManifest(entry.shardRoot);
+		if (!manifest) return fail(400, { message: 'Shard manifest not found' });
+		const updated: ShardManifestV1 = {
+			...manifest,
+			runtime: { ...manifest.runtime, resources: { ...manifest.runtime.resources, memoryMb: result.value! } }
+		};
+		writeManifest(entry.shardRoot, updated);
+
+		const driver = getAppServices().drivers.get(updated.driver);
+		const composeFile = join(entry.shardRoot, 'compose.yaml');
+		generateCompose(entry.shardRoot, updated, driver);
+
+		let restarted = false;
+		try {
+			const runtime = new DockerCliRuntime();
+			if ((await runtime.inspect(updated.runtime.containerName))?.state === 'running') {
+				await runtime.stop(composeFile, updated.runtime.projectName, 30);
+				await runtime.up(composeFile, updated.runtime.projectName);
+				restarted = true;
+			}
+		} catch (err) {
+			return fail(500, { message: err instanceof Error ? err.message : 'Failed to apply memory allocation' });
+		}
+
+		writeAuditEvent(getDatabaseSync(root), 'shard.memory.updated', updated.slug, {
+			shardId: updated.id,
+			memoryMb: result.value
+		});
+		return { success: true, memoryMb: result.value, restarted };
 	},
 
 	update: async ({ params, request }) => {

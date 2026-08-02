@@ -7,7 +7,7 @@ import { hashSessionToken, authenticateLogin } from '$lib/server/use-cases/auth/
 import { WorldweaverError } from '$lib/server/core/errors';
 
 export const actions = {
-	default: async ({ request, getClientAddress, cookies }) => {
+	default: async ({ request, getClientAddress, cookies, url }) => {
 		const data = await request.formData();
 		const username = data.get('username') as string;
 		const password = data.get('password') as string;
@@ -43,6 +43,7 @@ export const actions = {
 			cookies.set('session', result.sessionToken, {
 				path: '/',
 				httpOnly: true,
+				secure: url.protocol === 'https:',
 				sameSite: 'strict',
 				maxAge: 30 * 24 * 60 * 60
 			});

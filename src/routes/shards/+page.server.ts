@@ -2,7 +2,9 @@ import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
 import { scanManifests, type ManifestScanEntry } from '$lib/server/adapters/filesystem/manifest-repo';
 import { resolveRoot } from '$lib/server/adapters/filesystem/root';
 import { DockerCliRuntime } from '$lib/server/adapters/runtime/docker-cli';
-import { reconcileShards } from '$lib/server/use-cases/shards/reconcile';
+import { reconcileShards, removeAbandonedTmpDir, removeOrphanedContainer } from '$lib/server/use-cases/shards/reconcile';
+import { fail } from '@sveltejs/kit';
+import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
 
 export interface ShardListItem {
 	id: string;
@@ -12,6 +14,35 @@ export interface ShardListItem {
 	createdAt: string;
 	port: number;
 }
+
+export const actions = {
+	removeContainer: async ({ request }) => {
+		const data = await request.formData();
+		const containerName = String(data.get('containerName') ?? '');
+		const root = resolveRoot();
+		try {
+			const db = getDatabaseSync(root);
+			await removeOrphanedContainer(root, db, new DockerCliRuntime(), containerName);
+			writeAuditEvent(db, 'reconcile.container_removed', containerName, {});
+			return { success: true };
+		} catch (err) {
+			return fail(409, { message: err instanceof Error ? err.message : 'Container removal failed' });
+		}
+	},
+	removeTmpDir: async ({ request }) => {
+		const data = await request.formData();
+		const directoryName = String(data.get('directoryName') ?? '');
+		const root = resolveRoot();
+		try {
+			const db = getDatabaseSync(root);
+			removeAbandonedTmpDir(root, db, directoryName);
+			writeAuditEvent(db, 'reconcile.tmp_removed', directoryName, {});
+			return { success: true };
+		} catch (err) {
+			return fail(409, { message: err instanceof Error ? err.message : 'Temporary directory removal failed' });
+		}
+	}
+};
 
 export async function load() {
 	const root = resolveRoot();

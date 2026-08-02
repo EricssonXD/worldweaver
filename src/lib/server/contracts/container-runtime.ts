@@ -20,4 +20,5 @@ export interface ContainerRuntime {
 	updateRestartPolicy(containerName: string, autoRestart: boolean): Promise<void>;
 	currentStats(containerName: string): Promise<CurrentStats | null>;
 	listManaged(): Promise<ContainerObservation[]>;
+	removeContainer(containerName: string): Promise<void>;
 }

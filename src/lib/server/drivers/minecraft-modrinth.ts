@@ -8,13 +8,14 @@ import type { ShardManifestV1 } from '$lib/server/core/shard';
 import type { ShardDeploymentSpec, ShardSecrets } from '$lib/server/core/deployment';
 import { WorldweaverError } from '$lib/server/core/errors';
 import { isPtyTerminalEnabled } from '$lib/server/terminal/config';
-import { MINECRAFT_IMAGE } from './minecraft-shared';
+import { MINECRAFT_IMAGE, minecraftMemoryEnvironment } from './minecraft-shared';
 import {
 	validateSlug,
 	validateDisplayName,
 	validateMemoryMb,
 	validateCpuLimit,
-	validatePort
+	validatePort,
+	defaultMemoryMb
 } from '$lib/server/core/policies/validation';
 
 // ── Types ──────────────────────────────────────────────────────────────
@@ -63,7 +64,7 @@ function parseModrinthInput(raw: unknown): ModrinthCreateInput {
 		throw new WorldweaverError('VALIDATION_FAILED', 'Minecraft version is required');
 	}
 
-	const memoryResult = validateMemoryMb(data.memoryMb ?? 1024);
+	const memoryResult = validateMemoryMb(data.memoryMb ?? defaultMemoryMb('minecraft.modrinth'));
 	if (!memoryResult.success) {
 		throw new WorldweaverError('VALIDATION_FAILED', memoryResult.issues.map(i => i.message).join('; '));
 	}
@@ -160,6 +161,7 @@ function createModrinthDeployment(
 		environment: {
 			EULA: 'TRUE',
 			TYPE: 'MODRINTH',
+			...minecraftMemoryEnvironment(manifest.runtime.resources.memoryMb),
 			MODRINTH_MODPACK: projectId,
 			// Exact version pin — the image resolves no newer version on restart.
 			// No MODRINTH_LOADER: with a pinned version ID the image ignores it and

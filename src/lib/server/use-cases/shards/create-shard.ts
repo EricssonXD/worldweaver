@@ -23,6 +23,10 @@ export interface CreateShardFormInput {
 	whitelistEnabled?: boolean;
 	modpackProjectId?: string;
 	modpackVersionId?: string;
+	curseforgeSlug?: string;
+	curseforgeFileId?: string;
+	ftbModpackId?: string;
+	ftbVersionId?: string;
 }
 
 /**

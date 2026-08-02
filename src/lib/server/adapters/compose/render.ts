@@ -46,7 +46,6 @@ services:
 ${ports}
     labels:
 ${labels}
-    mem_limit: ${spec.resources.memoryMb}m
     cpus: ${spec.resources.cpuLimit}
     pids_limit: ${spec.resources.pidsLimit}
     stop_grace_period: ${spec.stopGracePeriodSeconds}s

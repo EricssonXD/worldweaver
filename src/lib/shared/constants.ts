@@ -7,6 +7,8 @@ export const PORT_RANGE_DEFAULT_MAX = 26000;
 
 export const MEMORY_MB_MIN = 256;
 export const MEMORY_MB_MAX = 65536;
+export const DEFAULT_MEMORY_MB = 4096;
+export const DEFAULT_MODDED_MEMORY_MB = 8192;
 export const CPU_LIMIT_MIN = 1;
 export const CPU_LIMIT_MAX = 64;
 export const PIDS_LIMIT_DEFAULT = 512;

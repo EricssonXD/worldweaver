@@ -52,7 +52,11 @@
 				{#each reconcile.shards.orphaned as orphan}
 					<div>
 						<p class="font-medium">Orphaned container <code>{orphan.containerName}</code></p>
-						<p class="text-muted-foreground">No shard manifest matches this container{orphan.shardId ? ` (label shard-id ${orphan.shardId})` : ''}. Stop and remove it manually (<code>docker rm</code>) or restore its workspace.</p>
+						<p class="text-muted-foreground">No shard manifest matches this container{orphan.shardId ? ` (label shard-id ${orphan.shardId})` : ''}.</p>
+						<form method="POST" action="?/removeContainer" onsubmit={(event) => { if (!confirm(`Force-remove ${orphan.containerName}?`)) event.preventDefault(); }} class="mt-2">
+							<input type="hidden" name="containerName" value={orphan.containerName} />
+							<Button type="submit" variant="destructive" size="sm">Stop and remove container</Button>
+						</form>
 					</div>
 				{/each}
 				{#each reconcile.invalidManifests as invalid}
@@ -64,7 +68,11 @@
 				{#each reconcile.abandonedTmpDirs as tmpDir}
 					<div>
 						<p class="font-medium">Abandoned tmp directory <code>{tmpDir}</code></p>
-						<p class="text-muted-foreground">Belongs to no active operation. Safe to delete when no operation is running.</p>
+						<p class="text-muted-foreground">Belongs to no active operation.</p>
+						<form method="POST" action="?/removeTmpDir" onsubmit={(event) => { if (!confirm(`Delete ${tmpDir}?`)) event.preventDefault(); }} class="mt-2">
+							<input type="hidden" name="directoryName" value={tmpDir.split('/').pop()} />
+							<Button type="submit" variant="destructive" size="sm">Delete tmp directory</Button>
+						</form>
 					</div>
 				{/each}
 			</Card.Content>

@@ -116,7 +116,7 @@ describe('renderCompose', () => {
 		expect(yaml).toContain('worldweaver.shard-id: "abc-123"');
 		expect(yaml).toContain('worldweaver.shard-type: "minecraft.paper"');
 		expect(yaml).toContain('worldweaver.shard-slug: "my-world"');
-		expect(yaml).toContain('mem_limit: 2048m');
+		expect(yaml).not.toContain('mem_limit:');
 		expect(yaml).toContain('cpus: 2');
 		expect(yaml).toContain('pids_limit: 512');
 		expect(yaml).toContain('stop_grace_period: 30s');

@@ -13,6 +13,7 @@ import {
 	makeUpdateRestartArgs,
 	makeStatsArgs,
 	makeListManagedArgs,
+	makeRemoveContainerArgs,
 	parseInspectOutput,
 	parseStatsOutput,
 	parseContainerListOutput
@@ -129,6 +130,12 @@ describe('Docker CLI argument construction', () => {
 				'--format', '{{json .}}',
 				'ww-abc-123'
 			]);
+		});
+	});
+
+	describe('makeRemoveContainerArgs', () => {
+		it('force-stops and removes exactly one container', () => {
+			expect(makeRemoveContainerArgs('ww-orphan')).toEqual(['rm', '--force', 'ww-orphan']);
 		});
 	});
 

@@ -1,10 +1,11 @@
 import type { Database } from 'bun:sqlite';
-import { readdirSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { readdirSync, existsSync, lstatSync, rmSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import type { ContainerRuntime } from '$lib/server/contracts/container-runtime';
 import { scanManifests, type InvalidManifestEntry } from '$lib/server/adapters/filesystem/manifest-repo';
-import { getOperation } from '$lib/server/adapters/persistence/operation-store';
+import { getOperation, hasRunningOperation } from '$lib/server/adapters/persistence/operation-store';
 import { correlate, type ShardReconciliation } from '$lib/server/core/reconcile';
+import { assertInside } from '$lib/server/adapters/filesystem/path-guard';
 
 export interface ReconciliationReport {
 	shards: ShardReconciliation;
@@ -27,6 +28,36 @@ function findAbandonedTmpDirs(root: string, db: Database): string[] {
 		}
 	}
 	return abandoned;
+}
+
+/** Remove a container only if a fresh scan still classifies it as orphaned. */
+export async function removeOrphanedContainer(
+	root: string,
+	db: Database,
+	runtime: ContainerRuntime,
+	containerName: string
+): Promise<void> {
+	const report = await reconcileShards(root, db, runtime);
+	if (!report.shards.orphaned.some((entry) => entry.containerName === containerName)) {
+		throw new Error('Container is no longer an orphaned Worldweaver container');
+	}
+	await runtime.removeContainer(containerName);
+}
+
+/** Delete one abandoned operation workspace after rechecking operation state. */
+export function removeAbandonedTmpDir(root: string, db: Database, directoryName: string): void {
+	if (hasRunningOperation(db)) throw new Error('Cannot clean up while an operation is running');
+	if (basename(directoryName) !== directoryName || !/^[0-9a-f-]{36}$/i.test(directoryName)) {
+		throw new Error('Invalid temporary directory');
+	}
+
+	const tmpRoot = join(root, 'tmp');
+	const path = assertInside(tmpRoot, join(tmpRoot, directoryName));
+	const operation = getOperation(db, directoryName);
+	if (!existsSync(path) || !lstatSync(path).isDirectory() || operation?.status === 'running' || operation?.status === 'queued') {
+		throw new Error('Temporary directory is not abandoned');
+	}
+	rmSync(path, { recursive: true, force: true });
 }
 
 /**

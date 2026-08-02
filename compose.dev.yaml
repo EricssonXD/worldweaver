@@ -84,7 +84,7 @@ services:
       WORLDWEAVER_GID: "${WORLDWEAVER_GID:-1000}"
 
     ports:
-      - "${WORLDWEAVER_BIND:-127.0.0.1}:25555:5173"
+      - "${WORLDWEAVER_BIND:-0.0.0.0}:25555:5173"
 
     volumes:
       - .:/app

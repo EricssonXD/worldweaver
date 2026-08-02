@@ -5,6 +5,8 @@ import {
 	DISPLAY_NAME_MAX,
 	MEMORY_MB_MIN,
 	MEMORY_MB_MAX,
+	DEFAULT_MEMORY_MB,
+	DEFAULT_MODDED_MEMORY_MB,
 	CPU_LIMIT_MIN,
 	CPU_LIMIT_MAX,
 	PIDS_LIMIT_DEFAULT,
@@ -17,8 +19,16 @@ const VALID_DRIVERS: DriverId[] = [
 	'minecraft.paper',
 	'minecraft.vanilla',
 	'minecraft.modrinth',
+	'minecraft.curseforge',
+	'minecraft.ftb',
 	'corekeeper'
 ];
+
+export function defaultMemoryMb(driver: unknown): number {
+	return ['minecraft.modrinth', 'minecraft.curseforge', 'minecraft.ftb'].includes(String(driver))
+		? DEFAULT_MODDED_MEMORY_MB
+		: DEFAULT_MEMORY_MB;
+}
 
 export interface ValidationIssue {
 	field: string;

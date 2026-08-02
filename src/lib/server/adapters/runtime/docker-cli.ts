@@ -59,6 +59,10 @@ export function makeListManagedArgs(): string[] {
 	return ['ps', '-a', '--filter', 'label=worldweaver.managed=true', '--format', '{{json .}}'];
 }
 
+export function makeRemoveContainerArgs(containerName: string): string[] {
+	return ['rm', '--force', containerName];
+}
+
 // ── Output parsers (exported for testing) ─────────────────────────────
 
 const VALID_DOCKER_STATES = new Set<string>(['created', 'running', 'stopped', 'exited', 'paused']);
@@ -350,6 +354,22 @@ export class DockerCliRuntime implements ContainerRuntime {
 				'DOCKER_COMMAND_FAILED',
 				`Docker restart policy update failed: ${result.stderr || result.stdout}`,
 				{ containerName, autoRestart, exitCode: result.exitCode }
+			);
+		}
+	}
+
+	async removeContainer(containerName: string): Promise<void> {
+		const result = await runProcess({
+			executable: this.dockerExecutable,
+			args: makeRemoveContainerArgs(containerName),
+			timeoutMs: 30_000
+		});
+
+		if (result.exitCode !== 0) {
+			throw new WorldweaverError(
+				'DOCKER_COMMAND_FAILED',
+				`Docker container removal failed: ${result.stderr || result.stdout}`,
+				{ containerName, exitCode: result.exitCode }
 			);
 		}
 	}

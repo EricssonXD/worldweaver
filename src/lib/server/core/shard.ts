@@ -4,6 +4,8 @@ export type DriverId =
 	| 'minecraft.paper'
 	| 'minecraft.vanilla'
 	| 'minecraft.modrinth'
+	| 'minecraft.curseforge'
+	| 'minecraft.ftb'
 	| 'corekeeper';
 
 export type Protocol = 'tcp' | 'udp';
@@ -68,6 +70,8 @@ export function shardFamily(driver: DriverId): string {
 		case 'minecraft.paper':
 		case 'minecraft.vanilla':
 		case 'minecraft.modrinth':
+		case 'minecraft.curseforge':
+		case 'minecraft.ftb':
 			return 'minecraft';
 		case 'corekeeper':
 			return 'corekeeper';

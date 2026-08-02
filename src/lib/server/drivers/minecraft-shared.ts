@@ -13,7 +13,8 @@ import {
 	validateDisplayName,
 	validateMemoryMb,
 	validateCpuLimit,
-	validatePort
+	validatePort,
+	defaultMemoryMb
 } from '$lib/server/core/policies/validation';
 
 // ── Shared create input for Minecraft variants ─────────────────────────
@@ -29,19 +30,23 @@ export interface MinecraftCreateInput {
 	whitelistEnabled: boolean;
 }
 
+export function minecraftMemoryEnvironment(memoryMb: number): Record<string, string> {
+	return { INIT_MEMORY: `${memoryMb}M`, MAX_MEMORY: `${memoryMb}M` };
+}
+
 export interface MinecraftDriverConfig {
 	id: DriverId;
 	displayName: string;
 	description: string;
 	/** The `TYPE` environment value consumed by the itzg/minecraft-server image. */
-	serverType: 'PAPER' | 'VANILLA';
+	serverType: 'PAPER' | 'VANILLA' | 'AUTO_CURSEFORGE' | 'FTBA';
 }
 
 const MINECRAFT_IMAGE = 'itzg/minecraft-server:latest';
 export { MINECRAFT_IMAGE };
 const GAME_PORT = 25565;
 
-function parseMinecraftCreateInput(raw: unknown): MinecraftCreateInput {
+function parseMinecraftCreateInput(raw: unknown, driver: DriverId): MinecraftCreateInput {
 	if (typeof raw !== 'object' || raw === null) {
 		throw new WorldweaverError('VALIDATION_FAILED', 'Input must be a non-null object');
 	}
@@ -62,7 +67,7 @@ function parseMinecraftCreateInput(raw: unknown): MinecraftCreateInput {
 		throw new WorldweaverError('VALIDATION_FAILED', 'Minecraft version is required');
 	}
 
-	const memoryResult = validateMemoryMb(data.memoryMb ?? 1024);
+	const memoryResult = validateMemoryMb(data.memoryMb ?? defaultMemoryMb(driver));
 	if (!memoryResult.success) {
 		throw new WorldweaverError('VALIDATION_FAILED', memoryResult.issues.map(i => i.message).join('; '));
 	}
@@ -149,6 +154,7 @@ function createMinecraftDeployment(
 		environment: {
 			EULA: 'TRUE',
 			TYPE: config.serverType,
+			...minecraftMemoryEnvironment(manifest.runtime.resources.memoryMb),
 			VERSION: mcVersion,
 			ENABLE_RCON: isPtyTerminalEnabled() ? 'false' : 'true',
 			...(isPtyTerminalEnabled()
@@ -191,7 +197,7 @@ export function createMinecraftDriver(config: MinecraftDriverConfig): ServerDriv
 		displayName: config.displayName,
 		description: config.description,
 
-		parseCreateInput: parseMinecraftCreateInput,
+		parseCreateInput: raw => parseMinecraftCreateInput(raw, config.id),
 		createManifest: (input, context) => createMinecraftManifest(config, input, context),
 		createDeployment: (manifest, secrets) => createMinecraftDeployment(config, manifest, secrets),
 

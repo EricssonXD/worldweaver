@@ -80,7 +80,7 @@ describe('PaperDriver.parseCreateInput', () => {
 			slug: 'test',
 			minecraftVersion: '1.21'
 		});
-		expect(input.memoryMb).toBe(1024);
+		expect(input.memoryMb).toBe(4096);
 		expect(input.cpuLimit).toBe(2);
 		expect(input.port).toBe(0);
 		expect(input.onlineMode).toBe(true);
@@ -185,6 +185,9 @@ describe('PaperDriver.createDeployment', () => {
 		expect(spec.containerDataPath).toBe('/data');
 		expect(spec.environment.EULA).toBe('TRUE');
 		expect(spec.environment.TYPE).toBe('PAPER');
+		expect(spec.environment.INIT_MEMORY).toBe('4096M');
+		expect(spec.environment.MAX_MEMORY).toBe('4096M');
+		expect(spec.environment.MEMORY).toBeUndefined();
 		expect(spec.environment.VERSION).toBe('1.21.1');
 		expect(spec.environment.ENABLE_RCON).toBe('true');
 		expect(spec.environment.RCON_PASSWORD).toBe('test-rcon-pw');

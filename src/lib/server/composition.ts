@@ -2,6 +2,7 @@ import { DriverRegistry } from './drivers/registry';
 import { PaperDriver } from './drivers/minecraft-paper';
 import { VanillaDriver } from './drivers/minecraft-vanilla';
 import { ModrinthDriver } from './drivers/minecraft-modrinth';
+import { CurseForgeDriver, FtbDriver } from './drivers/minecraft-mod-platform';
 import { DockerCliRuntime } from './adapters/runtime/docker-cli';
 import { createOperationWorker, type OperationWorker } from './operations/worker';
 import { createCreateShardHandler } from './operations/handlers/create-shard';
@@ -30,6 +31,8 @@ export function createAppServices(db: Database, root: string): AppServices {
 	driverRegistry.register(PaperDriver);
 	driverRegistry.register(VanillaDriver);
 	driverRegistry.register(ModrinthDriver);
+	driverRegistry.register(CurseForgeDriver);
+	driverRegistry.register(FtbDriver);
 
 	const runtime = new DockerCliRuntime();
 	const catalog = new ModrinthCatalog();

@@ -9,6 +9,9 @@
 	let { data, form } = $props();
 	let driver = $state(untrack(() => data.drivers[0]?.id ?? 'minecraft.paper'));
 	let isModrinth = $derived(driver === 'minecraft.modrinth');
+	let isCurseForge = $derived(driver === 'minecraft.curseforge');
+	let isFtb = $derived(driver === 'minecraft.ftb');
+	let defaultMemoryMb = $derived(isModrinth || isCurseForge || isFtb ? 8192 : 4096);
 
 	// Minecraft versions for Paper/Vanilla (select, not free text)
 	let gameVersions = $state<string[]>(['LATEST']);
@@ -128,7 +131,26 @@
 					</select>
 				</Field.Field>
 
-				{#if isModrinth}
+				{#if isCurseForge}
+					<Field.Field>
+						<Field.FieldLabel for="curseforgeSlug">CurseForge Modpack Slug</Field.FieldLabel>
+						<Input id="curseforgeSlug" name="curseforgeSlug" required placeholder="all-the-mods-8" />
+						<Field.FieldDescription>Set CF_API_KEY in Worldweaver's environment when the image requires your own key.</Field.FieldDescription>
+					</Field.Field>
+					<Field.Field>
+						<Field.FieldLabel for="curseforgeFileId">File ID (optional)</Field.FieldLabel>
+						<Input id="curseforgeFileId" name="curseforgeFileId" placeholder="Latest version if empty" />
+					</Field.Field>
+				{:else if isFtb}
+					<Field.Field>
+						<Field.FieldLabel for="ftbModpackId">FTB Modpack ID</Field.FieldLabel>
+						<Input id="ftbModpackId" name="ftbModpackId" required placeholder="31" />
+					</Field.Field>
+					<Field.Field>
+						<Field.FieldLabel for="ftbVersionId">FTB Version ID (optional)</Field.FieldLabel>
+						<Input id="ftbVersionId" name="ftbVersionId" placeholder="Latest version if empty" />
+					</Field.Field>
+				{:else if isModrinth}
 					<Field.Field>
 						<Field.FieldLabel for="searchQuery">Search Modrinth Modpack</Field.FieldLabel>
 						<div class="flex gap-2">
@@ -218,7 +240,7 @@
 						<Field.FieldDescription>Lowercase letters, numbers, and hyphens</Field.FieldDescription>
 					</Field.Field>
 
-				{#if !isModrinth}
+				{#if !isModrinth && !isCurseForge && !isFtb}
 					<Field.Field>
 						<Field.FieldLabel for="minecraftVersion">Minecraft Version</Field.FieldLabel>
 						<select
@@ -243,7 +265,8 @@
 				<Field.FieldGroup class="gap-4">
 					<Field.Field>
 						<Field.FieldLabel for="memoryMb">Memory (MB)</Field.FieldLabel>
-						<Input id="memoryMb" name="memoryMb" type="number" value="2048" min="256" max="65536" />
+						<Field.FieldDescription>{defaultMemoryMb / 1024} GB default; adjust as needed.</Field.FieldDescription>
+						<Input id="memoryMb" name="memoryMb" type="number" value={defaultMemoryMb} min="256" max="65536" />
 					</Field.Field>
 
 					<Field.Field>

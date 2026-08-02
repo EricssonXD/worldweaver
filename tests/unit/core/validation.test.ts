@@ -4,6 +4,7 @@ import {
 	validateDisplayName,
 	validateDriver,
 	validateMemoryMb,
+	defaultMemoryMb,
 	validateCpuLimit,
 	validatePort,
 	validatePortMapping,
@@ -82,6 +83,16 @@ describe('validateDriver', () => {
 
 	it('rejects non-string', () => {
 		expect(validateDriver(null).success).toBe(false);
+	});
+});
+
+describe('defaultMemoryMb', () => {
+	it('uses 8 GB for modded packs and 4 GB otherwise', () => {
+		expect(defaultMemoryMb('minecraft.modrinth')).toBe(8192);
+		expect(defaultMemoryMb('minecraft.curseforge')).toBe(8192);
+		expect(defaultMemoryMb('minecraft.ftb')).toBe(8192);
+		expect(defaultMemoryMb('minecraft.paper')).toBe(4096);
+		expect(defaultMemoryMb('corekeeper')).toBe(4096);
 	});
 });
 

@@ -42,6 +42,7 @@ export default defineConfig({
 		exposeWebsocketHook()
 	],
 	server: {
+		host: '0.0.0.0',
 		watch: {
 			// Ignore SvelteKit output and build artifacts to prevent rebuild loops
 			ignored: ['**/.svelte-kit/**', '**/build/**']

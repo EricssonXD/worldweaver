@@ -27,6 +27,10 @@ export const actions = {
 		const whitelistEnabled = data.get('whitelistEnabled') === 'on';
 		const modpackProjectId = data.get('modpackProjectId') as string | null;
 		const modpackVersionId = data.get('modpackVersionId') as string | null;
+		const curseforgeSlug = data.get('curseforgeSlug') as string | null;
+		const curseforgeFileId = data.get('curseforgeFileId') as string | null;
+		const ftbModpackId = data.get('ftbModpackId') as string | null;
+		const ftbVersionId = data.get('ftbVersionId') as string | null;
 
 		if (!driver || !displayName || !slug) {
 			return fail(400, { message: 'Driver, display name, and slug are required' });
@@ -73,7 +77,11 @@ export const actions = {
 					onlineMode,
 					whitelistEnabled,
 					modpackProjectId: modpackProjectId ?? undefined,
-					modpackVersionId: modpackVersionId ?? undefined
+					modpackVersionId: modpackVersionId ?? undefined,
+					curseforgeSlug: curseforgeSlug ?? undefined,
+					curseforgeFileId: curseforgeFileId ?? undefined,
+					ftbModpackId: ftbModpackId ?? undefined,
+					ftbVersionId: ftbVersionId ?? undefined
 				}
 			});
 

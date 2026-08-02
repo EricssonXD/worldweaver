@@ -20,9 +20,10 @@
 	let terminalTransport = $derived(data.terminalTransport);
 	// $state(data.x) trips state_referenced_locally; these are intentional one-time
 	// snapshots (mutated later by events/status stream), so wrap the reads in an IIFE.
-	let runtimeState = $state((() => data.runtimeState)());
-	let autoRestart = $state((() => data.shard.autoRestart)());
-	let mods = $state((() => data.mods)());
+	let runtimeState = $state((() => data?.runtimeState ?? 'stopped')());
+	let autoRestart = $state((() => data?.shard?.autoRestart ?? false)());
+	let memoryMb = $state((() => data?.shard?.memoryMb ?? 4096)());
+	let mods = $state((() => data?.mods ?? [])());
 	let commandInput = $state('');
 	let commandHistory = $state<string[]>([]);
 	let historyIndex = $state(-1);
@@ -525,6 +526,23 @@
 				{/if}
 				<a href={`/shards/${shard.id}/files`}><Button type="button" variant="outline">Files</Button></a>
 			</div>
+		</Card.Content>
+	</Card.Root>
+
+	<Card.Root class="mb-6">
+		<Card.Header>
+			<Card.Title>Memory allocation</Card.Title>
+			<Card.Description>Changes apply immediately and restart the server if it is running.</Card.Description>
+		</Card.Header>
+		<Card.Content>
+			<form method="post" action="?/updateMemory" class="flex items-end gap-3">
+				<div class="flex-1">
+					<label for="memoryMb" class="text-sm font-medium mb-1 block">Memory (MB)</label>
+					<Input id="memoryMb" name="memoryMb" type="number" bind:value={memoryMb} min="256" max="65536" required />
+					<p class="text-xs text-muted-foreground mt-1">{(memoryMb / 1024).toFixed(1)} GB allocated</p>
+				</div>
+				<Button type="submit" variant="outline">Save memory</Button>
+			</form>
 		</Card.Content>
 	</Card.Root>
 
