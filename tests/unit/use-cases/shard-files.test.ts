@@ -1,8 +1,19 @@
 import { describe, it, expect, beforeAll, afterAll } from 'bun:test';
-import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { listShardDataDir, readShardDataFile, searchShardDataDir, renameShardDataEntry } from '../../../src/lib/server/use-cases/shards/files';
+import {
+	copyShardDataEntry,
+	createShardDataEntry,
+	deleteShardDataEntry,
+	listShardDataDir,
+	moveShardDataEntry,
+	readShardDataFile,
+	searchShardDataDir,
+	renameShardDataEntry,
+	uploadShardDataFile,
+	writeShardDataFile
+} from '../../../src/lib/server/use-cases/shards/files';
 import { WorldweaverError } from '../../../src/lib/server/core/errors';
 
 let dataDir: string;
@@ -118,6 +129,53 @@ describe('searchShardDataDir', () => {
 		const limited = searchShardDataDir(dataDir, 'a', { maxResults: 3 });
 		expect(limited.length).toBeLessThanOrEqual(3);
 		expect(() => searchShardDataDir(dataDir, 'a', { maxDepth: 0 })).not.toThrow();
+	});
+});
+
+describe('shard data mutations', () => {
+	let mutationDir: string;
+
+	beforeAll(() => {
+		mutationDir = mkdtempSync(join(tmpdir(), 'worldweaver-mutations-'));
+		mkdirSync(join(mutationDir, 'source-dir'));
+		writeFileSync(join(mutationDir, 'source.txt'), 'source');
+		writeFileSync(join(mutationDir, 'source-dir', 'nested.txt'), 'nested');
+	});
+
+	afterAll(() => rmSync(mutationDir, { recursive: true, force: true }));
+
+	it('creates files and directories', () => {
+		createShardDataEntry(mutationDir, 'new/note.txt');
+		createShardDataEntry(mutationDir, 'new/folder', true);
+		expect(existsSync(join(mutationDir, 'new/note.txt'))).toBe(true);
+		expect(existsSync(join(mutationDir, 'new/folder'))).toBe(true);
+	});
+
+	it('uploads binary files without overwriting existing entries', () => {
+		uploadShardDataFile(mutationDir, 'upload.bin', new Uint8Array([0, 255, 1]));
+		expect(readFileSync(join(mutationDir, 'upload.bin'))).toEqual(new Uint8Array([0, 255, 1]));
+		expect(() => uploadShardDataFile(mutationDir, 'upload.bin', new Uint8Array([2]))).toThrow(WorldweaverError);
+	});
+
+	it('writes, copies, moves, and deletes guarded entries', () => {
+		writeShardDataFile(mutationDir, 'source.txt', 'updated');
+		copyShardDataEntry(mutationDir, 'source.txt', 'copy.txt');
+		moveShardDataEntry(mutationDir, 'copy.txt', 'moved/copy.txt');
+		deleteShardDataEntry(mutationDir, 'moved');
+		expect(existsSync(join(mutationDir, 'moved'))).toBe(false);
+		expect(readFileSync(join(mutationDir, 'source.txt'), 'utf8')).toBe('updated');
+	});
+
+	it('copies directories recursively', () => {
+		copyShardDataEntry(mutationDir, 'source-dir', 'copy-dir');
+		expect(readFileSync(join(mutationDir, 'copy-dir', 'nested.txt'), 'utf8')).toBe('nested');
+	});
+
+	it('rejects conflicts, missing entries, and traversal', () => {
+		expect(() => createShardDataEntry(mutationDir, 'source.txt')).toThrow(WorldweaverError);
+		expect(() => copyShardDataEntry(mutationDir, 'missing', 'copy')).toThrow(WorldweaverError);
+		expect(() => deleteShardDataEntry(mutationDir, '../outside')).toThrow(WorldweaverError);
+		expect(() => writeShardDataFile(mutationDir, 'source-dir', 'nope')).toThrow(WorldweaverError);
 	});
 });
 

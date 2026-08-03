@@ -244,6 +244,29 @@ describe('smoke tests', () => {
 		expect(shardHtml).toContain('action="?/start"');
 		expect(shardHtml).toContain('aria-label="Server terminal"');
 		expect(shardHtml).toContain('placeholder="Type a command..."');
+		expect(shardHtml).toContain(`href="/shards/${shardId}/backups"`);
+		expect(shardHtml).toContain(`href="/shards/${shardId}/settings"`);
+		expect(shardHtml).toContain('aria-label="Shard navigation"');
+
+		const backupsPage = await fetch(`${baseUrl}/shards/${shardId}/backups`, {
+			headers: { Cookie: `session=${session}` }
+		});
+		expect(backupsPage.status).toBe(200);
+		expect(await backupsPage.text()).toContain('Available backups');
+
+		const settingsPage = await fetch(`${baseUrl}/shards/${shardId}/settings`, {
+			headers: { Cookie: `session=${session}` }
+		});
+		expect(settingsPage.status).toBe(200);
+		expect(await settingsPage.text()).toContain('Danger zone');
+
+		const restartPolicy = await fetch(`${baseUrl}/shards/${shardId}?/setAutoRestart`, {
+			method: 'POST',
+			headers,
+			body: new URLSearchParams(),
+			redirect: 'manual'
+		});
+		expect(restartPolicy.status).toBe(200);
 
 		const start = await fetch(`${baseUrl}/shards/${shardId}?/start`, {
 			method: 'POST',

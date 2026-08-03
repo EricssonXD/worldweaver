@@ -195,7 +195,7 @@ describe('mod toggles', () => {
 		expect(session).toBeTruthy();
 
 		shardId = (readManifest().id as string);
-		const page = await fetch(`${baseUrl}/shards/${shardId}`, {
+		const page = await fetch(`${baseUrl}/shards/${shardId}/settings`, {
 			headers: { Cookie: `session=${session}` }
 		});
 		expect(page.status).toBe(200);

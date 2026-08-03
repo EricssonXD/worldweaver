@@ -1,0 +1,28 @@
+import { json } from '@sveltejs/kit';
+import { resolveRoot } from '$lib/server/adapters/filesystem/root';
+import { scanManifests } from '$lib/server/adapters/filesystem/manifest-repo';
+import { dataDirPath } from '$lib/server/core/shard';
+import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
+import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
+import { uploadShardDataFile } from '$lib/server/use-cases/shards/files';
+import { WorldweaverError } from '$lib/server/core/errors';
+
+export async function POST({ params, request }) {
+	const root = resolveRoot();
+	const entry = scanManifests(root).valid.find((item) => item.manifest.id === params.id);
+	if (!entry) return json({ message: 'Shard not found' }, { status: 404 });
+
+	const form = await request.formData();
+	const path = String(form.get('path') ?? '');
+	const file = form.get('file');
+	if (!(file instanceof File)) return json({ message: 'File is required' }, { status: 400 });
+
+	try {
+		uploadShardDataFile(dataDirPath(entry.shardRoot), path, new Uint8Array(await file.arrayBuffer()));
+		writeAuditEvent(getDatabaseSync(root), 'shard.file.upload', entry.manifest.slug, { shardId: entry.manifest.id, path });
+		return json({ success: true, path });
+	} catch (err) {
+		if (err instanceof WorldweaverError) return json({ message: err.message }, { status: 400 });
+		throw err;
+	}
+}

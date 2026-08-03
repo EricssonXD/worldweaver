@@ -1,0 +1,63 @@
+import { error } from '@sveltejs/kit';
+import { join } from 'node:path';
+import { readdirSync, statSync } from 'node:fs';
+import { resolveRoot } from '$lib/server/adapters/filesystem/root';
+import { scanManifests } from '$lib/server/adapters/filesystem/manifest-repo';
+
+export function load({ params }: { params: { id: string } }) {
+	const root = resolveRoot();
+	const entry = scanManifests(root).valid.find((candidate) => candidate.manifest.id === params.id);
+	if (!entry) error(404, 'Shard not found');
+
+	const manifest = entry.manifest;
+	let mods: { filename: string; disabled: boolean }[] = [];
+	if (manifest.driver === 'minecraft.modrinth') {
+		const disabledPaths = Array.isArray(manifest.game.disabledMods)
+			? (manifest.game.disabledMods as string[]).filter((path) => typeof path === 'string')
+			: [];
+		const seen = new Set<string>();
+		try {
+			for (const name of readdirSync(join(entry.shardRoot, 'data', 'mods'))) {
+				if (!name.endsWith('.jar')) continue;
+				if (!statSync(join(entry.shardRoot, 'data', 'mods', name)).isFile()) continue;
+				seen.add(name);
+				mods.push({ filename: name, disabled: false });
+			}
+		} catch {
+			// The mod directory is created when the pack is installed.
+		}
+		for (const path of disabledPaths) {
+			const filename = path.replace(/^mods\//, '');
+			if (!seen.has(filename)) mods.push({ filename, disabled: true });
+		}
+		mods.sort((a, b) => a.filename.localeCompare(b.filename));
+	}
+
+	return {
+		shard: {
+			id: manifest.id,
+			slug: manifest.slug,
+			displayName: manifest.displayName,
+			driver: manifest.driver,
+			port: manifest.runtime.ports[0]?.hostPort ?? 0,
+			memoryMb: manifest.runtime.resources.memoryMb,
+			autoRestart: manifest.runtime.autoRestart === true,
+			cpuLimit: manifest.runtime.resources.cpuLimit,
+			pidsLimit: manifest.runtime.resources.pidsLimit,
+			game: {
+				version: manifest.game.version as string | undefined,
+				onlineMode: manifest.game.onlineMode as boolean | undefined,
+				whitelistEnabled: manifest.game.whitelistEnabled as boolean | undefined
+			},
+			modrinth:
+				manifest.driver === 'minecraft.modrinth'
+					? {
+						projectId: manifest.game.modpackProjectId as string,
+						currentVersionId: manifest.game.modpackVersionId as string,
+						minecraftVersion: manifest.game.version as string
+					}
+					: null
+		},
+		mods
+	};
+}

@@ -4,6 +4,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Input } from '$lib/components/ui/input';
+	import ShardNavigation from '$lib/components/shard-navigation.svelte';
 	import { onMount } from 'svelte';
 	import { ChevronDown } from '@lucide/svelte';
 	import '@xterm/xterm/css/xterm.css';
@@ -15,15 +16,12 @@
 	let shard = $derived(data.shard);
 	let startup = $derived(data.startup);
 	let inconsistency = $derived(data.inconsistency);
-	let backups = $derived(data.backups);
 	let backupOp = $derived(data.backupOp);
 	let terminalTransport = $derived(data.terminalTransport);
+	let stats = $derived(data.stats);
 	// $state(data.x) trips state_referenced_locally; these are intentional one-time
 	// snapshots (mutated later by events/status stream), so wrap the reads in an IIFE.
 	let runtimeState = $state((() => data?.runtimeState ?? 'stopped')());
-	let autoRestart = $state((() => data?.shard?.autoRestart ?? false)());
-	let memoryMb = $state((() => data?.shard?.memoryMb ?? 4096)());
-	let mods = $state((() => data?.mods ?? [])());
 	let commandInput = $state('');
 	let commandHistory = $state<string[]>([]);
 	let historyIndex = $state(-1);
@@ -45,27 +43,6 @@
 	let statusWasStopped = false;
 	let pullProgress = $state<string[]>([]);
 	let pullError = $state<string | null>(null);
-	let updateVersions = $state<{ versionId: string; versionNumber: string; releaseDate: string; gameVersions: string[]; loader: string | null }[]>([]);
-	let updateError = $state<string | null>(null);
-
-	async function loadUpdateVersions() {
-		if (!shard.modrinth) return;
-		updateError = null;
-		try {
-			const res = await fetch(
-				`/shards/new/modrinth/versions?project=${encodeURIComponent(shard.modrinth.projectId)}`
-			);
-			const body = await res.json();
-			if (!res.ok) {
-				updateError = body.message ?? 'Could not load versions';
-			} else {
-				// Exclude the currently installed version from the update list.
-				updateVersions = body.filter((v: { versionId: string }) => v.versionId !== shard.modrinth?.currentVersionId);
-			}
-		} catch {
-			updateError = 'Could not load versions — catalog unreachable';
-		}
-	}
 
 	function writeTerminal(text: string) {
 		if (!terminal || !text) return;
@@ -376,8 +353,6 @@
 		});
 
 
-		if (shard.modrinth) void loadUpdateVersions();
-
 		return () => {
 			disposed = true;
 			resizeObserver?.disconnect();
@@ -412,22 +387,7 @@
 				if (action.runtimeState === 'starting' || action.runtimeState === 'running' || action.runtimeState === 'stopped') {
 					runtimeState = action.runtimeState;
 				}
-				if (typeof action.autoRestart === 'boolean') autoRestart = action.autoRestart;
 				if (action.terminalReconnect && terminalTransport === 'pty') disconnectPty();
-			} else if (result.type === 'failure') {
-				writeTerminal(`\r\n[ERROR] ${(result.data as { message?: string })?.message ?? 'Action failed'}`);
-			}
-			await update({ reset: false, invalidateAll: false });
-		};
-	};
-	const submitToggleMod: ActionSubmit = () => {
-		return async ({ result, update }) => {
-			if (result.type === 'success') {
-				const action = result.data as { filename?: string; disabled?: boolean; restarted?: boolean };
-				if (action.filename && typeof action.disabled === 'boolean') {
-					mods = mods.map((m) => (m.filename === action.filename ? { ...m, disabled: action.disabled! } : m));
-				}
-				if (action.restarted) runtimeState = 'running';
 			} else if (result.type === 'failure') {
 				writeTerminal(`\r\n[ERROR] ${(result.data as { message?: string })?.message ?? 'Action failed'}`);
 			}
@@ -436,8 +396,10 @@
 	};
 </script>
 
-<div class="p-6 max-w-5xl mx-auto">
-	<a href="/shards" class="text-sm text-muted-foreground hover:underline mb-4 inline-block">&larr; Back to Shards</a>
+<div class="mx-auto max-w-6xl p-4 sm:p-6">
+	<ShardNavigation shardId={shard.id} />
+
+	<a href="/shards" class="mb-4 inline-block text-sm text-muted-foreground hover:underline">&larr; Back to Shards</a>
 
 	{#if inconsistency}
 		<Card.Root class="mb-4 border-destructive">
@@ -485,20 +447,16 @@
 
 	<Card.Root class="mb-6 overflow-visible">
 		<Card.Header>
-			<div class="flex items-center justify-between">
+			<div class="flex flex-wrap items-start justify-between gap-3">
 				<div>
-					<Card.Title>{shard.displayName}</Card.Title>
-					<Card.Description>{shard.driver} &middot; Port {shard.port}</Card.Description>
+					<h1 class="text-xl font-semibold sm:text-2xl">{shard.displayName}</h1>
+					<p class="text-sm text-muted-foreground">{shard.driver} &middot; Port {shard.port}</p>
 				</div>
 				<Badge variant={runtimeState === 'running' ? 'default' : 'secondary'}>{runtimeState}</Badge>
 			</div>
 		</Card.Header>
 		<Card.Content>
-			<form method="post" action="?/setAutoRestart" use:enhance={submitAction} class="mb-4 flex items-center gap-2 text-sm">
-				<input id="auto-restart" name="autoRestart" type="checkbox" checked={autoRestart} onchange={(event) => event.currentTarget.form?.requestSubmit()} />
-				<label for="auto-restart">Auto-restart server</label>
-			</form>
-			<div class="flex gap-2">
+			<div class="flex flex-wrap gap-2">
 				{#if runtimeState === 'starting'}
 					<form method="post" action="?/cancel" use:enhance={submitAction}><Button type="submit" variant="destructive">Force Quit</Button></form>
 				{:else}
@@ -529,86 +487,34 @@
 		</Card.Content>
 	</Card.Root>
 
-	<Card.Root class="mb-6">
-		<Card.Header>
-			<Card.Title>Memory allocation</Card.Title>
-			<Card.Description>Changes apply immediately and restart the server if it is running.</Card.Description>
-		</Card.Header>
-		<Card.Content>
-			<form method="post" action="?/updateMemory" class="flex items-end gap-3">
-				<div class="flex-1">
-					<label for="memoryMb" class="text-sm font-medium mb-1 block">Memory (MB)</label>
-					<Input id="memoryMb" name="memoryMb" type="number" bind:value={memoryMb} min="256" max="65536" required />
-					<p class="text-xs text-muted-foreground mt-1">{(memoryMb / 1024).toFixed(1)} GB allocated</p>
-				</div>
-				<Button type="submit" variant="outline">Save memory</Button>
-			</form>
-		</Card.Content>
-	</Card.Root>
-
-	<Card.Root class="mb-6">
-		<Card.Header>
-			<div class="flex items-center justify-between gap-4">
-				<div>
-					<Card.Title>Backups</Card.Title>
-					<Card.Description>Verifiable local archives of the shard data directory</Card.Description>
-				</div>
-				<form method="post" action="?/backup" use:enhance={submitAction}>
-					<Button type="submit" variant="outline" disabled={runtimeState === 'starting' || backupOp !== null}>
-						{backupOp?.kind === 'RESTORE' ? 'Restoring…' : 'Create Backup'}
-					</Button>
-				</form>
+	<section aria-labelledby="health-heading" class="mb-6">
+		<h2 id="health-heading" class="sr-only">Shard health</h2>
+		<div class="grid gap-3 sm:grid-cols-3">
+			<div class="rounded-2xl border bg-muted/20 p-4">
+				<p class="text-xs uppercase tracking-wide text-muted-foreground">CPU</p>
+				<p class="mt-1 text-lg font-semibold">{stats ? `${stats.cpuPercent.toFixed(1)}%` : 'Unavailable'}</p>
 			</div>
-		</Card.Header>
-		<Card.Content>
-			{#if backupOp}
-				<p class="text-sm text-muted-foreground mb-3" role="status">
-					{backupOp.kind === 'BACKUP' ? 'Backup' : 'Restore'} in progress: {backupOp.message || 'queued'}
-				</p>
-			{/if}
-			{#if backups.length === 0}
-				<p class="text-muted-foreground text-sm">No backups yet.</p>
-			{:else}
-				<div class="grid gap-3">
-					{#each backups as backup}
-						<div class="flex items-center justify-between gap-3 p-3 rounded-md border border-border">
-							<div class="min-w-0">
-								<p class="text-sm font-medium truncate">{backup.backupId}</p>
-								<p class="text-xs text-muted-foreground">
-									{new Date(backup.createdAt).toLocaleString()} &middot; {(backup.archiveSizeBytes / 1024 / 1024).toFixed(1)} MiB &middot; {backup.consistencyMethod}
-								</p>
-							</div>
-							<details>
-								<summary class="text-sm cursor-pointer text-muted-foreground hover:text-foreground" aria-label="Restore {backup.backupId}">Restore</summary>
-								<div class="mt-2 p-3 rounded-md border border-border bg-muted/50">
-									<form method="post" action="?/restore" class="flex items-end gap-3">
-										<input type="hidden" name="backupId" value={backup.backupId} />
-										<div class="flex-1">
-											<label for="restore-{backup.backupId}" class="text-xs font-medium mb-1 block">
-													Type <code class="text-destructive font-bold">{shard.slug}</code> and confirm to overwrite current data
-												</label>
-											<Input id="restore-{backup.backupId}" name="slug" placeholder={shard.slug} required />
-										</div>
-										<label class="flex items-center gap-2 text-xs mb-2">
-											<input type="checkbox" name="confirm" value="on" required />
-											Irreversible
-										</label>
-										<Button type="submit" variant="destructive" size="sm" disabled={backupOp !== null}>Restore</Button>
-									</form>
-								</div>
-							</details>
-						</div>
-					{/each}
-				</div>
-			{/if}
-		</Card.Content>
-	</Card.Root>
+			<div class="rounded-2xl border bg-muted/20 p-4">
+				<p class="text-xs uppercase tracking-wide text-muted-foreground">Memory</p>
+				<p class="mt-1 text-lg font-semibold">{stats ? `${stats.memoryMb.toFixed(0)} / ${shard.memoryMb} MB` : `${(shard.memoryMb / 1024).toFixed(1)} GB allocated`}</p>
+			</div>
+			<div class="rounded-2xl border bg-muted/20 p-4">
+				<p class="text-xs uppercase tracking-wide text-muted-foreground">Auto-restart</p>
+				<p class="mt-1 text-lg font-semibold">{shard.autoRestart ? 'Enabled' : 'Disabled'}</p>
+			</div>
+		</div>
+		{#if backupOp}
+			<p class="mt-3 rounded-xl border bg-muted/20 p-3 text-sm" role="status">
+				{backupOp.kind === 'BACKUP' ? 'Backup' : 'Restore'} {backupOp.status}: {backupOp.message || 'Working'}
+			</p>
+		{/if}
+	</section>
 
 	<Card.Root>
 		<Card.Header>
 			<div class="flex items-center justify-between gap-4">
 				<div>
-					<Card.Title>Console</Card.Title>
+					<h2 class="text-base font-medium">Terminal</h2>
 					<Card.Description>
 						{terminalTransport === 'pty'
 							? 'Type directly in the console for Tab autocomplete, or use the command box below'
@@ -661,100 +567,6 @@
 							{commandBusy ? 'Sending...' : 'Send'}
 						</Button>
 					</div>
-			</form>
-		</Card.Content>
-	</Card.Root>
-
-	{#if shard.modrinth}
-		<Card.Root>
-			<Card.Header>
-				<Card.Title>Update Modpack</Card.Title>
-				<Card.Description>
-					A pre-update backup is created automatically before the new version is installed.
-				</Card.Description>
-			</Card.Header>
-			<Card.Content>
-				{#if updateError}
-					<div class="mb-3 p-3 rounded-md bg-destructive/10 text-destructive text-sm">{updateError}</div>
-				{/if}
-				<form method="post" action="?/update" class="flex items-end gap-3">
-					<div class="flex-1">
-						<label for="updateVersion" class="text-sm font-medium mb-1 block">Target Version</label>
-						<select
-							id="updateVersion"
-							name="targetVersionId"
-							class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-							required
-						>
-							<option value="">Select a version...</option>
-							{#each updateVersions as v}
-								<option value={v.versionId}>
-									{v.versionNumber} · {v.loader ?? 'auto'} · MC {v.gameVersions?.[0] ?? '?'}
-								</option>
-							{/each}
-						</select>
-					</div>
-					<Button type="submit" variant="outline" disabled={updateVersions.length === 0}>
-						Update Modpack
-					</Button>
-				</form>
-			</Card.Content>
-		</Card.Root>
-	{/if}
-
-	{#if shard.modrinth}
-		<Card.Root class="mb-6">
-			<Card.Header>
-				<Card.Title>Mods</Card.Title>
-				<Card.Description>
-					Disabled mods are renamed to .disabled and excluded from re-install on the next start.
-					Toggling while the server is running restarts it to apply.
-				</Card.Description>
-			</Card.Header>
-			<Card.Content>
-				{#if mods.length === 0}
-					<p class="text-muted-foreground text-sm">No mods found yet — start the server once to install the modpack.</p>
-				{:else}
-					<ul class="divide-y divide-border">
-						{#each mods as mod (mod.filename)}
-							<li class="flex items-center justify-between gap-3 py-2">
-								<span class="text-sm font-mono truncate" title={mod.filename}>{mod.filename}</span>
-								<form method="post" action="?/toggleMod" use:enhance={submitToggleMod}>
-									<input type="hidden" name="filename" value={mod.filename} />
-									<label class="flex items-center gap-2 text-sm cursor-pointer select-none">
-										<input
-											type="checkbox"
-											checked={mod.disabled}
-											onchange={(event) => event.currentTarget.form?.requestSubmit()}
-											disabled={runtimeState === 'starting'}
-										/>
-										<span>{mod.disabled ? 'Disabled' : 'Enabled'}</span>
-									</label>
-								</form>
-							</li>
-						{/each}
-					</ul>
-				{/if}
-			</Card.Content>
-		</Card.Root>
-	{/if}
-
-	<Card.Root class="border-destructive">
-		<Card.Header>
-			<Card.Title>Danger Zone</Card.Title>
-			<Card.Description>Permanently delete this shard and move its files to trash</Card.Description>
-		</Card.Header>
-		<Card.Content>
-			<form method="post" action="?/delete" class="flex items-end gap-3">
-				<div class="flex-1">
-					<label for="confirmSlug" class="text-sm font-medium mb-1 block">
-						Type <code class="text-destructive font-bold">{shard.slug}</code> to confirm
-					</label>
-					<Input id="confirmSlug" name="confirmSlug" placeholder={shard.slug} required />
-				</div>
-				<Button type="submit" variant="destructive" disabled={runtimeState === 'starting'}>
-					Delete Shard
-				</Button>
 			</form>
 		</Card.Content>
 	</Card.Root>

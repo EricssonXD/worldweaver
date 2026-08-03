@@ -4,12 +4,33 @@ import { scanManifests } from '$lib/server/adapters/filesystem/manifest-repo';
 import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
 import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
 import { dataDirPath } from '$lib/server/core/shard';
-import { listShardDataDir, searchShardDataDir, renameShardDataEntry } from '$lib/server/use-cases/shards/files';
+import {
+	copyShardDataEntry,
+	createShardDataEntry,
+	deleteShardDataEntry,
+	listShardDataDir,
+	moveShardDataEntry,
+	searchShardDataDir,
+	renameShardDataEntry,
+	writeShardDataFile
+} from '$lib/server/use-cases/shards/files';
 import { WorldweaverError } from '$lib/server/core/errors';
 
-export async function load({ params, url }) {
+function findShard(id: string) {
 	const root = resolveRoot();
-	const entry = scanManifests(root).valid.find(e => e.manifest.id === params.id);
+	return { root, entry: scanManifests(root).valid.find(e => e.manifest.id === id) };
+}
+
+function formValue(data: FormData, name: string): string {
+	return String(data.get(name) ?? '');
+}
+
+function audit(root: string, slug: string, operation: string, details: Record<string, unknown>) {
+	writeAuditEvent(getDatabaseSync(root), operation, slug, details);
+}
+
+export async function load({ params, url }) {
+	const { root, entry } = findShard(params.id);
 	if (!entry) error(404, 'Shard not found');
 
 	try {
@@ -31,9 +52,14 @@ export async function load({ params, url }) {
 }
 
 export const actions = {
+	createFile: async ({ params, request }) => mutateFile({ params, request, operation: 'createFile' }),
+	createDirectory: async ({ params, request }) => mutateFile({ params, request, operation: 'createDirectory' }),
+	delete: async ({ params, request }) => mutateFile({ params, request, operation: 'delete' }),
+	copy: async ({ params, request }) => mutateFile({ params, request, operation: 'copy' }),
+	move: async ({ params, request }) => mutateFile({ params, request, operation: 'move' }),
+	edit: async ({ params, request }) => mutateFile({ params, request, operation: 'edit' }),
 	rename: async ({ params, request }) => {
-		const root = resolveRoot();
-		const entry = scanManifests(root).valid.find(e => e.manifest.id === params.id);
+		const { root, entry } = findShard(params.id);
 		if (!entry) return fail(404, { message: 'Shard not found' });
 
 		const data = await request.formData();
@@ -50,7 +76,7 @@ export const actions = {
 
 		const from = dirPath ? `${dirPath}/${name}` : name;
 		const to = dirPath ? `${dirPath}/${newName}` : newName;
-		writeAuditEvent(getDatabaseSync(root), 'shard.file.rename', entry.manifest.slug, {
+		audit(root, entry.manifest.slug, 'shard.file.rename', {
 			shardId: entry.manifest.id,
 			from,
 			to
@@ -58,3 +84,35 @@ export const actions = {
 		return { success: true, from, to };
 	}
 };
+
+async function mutateFile({
+	params,
+	request,
+	operation
+}: {
+	params: { id: string };
+	request: Request;
+	operation: 'createFile' | 'createDirectory' | 'delete' | 'copy' | 'move' | 'edit';
+}) {
+	const { root, entry } = findShard(params.id);
+	if (!entry) return fail(404, { message: 'Shard not found' });
+	const data = await request.formData();
+	const path = formValue(data, 'path');
+	try {
+		if (operation === 'createFile') createShardDataEntry(dataDirPath(entry.shardRoot), path);
+		if (operation === 'createDirectory') createShardDataEntry(dataDirPath(entry.shardRoot), path, true);
+		if (operation === 'delete') deleteShardDataEntry(dataDirPath(entry.shardRoot), path);
+		if (operation === 'copy') copyShardDataEntry(dataDirPath(entry.shardRoot), path, formValue(data, 'destination'));
+		if (operation === 'move') moveShardDataEntry(dataDirPath(entry.shardRoot), path, formValue(data, 'destination'));
+		if (operation === 'edit') writeShardDataFile(dataDirPath(entry.shardRoot), path, formValue(data, 'content'));
+	} catch (err) {
+		if (err instanceof WorldweaverError) return fail(400, { message: err.message });
+		throw err;
+	}
+	audit(root, entry.manifest.slug, `shard.file.${operation}`, {
+		shardId: entry.manifest.id,
+		path,
+		...(data.has('destination') ? { destination: formValue(data, 'destination') } : {})
+	});
+	return { success: true };
+}

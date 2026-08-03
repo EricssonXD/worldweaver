@@ -1,7 +1,20 @@
-import { closeSync, existsSync, openSync, readSync, readdirSync, renameSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import {
+	closeSync,
+	copyFileSync,
+	existsSync,
+	writeFileSync,
+	mkdirSync,
+	openSync,
+	readSync,
+	readdirSync,
+	renameSync,
+	rmSync,
+	statSync
+} from 'node:fs';
+import { dirname, join, relative } from 'node:path';
 import { WorldweaverError } from '$lib/server/core/errors';
 import { assertInside, assertNoSymlinkComponents } from '$lib/server/adapters/filesystem/path-guard';
+import { writeTextAtomic } from '$lib/server/adapters/filesystem/atomic';
 
 export interface DataDirEntry {
 	name: string;
@@ -21,6 +34,8 @@ export interface DataFilePreview {
 	truncated: boolean;
 	binary: boolean;
 }
+
+const MAX_EDIT_BYTES = 5 * 1024 * 1024;
 
 /** Preview cap — enough for server.properties, configs, and log tails. */
 const PREVIEW_MAX_BYTES = 512 * 1024;
@@ -181,6 +196,67 @@ export function renameShardDataEntry(dataDir: string, dirRelPath: string, name: 
  * Read a file's beginning from a shard's /data dir for preview. Read-only.
  * Reads at most maxBytes + 1 so huge files never load into memory.
  */
+export function createShardDataEntry(dataDir: string, relPath: string, directory = false): void {
+	const target = resolveDataPath(dataDir, relPath);
+	if (existsSync(target)) {
+		throw new WorldweaverError('FILE_ALREADY_EXISTS', `An entry named "${relPath}" already exists`);
+	}
+	mkdirSync(dirname(target), { recursive: true });
+	if (directory) mkdirSync(target);
+	else writeTextAtomic(target, '');
+}
+
+export function deleteShardDataEntry(dataDir: string, relPath: string): void {
+	const target = resolveDataPath(dataDir, relPath);
+	if (!existsSync(target)) throw new WorldweaverError('FILE_NOT_FOUND', `File not found: ${relPath}`);
+	rmSync(target, { recursive: true, force: false });
+}
+
+export function copyShardDataEntry(dataDir: string, sourcePath: string, destinationPath: string): void {
+	const source = resolveDataPath(dataDir, sourcePath);
+	const destination = resolveDataPath(dataDir, destinationPath);
+	if (!existsSync(source)) throw new WorldweaverError('FILE_NOT_FOUND', `File not found: ${sourcePath}`);
+	if (existsSync(destination)) throw new WorldweaverError('FILE_ALREADY_EXISTS', `An entry named "${destinationPath}" already exists`);
+	if (statSync(source).isDirectory() && relative(source, destination) && !relative(source, destination).startsWith('..')) {
+		throw new WorldweaverError('VALIDATION_FAILED', 'Cannot copy a directory into itself');
+	}
+	mkdirSync(dirname(destination), { recursive: true });
+	if (statSync(source).isDirectory()) {
+		mkdirSync(destination, { recursive: true });
+		for (const entry of readdirSync(source, { withFileTypes: true })) {
+			copyShardDataEntry(dataDir, join(sourcePath, entry.name), join(destinationPath, entry.name));
+		}
+	} else {
+		copyFileSync(source, destination);
+	}
+}
+
+export function moveShardDataEntry(dataDir: string, sourcePath: string, destinationPath: string): void {
+	const source = resolveDataPath(dataDir, sourcePath);
+	const destination = resolveDataPath(dataDir, destinationPath);
+	if (!existsSync(source)) throw new WorldweaverError('FILE_NOT_FOUND', `File not found: ${sourcePath}`);
+	if (existsSync(destination)) throw new WorldweaverError('FILE_ALREADY_EXISTS', `An entry named "${destinationPath}" already exists`);
+	mkdirSync(dirname(destination), { recursive: true });
+	renameSync(source, destination);
+}
+
+export function uploadShardDataFile(dataDir: string, relPath: string, content: Uint8Array): void {
+	const target = resolveDataPath(dataDir, relPath);
+	if (existsSync(target)) throw new WorldweaverError('FILE_ALREADY_EXISTS', `An entry named "${relPath}" already exists`);
+	mkdirSync(dirname(target), { recursive: true });
+	writeFileSync(target, content);
+}
+
+export function writeShardDataFile(dataDir: string, relPath: string, content: string): void {
+	const target = resolveDataPath(dataDir, relPath);
+	if (!existsSync(target)) throw new WorldweaverError('FILE_NOT_FOUND', `File not found: ${relPath}`);
+	if (statSync(target).isDirectory()) throw new WorldweaverError('FILE_IS_DIRECTORY', `Not a file: ${relPath}`);
+	if (Buffer.byteLength(content, 'utf8') > MAX_EDIT_BYTES) {
+		throw new WorldweaverError('VALIDATION_FAILED', 'File is too large to edit');
+	}
+	writeTextAtomic(target, content);
+}
+
 export function readShardDataFile(
 	dataDir: string,
 	relPath: string,

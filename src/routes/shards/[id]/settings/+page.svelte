@@ -1,0 +1,214 @@
+<script lang="ts">
+	import { enhance } from '$app/forms';
+	import { onMount } from 'svelte';
+	import * as Card from '$lib/components/ui/card';
+	import { Button } from '$lib/components/ui/button';
+	import { Input } from '$lib/components/ui/input';
+	import ShardNavigation from '$lib/components/shard-navigation.svelte';
+
+	let { data } = $props();
+	let shard = $derived(data.shard);
+	let mods = $state((() => data.mods ?? [])());
+	let memoryMb = $state((() => data.shard.memoryMb)());
+	let autoRestart = $state((() => data.shard.autoRestart)());
+	let statusMessage = $state<string | null>(null);
+	let errorMessage = $state<string | null>(null);
+	let updateVersions = $state<{ versionId: string; versionNumber: string; gameVersions: string[]; loader: string | null }[]>([]);
+	let updateError = $state<string | null>(null);
+
+	async function loadUpdateVersions() {
+		if (!shard.modrinth) return;
+		try {
+			const response = await fetch(
+				`/shards/new/modrinth/versions?project=${encodeURIComponent(shard.modrinth.projectId)}`
+			);
+			const body = await response.json();
+			if (!response.ok) {
+				updateError = body.message ?? 'Could not load versions';
+				return;
+			}
+			updateVersions = body.filter(
+				(version: { versionId: string }) => version.versionId !== shard.modrinth?.currentVersionId
+			);
+		} catch {
+			updateError = 'Could not load versions — catalog unreachable';
+		}
+	}
+
+	const submitAction = () => {
+		return async ({ result, update }: { result: { type: string; data?: unknown }; update: (options: { reset: boolean; invalidateAll: boolean }) => Promise<void> }) => {
+			errorMessage = null;
+			if (result.type === 'failure') {
+				errorMessage = (result.data as { message?: string })?.message ?? 'Settings action failed';
+			} else if (result.type === 'success') {
+				const action = result.data as { autoRestart?: boolean; memoryMb?: number; restarted?: boolean };
+				if (typeof action.autoRestart === 'boolean') autoRestart = action.autoRestart;
+				if (typeof action.memoryMb === 'number') memoryMb = action.memoryMb;
+				statusMessage = action.restarted ? 'Saved and restarted the shard.' : 'Saved.';
+			}
+			await update({ reset: false, invalidateAll: true });
+		};
+	};
+
+	const submitToggleMod = () => {
+		return async ({ result, update }: { result: { type: string; data?: unknown }; update: (options: { reset: boolean; invalidateAll: boolean }) => Promise<void> }) => {
+			errorMessage = null;
+			if (result.type === 'failure') {
+				errorMessage = (result.data as { message?: string })?.message ?? 'Could not toggle mod';
+			} else if (result.type === 'success') {
+				const action = result.data as { filename?: string; disabled?: boolean; restarted?: boolean };
+				if (action.filename && typeof action.disabled === 'boolean') {
+					mods = mods.map((mod) => mod.filename === action.filename ? { ...mod, disabled: action.disabled! } : mod);
+				}
+				statusMessage = action.restarted ? 'Mod changed and shard restarted.' : 'Mod changed.';
+			}
+			await update({ reset: false, invalidateAll: true });
+		};
+	};
+
+	onMount(() => {
+		void loadUpdateVersions();
+	});
+</script>
+
+<div class="mx-auto max-w-6xl p-4 sm:p-6">
+	<ShardNavigation shardId={shard.id} />
+
+	<div class="mb-6">
+		<h1 class="text-2xl font-semibold">Settings</h1>
+		<p class="text-sm text-muted-foreground">Configuration for {shard.displayName}</p>
+	</div>
+
+	{#if errorMessage}
+		<p class="mb-4 rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive" role="alert">{errorMessage}</p>
+	{:else if statusMessage}
+		<p class="mb-4 rounded-xl border bg-muted/20 p-3 text-sm" role="status">{statusMessage}</p>
+	{/if}
+
+	<section aria-labelledby="runtime-heading" class="mb-6">
+		<h2 id="runtime-heading" class="mb-3 text-lg font-medium">Runtime</h2>
+		<div class="grid gap-4 lg:grid-cols-2">
+			<Card.Root>
+				<Card.Header>
+					<Card.Title>Memory allocation</Card.Title>
+					<Card.Description>Applying a new value restarts the shard when it is running.</Card.Description>
+				</Card.Header>
+				<Card.Content>
+					<form method="post" action={`/shards/${shard.id}?/updateMemory`} use:enhance={submitAction} class="flex flex-col gap-3 sm:flex-row sm:items-end">
+						<div class="flex-1">
+							<label for="memoryMb" class="mb-1 block text-sm font-medium">Memory (MB)</label>
+							<Input id="memoryMb" name="memoryMb" type="number" bind:value={memoryMb} min="256" max="65536" required />
+							<p class="mt-1 text-xs text-muted-foreground">{(memoryMb / 1024).toFixed(1)} GB allocated</p>
+						</div>
+						<Button type="submit" variant="outline">Save memory</Button>
+					</form>
+				</Card.Content>
+			</Card.Root>
+
+			<Card.Root>
+				<Card.Header>
+					<Card.Title>Restart policy</Card.Title>
+					<Card.Description>Automatically restart the container after an unexpected exit.</Card.Description>
+				</Card.Header>
+				<Card.Content>
+					<form method="post" action={`/shards/${shard.id}?/setAutoRestart`} use:enhance={submitAction}>
+						<label class="flex cursor-pointer items-center gap-2 text-sm">
+							<input name="autoRestart" type="checkbox" checked={autoRestart} onchange={(event) => event.currentTarget.form?.requestSubmit()} />
+							Auto-restart server
+						</label>
+					</form>
+				</Card.Content>
+			</Card.Root>
+		</div>
+	</section>
+
+	<section aria-labelledby="details-heading" class="mb-6">
+		<h2 id="details-heading" class="mb-3 text-lg font-medium">Shard details</h2>
+		<Card.Root>
+			<Card.Content class="grid gap-4 p-5 text-sm sm:grid-cols-2 lg:grid-cols-3">
+				<div><p class="text-muted-foreground">Driver</p><p class="font-medium">{shard.driver}</p></div>
+				<div><p class="text-muted-foreground">Game version</p><p class="font-medium">{shard.game.version ?? 'Unknown'}</p></div>
+				<div><p class="text-muted-foreground">Port</p><p class="font-medium">{shard.port}</p></div>
+				<div><p class="text-muted-foreground">CPU limit</p><p class="font-medium">{shard.cpuLimit}</p></div>
+				<div><p class="text-muted-foreground">Process limit</p><p class="font-medium">{shard.pidsLimit}</p></div>
+				<div><p class="text-muted-foreground">Online mode</p><p class="font-medium">{shard.game.onlineMode === undefined ? 'Unknown' : shard.game.onlineMode ? 'Enabled' : 'Disabled'}</p></div>
+				<div><p class="text-muted-foreground">Whitelist</p><p class="font-medium">{shard.game.whitelistEnabled === undefined ? 'Unknown' : shard.game.whitelistEnabled ? 'Enabled' : 'Disabled'}</p></div>
+			</Card.Content>
+		</Card.Root>
+	</section>
+
+	{#if shard.modrinth}
+		<section aria-labelledby="modpack-heading" class="mb-6">
+			<h2 id="modpack-heading" class="mb-3 text-lg font-medium">Modpack</h2>
+			<Card.Root class="mb-4">
+				<Card.Header>
+					<Card.Title>Update Modpack</Card.Title>
+					<Card.Description>A pre-update backup is created automatically before installation.</Card.Description>
+				</Card.Header>
+				<Card.Content>
+					{#if updateError}
+						<p class="mb-3 rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive" role="alert">{updateError}</p>
+					{/if}
+					<form method="post" action={`/shards/${shard.id}?/update`} use:enhance={submitAction} class="flex flex-col gap-3 sm:flex-row sm:items-end">
+						<div class="flex-1">
+							<label for="updateVersion" class="mb-1 block text-sm font-medium">Target version</label>
+							<select id="updateVersion" name="targetVersionId" class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" required>
+								<option value="">Select a version...</option>
+								{#each updateVersions as version}
+									<option value={version.versionId}>{version.versionNumber} · {version.loader ?? 'auto'} · MC {version.gameVersions?.[0] ?? '?'}</option>
+								{/each}
+							</select>
+						</div>
+						<Button type="submit" variant="outline" disabled={updateVersions.length === 0}>Update modpack</Button>
+					</form>
+				</Card.Content>
+			</Card.Root>
+
+			<Card.Root>
+				<Card.Header>
+					<Card.Title>Mods</Card.Title>
+					<Card.Description>Disabling a mod restarts a running shard to apply the change.</Card.Description>
+				</Card.Header>
+				<Card.Content>
+					{#if mods.length === 0}
+						<p class="text-sm text-muted-foreground">No mods found yet. Start the shard once to install the modpack.</p>
+					{:else}
+						<ul class="divide-y divide-border">
+							{#each mods as mod (mod.filename)}
+								<li class="flex items-center justify-between gap-3 py-2">
+									<span class="truncate font-mono text-sm" title={mod.filename}>{mod.filename}</span>
+									<form method="post" action={`/shards/${shard.id}?/toggleMod`} use:enhance={submitToggleMod}>
+										<input type="hidden" name="filename" value={mod.filename} />
+										<label class="flex cursor-pointer select-none items-center gap-2 text-sm">
+											<input type="checkbox" checked={mod.disabled} onchange={(event) => event.currentTarget.form?.requestSubmit()} />
+											<span>{mod.disabled ? 'Disabled' : 'Enabled'}</span>
+										</label>
+									</form>
+								</li>
+							{/each}
+						</ul>
+					{/if}
+				</Card.Content>
+			</Card.Root>
+		</section>
+	{/if}
+
+	<section aria-labelledby="danger-heading">
+		<h2 id="danger-heading" class="mb-3 text-lg font-medium text-destructive">Danger zone</h2>
+		<Card.Root class="border-destructive">
+			<Card.Header>
+				<Card.Title>Delete shard</Card.Title>
+				<Card.Description>Move this shard and its files to trash.</Card.Description>
+			</Card.Header>
+			<Card.Content>
+				<form method="post" action={`/shards/${shard.id}?/delete`} class="flex flex-col gap-3 sm:flex-row sm:items-end">
+					<div class="flex-1">
+						<label for="confirmSlug" class="mb-1 block text-sm font-medium">Type <code class="font-bold text-destructive">{shard.slug}</code> to confirm</label>
+						<Input id="confirmSlug" name="confirmSlug" placeholder={shard.slug} required />
+					</div>
+					<Button type="submit" variant="destructive">Delete shard</Button>
+				</form>
+			</Card.Content>
+		</Card.Root>
+	</section>
+</div>

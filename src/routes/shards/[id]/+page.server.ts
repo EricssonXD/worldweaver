@@ -17,7 +17,7 @@ import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
 import { reconcileShards } from '$lib/server/use-cases/shards/reconcile';
 import type { InconsistencyReason } from '$lib/server/core/reconcile';
 import { validateMemoryMb } from '$lib/server/core/policies/validation';
-import { listBackups, readBackupManifest } from '$lib/server/adapters/backup/archive';
+import { readBackupManifest } from '$lib/server/adapters/backup/archive';
 import { shardFamily } from '$lib/server/core/shard';
 import {
 	claimOperation,
@@ -28,7 +28,7 @@ import {
 } from '$lib/server/adapters/persistence/operation-store';
 import { startupProgressMap } from '$lib/server/startup-state';
 import { join, dirname } from 'node:path';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs';
 
 export async function load({ params }) {
 	const root = resolveRoot();
@@ -88,39 +88,12 @@ export async function load({ params }) {
 		report.shards.inconsistent.find((i) => i.shardId === entry.manifest.id) ?? null;
 	if (inconsistency) runtimeState = 'inconsistent';
 
-	const backups = listBackups(join(entry.shardRoot, 'backups'));
 	const backupOp =
 		latestOperation &&
 		(latestOperation.kind === 'BACKUP' || latestOperation.kind === 'RESTORE') &&
 		(latestOperation.status === 'queued' || latestOperation.status === 'running')
 			? { kind: latestOperation.kind, status: latestOperation.status, message: latestOperation.message }
 			: null;
-
-	// Mods for Modrinth shards: jars in data/mods plus disabled entries that
-	// were renamed away and are no longer on disk.
-	let mods: { filename: string; disabled: boolean }[] = [];
-	if (entry.manifest.driver === 'minecraft.modrinth') {
-		const disabledPaths = Array.isArray(entry.manifest.game.disabledMods)
-			? (entry.manifest.game.disabledMods as string[]).filter((p) => typeof p === 'string')
-			: [];
-		const seen = new Set<string>();
-		try {
-			for (const name of readdirSync(join(entry.shardRoot, 'data', 'mods'))) {
-				if (!name.endsWith('.jar')) continue;
-				if (!statSync(join(entry.shardRoot, 'data', 'mods', name)).isFile()) continue;
-				seen.add(name);
-				mods.push({ filename: name, disabled: false });
-			}
-		} catch {
-			// mods dir may not exist yet — fine, disabled entries still show.
-		}
-		for (const path of disabledPaths) {
-			const filename = path.replace(/^mods\//, '');
-			if (seen.has(filename)) continue;
-			mods.push({ filename, disabled: true });
-		}
-		mods.sort((a, b) => a.filename.localeCompare(b.filename));
-	}
 
 	return {
 		terminalTransport: getTerminalTransport(),
@@ -149,9 +122,7 @@ export async function load({ params }) {
 		runtimeState,
 		stats,
 		inconsistency,
-		backups,
 		backupOp,
-		mods,
 		startup: startupInProgress
 			? { status: 'starting', message: latestOperation.message }
 			: latestOperation?.kind === 'START_SHARD' && latestOperation.status === 'failed'

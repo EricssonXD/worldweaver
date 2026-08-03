@@ -150,6 +150,35 @@ describe('shard file browser (read-only)', () => {
 		expect(html).not.toContain('escape'); // symlinks omitted from listing
 	});
 
+	it('provides the shard hierarchy and maintenance surfaces', async () => {
+		const overview = await fetch(`${baseUrl}/shards/${shardId}`, {
+			headers: { Cookie: `session=${session}` }
+		});
+		expect(overview.status).toBe(200);
+		const overviewHtml = await overview.text();
+		expect(overviewHtml).toContain(`href="/shards/${shardId}/files"`);
+		expect(overviewHtml).toContain(`href="/shards/${shardId}/backups"`);
+		expect(overviewHtml).toContain(`href="/shards/${shardId}/settings"`);
+		expect(overviewHtml).toContain('aria-label="Server terminal"');
+		expect(overviewHtml.indexOf('Shard health')).toBeLessThan(overviewHtml.indexOf('Terminal'));
+
+		const backups = await fetch(`${baseUrl}/shards/${shardId}/backups`, {
+			headers: { Cookie: `session=${session}` }
+		});
+		expect(backups.status).toBe(200);
+		expect(await backups.text()).toContain('Available backups');
+
+		const settings = await fetch(`${baseUrl}/shards/${shardId}/settings`, {
+			headers: { Cookie: `session=${session}` }
+		});
+		expect(settings.status).toBe(200);
+		const settingsHtml = await settings.text();
+		expect(settingsHtml).toContain('Runtime');
+		expect(settingsHtml).toContain('Memory allocation');
+		expect(settingsHtml).toContain('Danger zone');
+		expect(settingsHtml).toContain(`action="/shards/${shardId}?/updateMemory"`);
+	});
+
 	it('navigates into a subdirectory', async () => {
 		const res = await fetch(`${baseUrl}/shards/${shardId}/files?path=world`, {
 			headers: { Cookie: `session=${session}` }
@@ -259,6 +288,43 @@ describe('shard file browser (read-only)', () => {
 			headers: { Cookie: `session=${session}` }
 		});
 		expect(await page.text()).toContain('renamed.properties');
+	});
+
+	it('supports core file mutations and transfers', async () => {
+		const headers = { Cookie: `session=${session}`, Origin: baseUrl, Accept: 'text/html' };
+		let res = await fetch(`${baseUrl}/shards/${shardId}/files?/createFile`, {
+			method: 'POST', headers: { ...headers, 'Content-Type': 'application/x-www-form-urlencoded' },
+			body: new URLSearchParams({ path: 'created.txt' }), redirect: 'manual'
+		});
+		expect(res.status).toBe(200);
+
+		res = await fetch(`${baseUrl}/shards/${shardId}/files?/edit`, {
+			method: 'POST', headers: { ...headers, 'Content-Type': 'application/x-www-form-urlencoded' },
+			body: new URLSearchParams({ path: 'created.txt', content: 'edited' }), redirect: 'manual'
+		});
+		expect(res.status).toBe(200);
+
+		res = await fetch(`${baseUrl}/shards/${shardId}/files?/copy`, {
+			method: 'POST', headers: { ...headers, 'Content-Type': 'application/x-www-form-urlencoded' },
+			body: new URLSearchParams({ path: 'created.txt', destination: 'copied.txt' }), redirect: 'manual'
+		});
+		expect(res.status).toBe(200);
+
+		res = await fetch(`${baseUrl}/shards/${shardId}/files/download?path=copied.txt`, { headers });
+		expect(res.status).toBe(200);
+		expect(await res.text()).toBe('edited');
+
+		const upload = new FormData();
+		upload.set('path', 'uploaded.bin');
+		upload.set('file', new File([new Uint8Array([0, 255])], 'uploaded.bin'));
+		res = await fetch(`${baseUrl}/shards/${shardId}/files/upload`, { method: 'POST', headers, body: upload });
+		expect(res.status).toBe(200);
+
+		res = await fetch(`${baseUrl}/shards/${shardId}/files?/delete`, {
+			method: 'POST', headers: { ...headers, 'Content-Type': 'application/x-www-form-urlencoded' },
+			body: new URLSearchParams({ path: 'copied.txt' }), redirect: 'manual'
+		});
+		expect(res.status).toBe(200);
 	});
 
 	it('rejects rename attempts that escape the data dir', async () => {
