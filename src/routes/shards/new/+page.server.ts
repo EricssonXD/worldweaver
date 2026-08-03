@@ -5,61 +5,68 @@ import { getAppServices } from '$lib/server/composition';
 import { createShardUseCase } from '$lib/server/use-cases/shards/create-shard';
 import { WorldweaverError } from '$lib/server/core/errors';
 
-export async function load() {
+export async function load({ url }) {
 	const services = getAppServices();
 	return {
-		drivers: services.drivers.getAll().map(d => ({ id: d.id, displayName: d.displayName }))
+		drivers: services.drivers.getAll().map((driver) => ({ id: driver.id, displayName: driver.displayName })),
+		selectedModpack: url.searchParams.get('modpackVersionId')
+			? {
+					platform: url.searchParams.get('modpackPlatform') ?? '',
+					projectId: url.searchParams.get('modpackProjectId') ?? '',
+					slug: url.searchParams.get('modpackSlug') ?? '',
+					title: url.searchParams.get('modpackTitle') ?? '',
+					iconUrl: url.searchParams.get('modpackIconUrl') ?? '',
+					versionId: url.searchParams.get('modpackVersionId') ?? '',
+					versionNumber: url.searchParams.get('modpackVersionNumber') ?? ''
+				}
+			: null,
+		selectedDriver: url.searchParams.get('driver') ?? ''
 	};
 }
 
 export const actions = {
 	default: async ({ request }) => {
 		const data = await request.formData();
-
-		const driver = data.get('driver') as string;
-		const displayName = data.get('displayName') as string;
-		const slug = data.get('slug') as string;
-		const minecraftVersion = data.get('minecraftVersion') as string;
-		const memoryMb = data.get('memoryMb') ? parseInt(data.get('memoryMb') as string) : undefined;
-		const cpuLimit = data.get('cpuLimit') ? parseInt(data.get('cpuLimit') as string) : undefined;
-		const port = data.get('port') ? parseInt(data.get('port') as string) : 0;
+		const driver = String(data.get('driver') ?? '');
+		const displayName = String(data.get('displayName') ?? '');
+		const slug = String(data.get('slug') ?? '');
+		const minecraftVersion = String(data.get('minecraftVersion') ?? 'LATEST');
+		const memoryMb = data.get('memoryMb') ? parseInt(String(data.get('memoryMb'))) : undefined;
+		const cpuLimit = data.get('cpuLimit') ? parseInt(String(data.get('cpuLimit'))) : undefined;
+		const port = data.get('port') ? parseInt(String(data.get('port'))) : 0;
 		const onlineMode = data.get('onlineMode') !== 'off';
 		const whitelistEnabled = data.get('whitelistEnabled') === 'on';
 		const modpackProjectId = data.get('modpackProjectId') as string | null;
 		const modpackVersionId = data.get('modpackVersionId') as string | null;
 		const curseforgeSlug = data.get('curseforgeSlug') as string | null;
+		const curseforgeProjectId = data.get('curseforgeProjectId') as string | null;
 		const curseforgeFileId = data.get('curseforgeFileId') as string | null;
 		const ftbModpackId = data.get('ftbModpackId') as string | null;
 		const ftbVersionId = data.get('ftbVersionId') as string | null;
 
-		if (!driver || !displayName || !slug) {
-			return fail(400, { message: 'Driver, display name, and slug are required' });
-		}
+		if (!driver || !displayName || !slug) return fail(400, { message: 'Driver, display name, and slug are required' });
 
 		try {
 			const root = resolveRoot();
 			const db = getDatabaseSync(root);
 			const services = getAppServices();
-
-			// Modrinth: the modpack version is authoritative — its Minecraft version
-			// comes from the catalog, never from user-entered or hidden fields. The
-			// mod loader is left to the image, which installs the loader declared in
-			// the mrpack itself.
 			let resolvedMinecraftVersion = minecraftVersion;
-			if (driver === 'minecraft.modrinth') {
-				if (!modpackProjectId || !modpackVersionId) {
-					return fail(400, { message: 'Select a modpack project and version' });
-				}
-				let version;
+			const platform = driver === 'minecraft.modrinth' ? 'modrinth' : driver === 'minecraft.curseforge' ? 'curseforge' : driver === 'minecraft.ftb' ? 'ftb' : null;
+			const projectId = platform === 'modrinth' ? modpackProjectId : platform === 'curseforge' ? curseforgeProjectId : platform === 'ftb' ? ftbModpackId : null;
+			const versionId = platform === 'modrinth' ? modpackVersionId : platform === 'curseforge' ? curseforgeFileId : platform === 'ftb' ? ftbVersionId : null;
+			const mustVerify = platform === 'modrinth' || (platform === 'curseforge' && Boolean(curseforgeProjectId || curseforgeFileId)) || (platform === 'ftb' && Boolean(ftbVersionId));
+
+			if (mustVerify) {
+				if (!platform || !projectId || !versionId) return fail(400, { message: 'Select a modpack and exact version' });
 				try {
-					version = await services.catalog.getVersion(modpackVersionId);
+					const version = await services.catalogs[platform].getVersion(versionId, projectId);
+					if (version.versionId !== versionId || (version.projectId && version.projectId !== projectId)) {
+						return fail(400, { message: 'Selected modpack version does not belong to the selected pack' });
+					}
+					resolvedMinecraftVersion = version.gameVersions[0] ?? 'LATEST';
 				} catch {
 					return fail(400, { message: 'Could not verify the selected modpack version — try again' });
 				}
-				if (version.versionId !== modpackVersionId) {
-					return fail(400, { message: 'Selected modpack version could not be verified' });
-				}
-				resolvedMinecraftVersion = version.gameVersions[0] ?? 'LATEST';
 			}
 
 			const result = createShardUseCase({
@@ -86,11 +93,9 @@ export const actions = {
 			});
 
 			redirect(303, `/shards?operation=${result.operationId}`);
-		} catch (err) {
-			if (err instanceof WorldweaverError) {
-				return fail(400, { message: err.message, code: err.code });
-			}
-			throw err;
+		} catch (error) {
+			if (error instanceof WorldweaverError) return fail(400, { message: error.message, code: error.code });
+			throw error;
 		}
 	}
 };

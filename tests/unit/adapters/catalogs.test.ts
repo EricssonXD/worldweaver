@@ -1,0 +1,50 @@
+import { afterEach, describe, expect, it } from 'bun:test';
+import { CurseForgeCatalog } from '../../../src/lib/server/adapters/catalogs/curseforge';
+import { FtbCatalog } from '../../../src/lib/server/adapters/catalogs/ftb';
+
+const oldKey = process.env.CF_API_KEY;
+
+function mockJson(body: unknown, status = 200): void {
+	globalThis.fetch = (async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })) as typeof fetch;
+}
+
+afterEach(() => {
+	if (oldKey === undefined) delete process.env.CF_API_KEY;
+	else process.env.CF_API_KEY = oldKey;
+	// @ts-expect-error restoring global fetch
+	delete globalThis.fetch;
+});
+
+describe('CurseForgeCatalog', () => {
+	it('maps search cards and paginates', async () => {
+		process.env.CF_API_KEY = 'test-key';
+		mockJson({
+			data: [{ id: 123, slug: 'pack', name: 'Pack', summary: 'Summary', logo: { url: 'https://cdn/icon.png' }, authors: [{ name: 'Author' }], latestFilesIndexes: [{ gameVersion: '1.20.1' }] }],
+			pagination: { index: 0, pageSize: 12, totalCount: 1 }
+		});
+		const page = await new CurseForgeCatalog().searchPage('pack');
+		expect(page.totalHits).toBe(1);
+		expect(page.results[0]).toMatchObject({ platform: 'curseforge', projectId: '123', iconUrl: 'https://cdn/icon.png', author: 'Author' });
+	});
+
+	it('requires an API key', async () => {
+		delete process.env.CF_API_KEY;
+		await expect(new CurseForgeCatalog().search('pack')).rejects.toMatchObject({ code: 'CATALOG_UNAVAILABLE' });
+	});
+});
+
+describe('FtbCatalog', () => {
+	it('maps detailed search cards and versions', async () => {
+		mockJson({
+			packs: [{ id: 31, name: 'FTB Pack', synopsis: 'Summary', art: [{ type: 'square', url: 'https://cdn/ftb.png' }], authors: [{ name: 'FTB Team' }], tags: [{ name: '1.20.1' }] }],
+			total: 1,
+			limit: 12
+		});
+		const result = await new FtbCatalog().searchPage('pack');
+		expect(result.results[0]).toMatchObject({ platform: 'ftb', projectId: '31', iconUrl: 'https://cdn/ftb.png', author: 'FTB Team' });
+
+		mockJson({ versions: [{ id: 42, name: '1.0.0', released: 1700000000, targets: [{ name: 'minecraft', version: '1.20.1', type: 'game' }, { name: 'forge', type: 'modloader' }] }] });
+		const versions = await new FtbCatalog().getVersions('31');
+		expect(versions[0]).toMatchObject({ versionId: '42', projectId: '31', gameVersions: ['1.20.1'], loaders: ['forge'] });
+	});
+});

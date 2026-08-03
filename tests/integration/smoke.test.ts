@@ -216,6 +216,13 @@ describe('smoke tests', () => {
 			Accept: 'text/html'
 		};
 
+		const picker = await fetch(`${baseUrl}/shards/new/modpacks?platform=all`, { headers });
+		expect(picker.status).toBe(200);
+		const pickerHtml = await picker.text();
+		expect(pickerHtml).toContain('Choose a modpack');
+		expect(pickerHtml).toContain('All platforms');
+		expect(pickerHtml).toContain('Search modpacks');
+
 		const create = await fetch(`${baseUrl}/shards/new`, {
 			method: 'POST',
 			headers,

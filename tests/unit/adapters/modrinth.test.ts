@@ -12,6 +12,8 @@ const SEARCH_FIXTURE = {
 			title: 'Better MC',
 			description: 'A modpack',
 			project_type: 'modpack',
+			icon_url: 'https://cdn.modrinth.com/icon.png',
+			author: 'Author',
 			versions: ['1.21.1', '1.20.1']
 		}
 	]
@@ -58,6 +60,8 @@ describe('ModrinthCatalog.search', () => {
 		expect(results[0].projectSlug).toBe('better-mc');
 		expect(results[0].title).toBe('Better MC');
 		expect(results[0].versions).toContain('1.21.1');
+		expect(results[0].iconUrl).toBe('https://cdn.modrinth.com/icon.png');
+		expect(results[0].author).toBe('Author');
 	});
 
 	it('rejects empty query', async () => {
