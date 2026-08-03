@@ -11,7 +11,7 @@ import {
 	rmSync,
 	statSync
 } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { dirname, isAbsolute, join, relative } from 'node:path';
 import { WorldweaverError } from '$lib/server/core/errors';
 import { assertInside, assertNoSymlinkComponents } from '$lib/server/adapters/filesystem/path-guard';
 import { writeTextAtomic } from '$lib/server/adapters/filesystem/atomic';
@@ -75,6 +75,64 @@ function assertValidName(name: string): void {
 	if (name.includes('/') || name.includes('\\') || name.includes('\0')) {
 		throw new WorldweaverError('VALIDATION_FAILED', `Name must be a single path segment: ${name}`);
 	}
+}
+
+interface FileTransfer {
+	sourcePath: string;
+	destinationPath: string;
+	source: string;
+	destination: string;
+}
+
+function prepareTransfer(dataDir: string, sourcePath: string, destinationPath: string): FileTransfer {
+	if (sourcePath === '') throw new WorldweaverError('VALIDATION_FAILED', 'The data directory itself cannot be transferred');
+	const source = resolveDataPath(dataDir, sourcePath);
+	const destination = resolveDataPath(dataDir, destinationPath);
+	if (!existsSync(source)) throw new WorldweaverError('FILE_NOT_FOUND', `File not found: ${sourcePath}`);
+	if (existsSync(destination)) throw new WorldweaverError('FILE_ALREADY_EXISTS', `An entry named "${destinationPath}" already exists`);
+	if (statSync(source).isDirectory()) {
+		const destinationRelative = relative(source, destination);
+		if (destinationRelative && !destinationRelative.startsWith('..') && !isAbsolute(destinationRelative)) {
+			throw new WorldweaverError('VALIDATION_FAILED', 'Cannot transfer a directory into itself');
+		}
+	}
+	return { sourcePath, destinationPath, source, destination };
+}
+
+function transferName(sourcePath: string): string {
+	const name = sourcePath.split('/').pop() ?? '';
+	if (!name) throw new WorldweaverError('VALIDATION_FAILED', `Invalid source path: ${sourcePath}`);
+	return name;
+}
+
+function prepareBatchTransfers(dataDir: string, sourcePaths: string[], destinationDir: string): FileTransfer[] {
+	if (sourcePaths.length === 0) {
+		throw new WorldweaverError('VALIDATION_FAILED', 'At least one source path is required');
+	}
+
+	const transfers = sourcePaths.map((sourcePath) => {
+		const name = transferName(sourcePath);
+		const destinationPath = destinationDir ? `${destinationDir.replace(/\/+$/, '')}/${name}` : name;
+		return prepareTransfer(dataDir, sourcePath, destinationPath);
+	});
+	const destinations = new Set<string>();
+
+	for (const transfer of transfers) {
+		if (destinations.has(transfer.destination)) {
+			throw new WorldweaverError('FILE_ALREADY_EXISTS', `Multiple sources target "${transfer.destinationPath}"`);
+		}
+		destinations.add(transfer.destination);
+	}
+	for (let i = 0; i < transfers.length; i += 1) {
+		for (let j = i + 1; j < transfers.length; j += 1) {
+			const aToB = relative(transfers[i].source, transfers[j].source);
+			const bToA = relative(transfers[j].source, transfers[i].source);
+			if ((aToB && !aToB.startsWith('..') && !isAbsolute(aToB)) || (bToA && !bToA.startsWith('..') && !isAbsolute(bToA))) {
+				throw new WorldweaverError('VALIDATION_FAILED', 'Cannot transfer nested entries together');
+			}
+		}
+	}
+	return transfers;
 }
 
 /**
@@ -207,19 +265,27 @@ export function createShardDataEntry(dataDir: string, relPath: string, directory
 }
 
 export function deleteShardDataEntry(dataDir: string, relPath: string): void {
+	if (relPath === '') throw new WorldweaverError('VALIDATION_FAILED', 'The data directory itself cannot be deleted');
 	const target = resolveDataPath(dataDir, relPath);
 	if (!existsSync(target)) throw new WorldweaverError('FILE_NOT_FOUND', `File not found: ${relPath}`);
 	rmSync(target, { recursive: true, force: false });
 }
 
-export function copyShardDataEntry(dataDir: string, sourcePath: string, destinationPath: string): void {
-	const source = resolveDataPath(dataDir, sourcePath);
-	const destination = resolveDataPath(dataDir, destinationPath);
-	if (!existsSync(source)) throw new WorldweaverError('FILE_NOT_FOUND', `File not found: ${sourcePath}`);
-	if (existsSync(destination)) throw new WorldweaverError('FILE_ALREADY_EXISTS', `An entry named "${destinationPath}" already exists`);
-	if (statSync(source).isDirectory() && relative(source, destination) && !relative(source, destination).startsWith('..')) {
-		throw new WorldweaverError('VALIDATION_FAILED', 'Cannot copy a directory into itself');
+export function deleteShardDataEntries(dataDir: string, relPaths: string[]): void {
+	const targets = [...new Set(relPaths)].map((relPath) => {
+		if (relPath === '') throw new WorldweaverError('VALIDATION_FAILED', 'The data directory itself cannot be deleted');
+		const target = resolveDataPath(dataDir, relPath);
+		if (!existsSync(target)) throw new WorldweaverError('FILE_NOT_FOUND', `File not found: ${relPath}`);
+		return target;
+	});
+
+	for (const target of targets.sort((a, b) => b.length - a.length)) {
+		rmSync(target, { recursive: true, force: false });
 	}
+}
+
+export function copyShardDataEntry(dataDir: string, sourcePath: string, destinationPath: string): void {
+	const { source, destination } = prepareTransfer(dataDir, sourcePath, destinationPath);
 	mkdirSync(dirname(destination), { recursive: true });
 	if (statSync(source).isDirectory()) {
 		mkdirSync(destination, { recursive: true });
@@ -231,13 +297,20 @@ export function copyShardDataEntry(dataDir: string, sourcePath: string, destinat
 	}
 }
 
+export function copyShardDataEntries(dataDir: string, sourcePaths: string[], destinationDir: string): void {
+	const transfers = prepareBatchTransfers(dataDir, sourcePaths, destinationDir);
+	for (const transfer of transfers) copyShardDataEntry(dataDir, transfer.sourcePath, transfer.destinationPath);
+}
+
 export function moveShardDataEntry(dataDir: string, sourcePath: string, destinationPath: string): void {
-	const source = resolveDataPath(dataDir, sourcePath);
-	const destination = resolveDataPath(dataDir, destinationPath);
-	if (!existsSync(source)) throw new WorldweaverError('FILE_NOT_FOUND', `File not found: ${sourcePath}`);
-	if (existsSync(destination)) throw new WorldweaverError('FILE_ALREADY_EXISTS', `An entry named "${destinationPath}" already exists`);
+	const { source, destination } = prepareTransfer(dataDir, sourcePath, destinationPath);
 	mkdirSync(dirname(destination), { recursive: true });
 	renameSync(source, destination);
+}
+
+export function moveShardDataEntries(dataDir: string, sourcePaths: string[], destinationDir: string): void {
+	const transfers = prepareBatchTransfers(dataDir, sourcePaths, destinationDir);
+	for (const transfer of transfers) moveShardDataEntry(dataDir, transfer.sourcePath, transfer.destinationPath);
 }
 
 export function uploadShardDataFile(dataDir: string, relPath: string, content: Uint8Array): void {

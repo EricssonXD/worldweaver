@@ -294,7 +294,7 @@ describe('shard file browser (read-only)', () => {
 		const headers = { Cookie: `session=${session}`, Origin: baseUrl, Accept: 'text/html' };
 		let res = await fetch(`${baseUrl}/shards/${shardId}/files?/createFile`, {
 			method: 'POST', headers: { ...headers, 'Content-Type': 'application/x-www-form-urlencoded' },
-			body: new URLSearchParams({ path: 'created.txt' }), redirect: 'manual'
+			body: new URLSearchParams({ directory: '', name: 'created.txt' }), redirect: 'manual'
 		});
 		expect(res.status).toBe(200);
 
@@ -323,6 +323,51 @@ describe('shard file browser (read-only)', () => {
 		res = await fetch(`${baseUrl}/shards/${shardId}/files?/delete`, {
 			method: 'POST', headers: { ...headers, 'Content-Type': 'application/x-www-form-urlencoded' },
 			body: new URLSearchParams({ path: 'copied.txt' }), redirect: 'manual'
+		});
+		expect(res.status).toBe(200);
+
+		res = await fetch(`${baseUrl}/shards/${shardId}/files?/createDirectory`, {
+			method: 'POST', headers: { ...headers, 'Content-Type': 'application/x-www-form-urlencoded' },
+			body: new URLSearchParams({ path: 'batch' }), redirect: 'manual'
+		});
+		expect(res.status).toBe(200);
+
+		res = await fetch(`${baseUrl}/shards/${shardId}/files?/copy`, {
+			method: 'POST', headers: { ...headers, 'Content-Type': 'application/x-www-form-urlencoded' },
+			body: new URLSearchParams([
+				['path', 'created.txt'],
+				['path', 'uploaded.bin'],
+				['destinationDir', 'batch']
+			]), redirect: 'manual'
+		});
+		expect(res.status).toBe(200);
+
+		res = await fetch(`${baseUrl}/shards/${shardId}/files/download?path=batch%2Fcreated.txt`, { headers });
+		expect(res.status).toBe(200);
+		expect(await res.text()).toBe('edited');
+
+		res = await fetch(`${baseUrl}/shards/${shardId}/files?/createDirectory`, {
+			method: 'POST', headers: { ...headers, 'Content-Type': 'application/x-www-form-urlencoded' },
+			body: new URLSearchParams({ path: 'moved' }), redirect: 'manual'
+		});
+		expect(res.status).toBe(200);
+
+		res = await fetch(`${baseUrl}/shards/${shardId}/files?/move`, {
+			method: 'POST', headers: { ...headers, 'Content-Type': 'application/x-www-form-urlencoded' },
+			body: new URLSearchParams([
+				['path', 'batch/created.txt'],
+				['path', 'batch/uploaded.bin'],
+				['destinationDir', 'moved']
+			]), redirect: 'manual'
+		});
+		expect(res.status).toBe(200);
+
+		res = await fetch(`${baseUrl}/shards/${shardId}/files?/delete`, {
+			method: 'POST', headers: { ...headers, 'Content-Type': 'application/x-www-form-urlencoded' },
+			body: new URLSearchParams([
+				['path', 'moved/created.txt'],
+				['path', 'moved/uploaded.bin']
+			]), redirect: 'manual'
 		});
 		expect(res.status).toBe(200);
 	});

@@ -3,10 +3,13 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, rmSyn
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
+	copyShardDataEntries,
 	copyShardDataEntry,
 	createShardDataEntry,
+	deleteShardDataEntries,
 	deleteShardDataEntry,
 	listShardDataDir,
+	moveShardDataEntries,
 	moveShardDataEntry,
 	readShardDataFile,
 	searchShardDataDir,
@@ -169,6 +172,27 @@ describe('shard data mutations', () => {
 	it('copies directories recursively', () => {
 		copyShardDataEntry(mutationDir, 'source-dir', 'copy-dir');
 		expect(readFileSync(join(mutationDir, 'copy-dir', 'nested.txt'), 'utf8')).toBe('nested');
+	});
+
+	it('copies, moves, and deletes multiple entries through one destination directory', () => {
+		mkdirSync(join(mutationDir, 'batch-target'));
+		copyShardDataEntries(mutationDir, ['source.txt', 'source-dir'], 'batch-target');
+		expect(existsSync(join(mutationDir, 'batch-target', 'source.txt'))).toBe(true);
+		expect(existsSync(join(mutationDir, 'batch-target', 'source-dir', 'nested.txt'))).toBe(true);
+
+		mkdirSync(join(mutationDir, 'batch-moved'));
+		moveShardDataEntries(mutationDir, ['batch-target/source.txt', 'batch-target/source-dir'], 'batch-moved');
+		expect(existsSync(join(mutationDir, 'batch-moved', 'source.txt'))).toBe(true);
+		expect(existsSync(join(mutationDir, 'batch-moved', 'source-dir'))).toBe(true);
+
+		deleteShardDataEntries(mutationDir, ['batch-moved/source.txt', 'batch-moved/source-dir']);
+		expect(existsSync(join(mutationDir, 'batch-moved'))).toBe(true);
+	});
+
+	it('preflights batch conflicts and rejects moving a directory into itself', () => {
+		expect(() => copyShardDataEntries(mutationDir, ['source.txt', 'missing.txt'], 'batch-preflight')).toThrow(WorldweaverError);
+		expect(existsSync(join(mutationDir, 'batch-preflight', 'source.txt'))).toBe(false);
+		expect(() => moveShardDataEntry(mutationDir, 'source-dir', 'source-dir/child')).toThrow(WorldweaverError);
 	});
 
 	it('rejects conflicts, missing entries, and traversal', () => {

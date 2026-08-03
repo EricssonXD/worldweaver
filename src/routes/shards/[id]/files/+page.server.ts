@@ -5,10 +5,13 @@ import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
 import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
 import { dataDirPath } from '$lib/server/core/shard';
 import {
+	copyShardDataEntries,
 	copyShardDataEntry,
 	createShardDataEntry,
+	deleteShardDataEntries,
 	deleteShardDataEntry,
 	listShardDataDir,
+	moveShardDataEntries,
 	moveShardDataEntry,
 	searchShardDataDir,
 	renameShardDataEntry,
@@ -97,21 +100,38 @@ async function mutateFile({
 	const { root, entry } = findShard(params.id);
 	if (!entry) return fail(404, { message: 'Shard not found' });
 	const data = await request.formData();
-	const path = formValue(data, 'path');
+	const submittedPaths = data.getAll('path').map(String).filter(Boolean);
+	const directory = formValue(data, 'directory');
+	const name = formValue(data, 'name');
+	const path = operation === 'createFile' || operation === 'createDirectory'
+		? (name ? (directory ? `${directory}/${name}` : name) : formValue(data, 'path'))
+		: formValue(data, 'path');
+	const paths = submittedPaths.length ? submittedPaths : path ? [path] : [];
+	const dataDir = dataDirPath(entry.shardRoot);
 	try {
-		if (operation === 'createFile') createShardDataEntry(dataDirPath(entry.shardRoot), path);
-		if (operation === 'createDirectory') createShardDataEntry(dataDirPath(entry.shardRoot), path, true);
-		if (operation === 'delete') deleteShardDataEntry(dataDirPath(entry.shardRoot), path);
-		if (operation === 'copy') copyShardDataEntry(dataDirPath(entry.shardRoot), path, formValue(data, 'destination'));
-		if (operation === 'move') moveShardDataEntry(dataDirPath(entry.shardRoot), path, formValue(data, 'destination'));
-		if (operation === 'edit') writeShardDataFile(dataDirPath(entry.shardRoot), path, formValue(data, 'content'));
+		if (operation === 'createFile') createShardDataEntry(dataDir, path);
+		if (operation === 'createDirectory') createShardDataEntry(dataDir, path, true);
+		if (operation === 'delete') {
+			if (paths.length > 1) deleteShardDataEntries(dataDir, paths);
+			else deleteShardDataEntry(dataDir, path);
+		}
+		if (operation === 'copy') {
+			if (data.has('destinationDir')) copyShardDataEntries(dataDir, paths, formValue(data, 'destinationDir'));
+			else copyShardDataEntry(dataDir, path, formValue(data, 'destination'));
+		}
+		if (operation === 'move') {
+			if (data.has('destinationDir')) moveShardDataEntries(dataDir, paths, formValue(data, 'destinationDir'));
+			else moveShardDataEntry(dataDir, path, formValue(data, 'destination'));
+		}
+		if (operation === 'edit') writeShardDataFile(dataDir, path, formValue(data, 'content'));
 	} catch (err) {
 		if (err instanceof WorldweaverError) return fail(400, { message: err.message });
 		throw err;
 	}
 	audit(root, entry.manifest.slug, `shard.file.${operation}`, {
 		shardId: entry.manifest.id,
-		path,
+		...(paths.length > 1 ? { paths } : { path }),
+		...(data.has('destinationDir') ? { destinationDir: formValue(data, 'destinationDir') } : {}),
 		...(data.has('destination') ? { destination: formValue(data, 'destination') } : {})
 	});
 	return { success: true };

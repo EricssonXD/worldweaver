@@ -31,16 +31,18 @@
 	let previewError = $state<string | null>(null);
 	let loading = $state(false);
 	let selectedPaths = $state<string[]>([]);
-	let dialogMode = $state<'new-file' | 'new-folder' | 'rename' | 'copy' | 'move' | 'url' | null>(null);
+	let dialogMode = $state<'new-file' | 'new-folder' | 'rename' | 'url' | null>(null);
 	let dialogPath = $state('');
 	let dialogName = $state('');
-	let dialogDestination = $state('');
+	let dialogSourceName = $state('');
 	let dialogUrl = $state('');
+	let clipboard = $state<{ mode: 'copy' | 'move'; paths: string[] } | null>(null);
 	let editorPath = $state<string | null>(null);
 	let editorContent = $state('');
 	let actionDialog: HTMLDialogElement;
 	let editorDialog: HTMLDialogElement;
 	let uploadInput: HTMLInputElement;
+	let folderInput: HTMLInputElement;
 	let uploadError = $state<string | null>(null);
 
 	const segments = $derived(listing ? (listing.path === '' ? [] : listing.path.split('/')) : []);
@@ -80,8 +82,8 @@
 	function openAction(mode: NonNullable<typeof dialogMode>, path = ''): void {
 		dialogMode = mode;
 		dialogPath = path;
-		dialogName = path.split('/').pop() ?? '';
-		dialogDestination = currentDirectory ? `${currentDirectory}/${dialogName}` : dialogName;
+		dialogSourceName = path.split('/').pop() ?? '';
+		dialogName = dialogSourceName;
 		dialogUrl = '';
 		actionDialog.showModal();
 	}
@@ -96,8 +98,6 @@
 			'new-file': 'Create file',
 			'new-folder': 'Create folder',
 			rename: 'Rename entry',
-			copy: 'Copy entry',
-			move: 'Move entry',
 			url: 'Download from URL'
 		} as Record<string, string>)[dialogMode ?? ''] ?? '';
 	}
@@ -105,9 +105,7 @@
 	function actionTarget(): string {
 		if (dialogMode === 'new-file') return '?/createFile';
 		if (dialogMode === 'new-folder') return '?/createDirectory';
-		if (dialogMode === 'rename') return '?/rename';
-		if (dialogMode === 'copy') return '?/copy';
-		return '?/move';
+		return '?/rename';
 	}
 
 	function actionEnhance() {
@@ -167,42 +165,99 @@
 		return `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
 	}
 
+	async function responseMessage(response: Response, fallback: string): Promise<string> {
+		const body = await response.json().catch(() => null) as { message?: string; data?: { message?: string } } | null;
+		return body?.data?.message ?? body?.message ?? fallback;
+	}
+
+	function setClipboard(mode: 'copy' | 'move', paths = selectedPaths): void {
+		const uniquePaths = [...new Set(paths)];
+		if (!uniquePaths.length) return;
+		clipboard = { mode, paths: uniquePaths };
+		clearSelection();
+		previewError = null;
+	}
+
+	function clearClipboard(): void {
+		clipboard = null;
+	}
+
+	async function pasteClipboard(): Promise<void> {
+		if (!clipboard) return;
+		const current = clipboard;
+		const form = new FormData();
+		for (const path of current.paths) form.append('path', path);
+		form.set('destinationDir', currentDirectory);
+		const response = await fetch(`?/${current.mode}`, {
+			method: 'POST',
+			body: form,
+			headers: { 'x-sveltekit-action': 'true' }
+		});
+		if (!response.ok) {
+			previewError = await responseMessage(response, `${current.mode === 'copy' ? 'Copy' : 'Move'} failed`);
+			return;
+		}
+		if (current.mode === 'move') clipboard = null;
+		await invalidateAll();
+	}
+
 	async function deleteSelected(): Promise<void> {
 		if (!selectedPaths.length || !confirm(`Delete ${selectedPaths.length} selected entr${selectedPaths.length === 1 ? 'y' : 'ies'}?`)) return;
-		for (const path of selectedPaths) {
-			const form = new FormData();
-			form.set('path', path);
-			await fetch('?/delete', { method: 'POST', body: form, headers: { 'x-sveltekit-action': 'true' } });
+		const form = new FormData();
+		for (const path of selectedPaths) form.append('path', path);
+		const response = await fetch('?/delete', {
+			method: 'POST',
+			body: form,
+			headers: { 'x-sveltekit-action': 'true' }
+		});
+		if (!response.ok) {
+			previewError = await responseMessage(response, 'Delete failed');
+			return;
 		}
 		clearSelection();
 		await invalidateAll();
 	}
 
-	async function uploadSelected(): Promise<void> {
-		const file = uploadInput.files?.[0];
-		if (!file) return;
+	async function uploadFiles(files: File[]): Promise<void> {
+		if (!files.length) return;
 		uploadError = null;
-		const form = new FormData();
-		form.set('path', currentDirectory ? `${currentDirectory}/${file.name}` : file.name);
-		form.set('file', file);
-		const response = await fetch(`/shards/${shard.id}/files/upload`, { method: 'POST', body: form });
-		if (!response.ok) {
-			uploadError = (await response.json()).message ?? 'Upload failed';
-			return;
+		for (const file of files) {
+			const relativePath = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
+			const path = currentDirectory ? `${currentDirectory}/${relativePath}` : relativePath;
+			const form = new FormData();
+			form.set('path', path);
+			form.set('file', file);
+			const response = await fetch(`/shards/${shard.id}/files/upload`, { method: 'POST', body: form });
+			if (!response.ok) {
+				uploadError = await responseMessage(response, `Upload failed: ${file.name}`);
+				return;
+			}
 		}
-		uploadInput.value = '';
 		await invalidateAll();
+	}
+
+	async function uploadSelected(): Promise<void> {
+		const files = Array.from(uploadInput.files ?? []);
+		await uploadFiles(files);
+		uploadInput.value = '';
+	}
+
+	async function uploadFolderSelected(): Promise<void> {
+		const files = Array.from(folderInput.files ?? []);
+		await uploadFiles(files);
+		folderInput.value = '';
 	}
 
 	async function submitUrl(event: SubmitEvent): Promise<void> {
 		event.preventDefault();
+		const path = currentDirectory ? `${currentDirectory}/${dialogName}` : dialogName;
 		const response = await fetch(`/shards/${shard.id}/files/download-from-url`, {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ url: dialogUrl, path: dialogDestination })
+			body: JSON.stringify({ url: dialogUrl, path })
 		});
 		if (!response.ok) {
-			previewError = (await response.json()).message ?? 'Download failed';
+			previewError = await responseMessage(response, 'Download failed');
 			return;
 		}
 		closeAction();
@@ -228,7 +283,13 @@
 							<button class="block w-full rounded px-3 py-2 text-left text-sm hover:bg-muted" onclick={() => openAction('new-folder')}><FolderPlus size={14} class="mr-2 inline" />Folder</button>
 						</div>
 					</details>
-					<Button variant="outline" onclick={() => uploadInput.click()} data-icon="inline-start"><Upload size={15} /> Upload</Button>
+					<details class="relative">
+						<summary class="flex cursor-pointer list-none items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-muted"><Upload size={15} /> Upload</summary>
+						<div class="absolute right-0 z-20 mt-2 w-44 rounded-md border bg-background p-1 shadow-lg">
+							<button class="block w-full rounded px-3 py-2 text-left text-sm hover:bg-muted" onclick={() => uploadInput.click()}>Files</button>
+							<button class="block w-full rounded px-3 py-2 text-left text-sm hover:bg-muted" onclick={() => folderInput.click()}>Folder</button>
+						</div>
+					</details>
 					<Button variant="outline" onclick={() => openAction('url')} data-icon="inline-start"><ArrowDownToLine size={15} /> URL</Button>
 					<Button variant="outline" onclick={() => invalidateAll()} aria-label="Refresh files"><RefreshCw size={15} /></Button>
 				</div>
@@ -240,13 +301,19 @@
 					<Button type="submit" variant="outline" data-icon="inline-start"><SearchIcon size={15} /> Search</Button>
 				</form>
 				<form onsubmit={(event) => { event.preventDefault(); uploadSelected(); }} class="hidden">
-					<input bind:this={uploadInput} onchange={uploadSelected} type="file" aria-label="Choose file to upload" />
+					<input bind:this={uploadInput} onchange={uploadSelected} type="file" multiple aria-label="Choose files to upload" />
+					<input bind:this={folderInput} onchange={uploadFolderSelected} type="file" webkitdirectory aria-label="Choose folder to upload" />
 				</form>
+				{#if clipboard}
+					<span class="text-sm text-muted-foreground">{clipboard.paths.length} ready to {clipboard.mode === 'copy' ? 'copy' : 'move'}</span>
+					<Button variant="outline" size="sm" onclick={pasteClipboard} data-icon="inline-start"><ArrowDownToLine size={15} /> Paste here</Button>
+					<Button variant="ghost" size="sm" onclick={clearClipboard}>Cancel</Button>
+				{/if}
 				{#if selectedCount}
 					<span class="text-sm text-muted-foreground">{selectedCount} selected</span>
 					<Button variant="destructive" size="sm" onclick={deleteSelected} data-icon="inline-start"><Trash2 size={15} /> Delete</Button>
-					<Button variant="outline" size="sm" onclick={() => openAction('copy', selectedPaths[0])} data-icon="inline-start"><Copy size={15} /> Copy</Button>
-					<Button variant="outline" size="sm" onclick={() => openAction('move', selectedPaths[0])} data-icon="inline-start"><ArrowRight size={15} /> Move</Button>
+					<Button variant="outline" size="sm" onclick={() => setClipboard('copy')} data-icon="inline-start"><Copy size={15} /> Copy</Button>
+					<Button variant="outline" size="sm" onclick={() => setClipboard('move')} data-icon="inline-start"><ArrowRight size={15} /> Move</Button>
 					<Button variant="ghost" size="sm" onclick={clearSelection}>Clear</Button>
 				{/if}
 			</div>
@@ -299,11 +366,11 @@
 							<div class="flex justify-end gap-1">
 								{#if !isDirectory}<a href={`/shards/${shard.id}/files/download?path=${encodeURIComponent(path)}`} download aria-label={`Download ${path}`} class="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><Download size={15} /></a>{/if}
 								<button onclick={() => openAction('rename', path)} aria-label={`Rename ${path}`} class="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><Pencil size={15} /></button>
-								<button onclick={() => openAction('move', path)} aria-label={`Move ${path}`} class="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><ArrowRight size={15} /></button>
+								<button onclick={() => setClipboard('move', [path])} aria-label={`Move ${path}`} class="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><ArrowRight size={15} /></button>
 								<details class="relative">
 									<summary aria-label={`More actions for ${path}`} class="flex cursor-pointer list-none rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><MoreHorizontal size={15} /></summary>
 									<div class="absolute right-0 z-10 mt-1 w-36 rounded-md border bg-background p-1 shadow-lg">
-										<button class="block w-full rounded px-2 py-1.5 text-left text-xs hover:bg-muted" onclick={() => openAction('copy', path)}><Copy size={13} class="mr-2 inline" />Copy</button>
+										<button class="block w-full rounded px-2 py-1.5 text-left text-xs hover:bg-muted" onclick={() => setClipboard('copy', [path])}><Copy size={13} class="mr-2 inline" />Copy</button>
 										<button class="block w-full rounded px-2 py-1.5 text-left text-xs hover:bg-muted" onclick={() => { selectedPaths = [path]; deleteSelected(); }}><Trash2 size={13} class="mr-2 inline" />Delete</button>
 									</div>
 								</details>
@@ -321,7 +388,7 @@
 		<form onsubmit={submitUrl} class="flex flex-col gap-4 p-6">
 			<h2 class="text-lg font-semibold">{actionTitle()}</h2>
 			<Input bind:value={dialogUrl} type="url" placeholder="https://example.com/file.zip" aria-label="Download URL" required />
-			<Input bind:value={dialogDestination} placeholder="Destination path" aria-label="Destination path" required />
+			<Input bind:value={dialogName} placeholder="file.zip" aria-label="File name" required />
 			<div class="flex justify-end gap-2"><Button type="button" variant="ghost" onclick={closeAction}>Cancel</Button><Button type="submit">Download</Button></div>
 		</form>
 	{:else}
@@ -329,13 +396,11 @@
 			<h2 class="text-lg font-semibold">{actionTitle()}</h2>
 			{#if dialogMode === 'rename'}
 				<input type="hidden" name="path" value={dialogPath.includes('/') ? dialogPath.slice(0, dialogPath.lastIndexOf('/')) : ''} />
-				<input type="hidden" name="name" value={dialogName} />
-				<Input bind:value={dialogName} aria-label="New name" required />
-			{:else if dialogMode === 'copy' || dialogMode === 'move'}
-				<Input name="path" bind:value={dialogPath} aria-label="Source path" required />
-				<Input name="destination" bind:value={dialogDestination} aria-label="Destination path" required />
+				<input type="hidden" name="name" value={dialogSourceName} />
+				<Input name="newName" bind:value={dialogName} aria-label="New name" required />
 			{:else}
-				<Input name="path" bind:value={dialogPath} placeholder={currentDirectory ? `${currentDirectory}/name` : 'name'} aria-label="Path" required />
+				<input type="hidden" name="directory" value={currentDirectory} />
+				<Input name="name" bind:value={dialogName} placeholder={dialogMode === 'new-folder' ? 'Folder name' : 'File name'} aria-label={dialogMode === 'new-folder' ? 'Folder name' : 'File name'} required />
 			{/if}
 			<div class="flex justify-end gap-2"><Button type="button" variant="ghost" onclick={closeAction}>Cancel</Button><Button type="submit">Save</Button></div>
 		</form>
