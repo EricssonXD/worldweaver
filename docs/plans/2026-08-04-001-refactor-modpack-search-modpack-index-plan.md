@@ -283,7 +283,7 @@ The important boundary is that the primary result owns identity and source avail
 
 ---
 
-- [x] U5. **Harden production verification and rollout coverage**
+- [ ] U5. **Harden production verification and rollout coverage**
 
 **Goal:** Prove the end-to-end behavior in the production Bun server and protect the existing exact-version invariants.
 
