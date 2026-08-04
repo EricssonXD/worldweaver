@@ -9,8 +9,10 @@ const TEST_ROOT = '/tmp/worldweaver-smoke-test';
 const FAKE_DOCKER_DIR = '/tmp/worldweaver-smoke-bin';
 const FAKE_STATE_DIR = '/tmp/worldweaver-smoke-state';
 const PORT = 5198 + Math.floor(Math.random() * 100); // avoid port collisions
+const UPSTREAM_PORT = 5298 + Math.floor(Math.random() * 100);
 
 let server: ReturnType<typeof spawn>;
+let upstream: ReturnType<typeof Bun.serve>;
 let baseUrl: string;
 
 function waitForServer(url: string, maxRetries = 40): Promise<void> {
@@ -104,6 +106,29 @@ exit 0
 	`]);
 	console.log('Seed verify:', verify.stdout.toString().trim());
 
+	// Keep primary discovery deterministic while the existing FTB release check remains real.
+	upstream = Bun.serve({
+		port: UPSTREAM_PORT,
+		fetch(request) {
+			const url = new URL(request.url);
+			if (url.pathname !== '/api/v1/modpacks') return new Response('not found', { status: 404 });
+			return new Response(JSON.stringify({
+				data: [{
+					id: 153236,
+					name: "FTB Presents Architect's Exodus",
+					slug: 'ftb-presents-architects-exodus',
+					summary: 'Integration fixture',
+					thumbnail_url: 'https://cdn.example/pack.png',
+					page_url: 'https://www.modpackindex.com/modpack/153236/ftb-presents-architects-exodus',
+					links: { 'feed-the-beast': 'https://www.feed-the-beast.com/modpacks/127_ftb_presents_architect_s_exodus' },
+					curse_info: { curse_id: 1585530 },
+					minecraft_versions: [{ name: '1.20.1' }]
+				}],
+				meta: { current_page: 1, last_page: 1, per_page: 100, total: 1 }
+			}), { headers: { 'content-type': 'application/json' } });
+		}
+	});
+
 	// Set base URL before starting server (needed for ORIGIN env var)
 	baseUrl = `http://127.0.0.1:${PORT}`;
 
@@ -112,6 +137,8 @@ exit 0
 		cwd: PROJECT_ROOT,
 		env: {
 			...process.env,
+			NODE_ENV: 'test',
+			WORLDWEAVER_MODPACK_INDEX_BASE_URL: `http://127.0.0.1:${UPSTREAM_PORT}/api/v1`,
 			PATH: `${FAKE_DOCKER_DIR}:${process.env.PATH ?? ''}`,
 			WORLDWEAVER_ROOT: TEST_ROOT,
 			WORLDWEAVER_TERMINAL_TRANSPORT: 'legacy',
@@ -135,6 +162,7 @@ exit 0
 
 afterAll(() => {
 	try { server.kill('SIGTERM'); } catch {}
+	try { upstream?.stop(); } catch {}
 	rmSync(TEST_ROOT, { recursive: true, force: true });
 	rmSync(FAKE_DOCKER_DIR, { recursive: true, force: true });
 	rmSync(FAKE_STATE_DIR, { recursive: true, force: true });
@@ -199,6 +227,18 @@ describe('smoke tests', () => {
 		expect(body.status).toBe(401);
 	});
 
+	it('saves the CurseForge key without rendering it', async () => {
+		const login = await loginPost('username=admin&password=admin');
+		const session = login.headers.get('set-cookie')?.match(/session=([^;]+)/)?.[1];
+		const key = 'cf-secret-key-123456';
+		const headers = { Cookie: `session=${session}`, Origin: baseUrl, 'Content-Type': 'application/x-www-form-urlencoded' };
+		const save = await fetch(`${baseUrl}/settings`, { method: 'POST', headers, body: new URLSearchParams({ curseforgeApiKey: key }) });
+		expect(save.status).toBe(200);
+		const html = await save.text();
+		expect(html).toContain('cf-s••••3456');
+		expect(html).not.toContain(key);
+	});
+
 	it('dashboard redirects to login when unauthenticated', async () => {
 		const res = await fetch(`${baseUrl}/`, { redirect: 'manual' });
 		expect(res.status).toBe(303);
@@ -222,6 +262,23 @@ describe('smoke tests', () => {
 		expect(pickerHtml).toContain('Choose a modpack');
 		expect(pickerHtml).toContain('All platforms');
 		expect(pickerHtml).toContain('Search modpacks');
+
+		const ftbSearch = await fetch(`${baseUrl}/shards/new/modrinth/search?platform=ftb&q=Exodus&limit=12`, { headers });
+		expect(ftbSearch.status).toBe(200);
+		const ftbBody = await ftbSearch.json();
+		expect(ftbBody.errors.ftb).toBeUndefined();
+		expect(ftbBody.discoverySource).toBe('modpack-index');
+		expect(ftbBody.results[0].title).toBe("FTB Presents Architect's Exodus");
+		expect(ftbBody.results[0].installSources).toContainEqual(expect.objectContaining({ platform: 'ftb', projectId: '127' }));
+
+		const missingPlatformVersions = await fetch(`${baseUrl}/shards/new/modrinth/versions?project=127`, { headers });
+		expect(missingPlatformVersions.status).toBe(400);
+
+		const ftbVersions = await fetch(`${baseUrl}/shards/new/modrinth/versions?platform=ftb&project=127`, { headers });
+		expect(ftbVersions.status).toBe(200);
+		const versions = await ftbVersions.json();
+		expect(versions.length).toBeGreaterThan(0);
+		expect(versions[0]).toMatchObject({ platform: 'ftb', projectId: '127' });
 
 		const create = await fetch(`${baseUrl}/shards/new`, {
 			method: 'POST',

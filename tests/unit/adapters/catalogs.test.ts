@@ -24,7 +24,7 @@ describe('CurseForgeCatalog', () => {
 		});
 		const page = await new CurseForgeCatalog().searchPage('pack');
 		expect(page.totalHits).toBe(1);
-		expect(page.results[0]).toMatchObject({ platform: 'curseforge', projectId: '123', iconUrl: 'https://cdn/icon.png', author: 'Author' });
+		expect(page.results[0]).toMatchObject({ installSources: [{ platform: 'curseforge', projectId: '123', projectSlug: 'pack' }], iconUrl: 'https://cdn/icon.png', author: 'Author' });
 	});
 
 	it('requires an API key', async () => {
@@ -34,17 +34,22 @@ describe('CurseForgeCatalog', () => {
 });
 
 describe('FtbCatalog', () => {
+	it('treats the API no-match response as an empty page', async () => {
+		mockJson({ status: 'error', message: 'No matching packs.', target: '' });
+		await expect(new FtbCatalog().searchPage('Exodus')).resolves.toMatchObject({ results: [], totalHits: 0, offset: 0 });
+	});
+
 	it('maps detailed search cards and versions', async () => {
 		mockJson({
-			packs: [{ id: 31, name: 'FTB Pack', synopsis: 'Summary', art: [{ type: 'square', url: 'https://cdn/ftb.png' }], authors: [{ name: 'FTB Team' }], tags: [{ name: '1.20.1' }] }],
+			packs: [{ id: 127, name: "FTB Presents Architect's Exodus", synopsis: 'Summary', art: [{ type: 'square', url: 'https://cdn/ftb.png' }], authors: [{ name: 'FTB Team' }], tags: [{ name: '1.20.1' }] }],
 			total: 1,
 			limit: 12
 		});
-		const result = await new FtbCatalog().searchPage('pack');
-		expect(result.results[0]).toMatchObject({ platform: 'ftb', projectId: '31', iconUrl: 'https://cdn/ftb.png', author: 'FTB Team' });
+		const result = await new FtbCatalog().searchPage('Exodus');
+		expect(result.results[0]).toMatchObject({ installSources: [{ platform: 'ftb', projectId: '127', projectSlug: '127' }], title: "FTB Presents Architect's Exodus", iconUrl: 'https://cdn/ftb.png', author: 'FTB Team' });
 
 		mockJson({ versions: [{ id: 42, name: '1.0.0', released: 1700000000, targets: [{ name: 'minecraft', version: '1.20.1', type: 'game' }, { name: 'forge', type: 'modloader' }] }] });
-		const versions = await new FtbCatalog().getVersions('31');
-		expect(versions[0]).toMatchObject({ versionId: '42', projectId: '31', gameVersions: ['1.20.1'], loaders: ['forge'] });
+		const versions = await new FtbCatalog().getVersions('127');
+		expect(versions[0]).toMatchObject({ versionId: '42', projectId: '127', gameVersions: ['1.20.1'], loaders: ['forge'] });
 	});
 });

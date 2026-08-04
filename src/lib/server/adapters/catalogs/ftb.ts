@@ -29,9 +29,11 @@ interface FtbPack {
 	versions?: FtbVersion[];
 }
 interface FtbSearchResponse {
-	packs: (number | FtbPack)[];
+	packs?: (number | FtbPack)[];
 	total?: number;
 	limit?: number;
+	status?: string;
+	message?: string;
 }
 
 function artUrl(art: FtbArt[] | undefined): string | undefined {
@@ -40,9 +42,7 @@ function artUrl(art: FtbArt[] | undefined): string | undefined {
 
 function toSearchResult(pack: FtbPack): CatalogSearchResult {
 	return {
-		platform: 'ftb',
-		projectId: String(pack.id),
-		projectSlug: String(pack.id),
+		installSources: [{ platform: 'ftb', projectId: String(pack.id), projectSlug: String(pack.id) }],
 		title: pack.name,
 		description: pack.synopsis ?? '',
 		versions: pack.tags?.map((tag) => tag.name).filter(Boolean) as string[] ?? [],
@@ -79,6 +79,9 @@ export class FtbCatalog implements Catalog {
 			url: `${BASE_URL}/modpack/search/${limit}/detailed?${params}`,
 			provider: 'FTB'
 		});
+		if (data?.status === 'error' && data.message === 'No matching packs.') {
+			return { results: [], totalHits: 0, offset: 0, limit, hasNextPage: false };
+		}
 		if (!data || !Array.isArray(data.packs)) throw new WorldweaverError('CATALOG_RESPONSE_INVALID', 'FTB search response is malformed');
 
 		const packs = data.packs.filter((pack): pack is FtbPack => typeof pack === 'object' && pack !== null);
@@ -87,7 +90,8 @@ export class FtbCatalog implements Catalog {
 			// ponytail: the public FTB search API has no offset; don't expose a fake next page.
 			totalHits: packs.length,
 			offset: 0,
-			limit: data.limit ?? limit
+			limit: data.limit ?? limit,
+			hasNextPage: false
 		};
 	}
 

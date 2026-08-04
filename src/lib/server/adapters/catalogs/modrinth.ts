@@ -46,9 +46,7 @@ interface ModrinthVersion {
 
 function toSearchResult(hit: ModrinthSearchHit): CatalogSearchResult {
 	return {
-		platform: 'modrinth',
-		projectId: hit.project_id,
-		projectSlug: hit.slug,
+		installSources: [{ platform: 'modrinth', projectId: hit.project_id, projectSlug: hit.slug }],
 		title: hit.title,
 		description: hit.description ?? '',
 		versions: hit.versions ?? [],
@@ -110,11 +108,14 @@ export class ModrinthCatalog implements Catalog {
 			throw new WorldweaverError('CATALOG_RESPONSE_INVALID', 'Modrinth search response is malformed');
 		}
 
+		const totalHits = data.total_hits ?? data.hits.length;
+		const pageOffset = data.offset ?? offset;
 		return {
 			results: data.hits.map(toSearchResult),
-			totalHits: data.total_hits ?? data.hits.length,
-			offset: data.offset ?? offset,
-			limit: data.limit ?? limit
+			totalHits,
+			offset: pageOffset,
+			limit: data.limit ?? limit,
+			hasNextPage: pageOffset + data.hits.length < totalHits
 		};
 	}
 

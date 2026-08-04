@@ -6,6 +6,8 @@ import type {
 	CatalogVersion
 } from '$lib/server/contracts/catalog';
 import { WorldweaverError } from '$lib/server/core/errors';
+import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
+import { getSettings } from '$lib/server/adapters/persistence/settings-store';
 import { fetchCatalogJson } from './http';
 
 const BASE_URL = 'https://api.curseforge.com/v1';
@@ -47,7 +49,7 @@ interface CurseForgeFileResponse {
 }
 
 function apiKey(): string {
-	const key = process.env.CF_API_KEY;
+	const key = getSettings(getDatabaseSync()).curseforge_api_key?.trim() || process.env.CF_API_KEY;
 	if (!key) {
 		throw new WorldweaverError('CATALOG_UNAVAILABLE', 'CurseForge search requires CF_API_KEY', {
 			configured: false,
@@ -59,9 +61,7 @@ function apiKey(): string {
 
 function toSearchResult(hit: CurseForgeHit): CatalogSearchResult {
 	return {
-		platform: 'curseforge',
-		projectId: String(hit.id),
-		projectSlug: hit.slug,
+		installSources: [{ platform: 'curseforge', projectId: String(hit.id), projectSlug: hit.slug }],
 		title: hit.name,
 		description: hit.summary ?? '',
 		versions: [...new Set((hit.latestFilesIndexes ?? []).map((file) => file.gameVersion).filter(Boolean) as string[])],
@@ -107,11 +107,15 @@ export class CurseForgeCatalog implements Catalog {
 			provider: 'CurseForge'
 		});
 		if (!data || !Array.isArray(data.data)) throw new WorldweaverError('CATALOG_RESPONSE_INVALID', 'CurseForge search response is malformed');
+		const pageOffset = data.pagination?.index ?? offset;
+		const pageLimit = data.pagination?.pageSize ?? limit;
+		const totalHits = data.pagination?.totalCount ?? data.data.length;
 		return {
 			results: data.data.map(toSearchResult),
-			totalHits: data.pagination?.totalCount ?? data.data.length,
-			offset: data.pagination?.index ?? offset,
-			limit: data.pagination?.pageSize ?? limit
+			totalHits,
+			offset: pageOffset,
+			limit: pageLimit,
+			hasNextPage: pageOffset + data.data.length < totalHits
 		};
 	}
 

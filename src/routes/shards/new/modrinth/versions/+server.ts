@@ -7,9 +7,10 @@ const platforms: CatalogPlatform[] = ['modrinth', 'curseforge', 'ftb'];
 
 export async function GET({ url }) {
 	const project = url.searchParams.get('project') ?? '';
-	const platform = (url.searchParams.get('platform') ?? 'modrinth') as CatalogPlatform;
+	const rawPlatform = url.searchParams.get('platform');
+	const platform = rawPlatform as CatalogPlatform;
 	if (!project) return json({ error: 'VALIDATION_FAILED', message: 'project is required' }, { status: 400 });
-	if (!platforms.includes(platform)) return json({ error: 'VALIDATION_FAILED', message: 'unknown platform' }, { status: 400 });
+	if (!rawPlatform || !platforms.includes(platform)) return json({ error: 'VALIDATION_FAILED', message: 'unknown platform' }, { status: 400 });
 
 	try {
 		const versions = await getAppServices().catalogs[platform].getVersions(project);

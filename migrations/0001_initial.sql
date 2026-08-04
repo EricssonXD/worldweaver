@@ -46,6 +46,7 @@ CREATE TABLE audit_log (
 
 CREATE TABLE settings (
   id INTEGER PRIMARY KEY CHECK (id = 1),
+  curseforge_api_key TEXT,
   tcp_port_start INTEGER NOT NULL DEFAULT 25565,
   tcp_port_end INTEGER NOT NULL DEFAULT 26000,
   udp_port_start INTEGER NOT NULL DEFAULT 25565,

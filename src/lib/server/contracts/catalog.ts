@@ -3,12 +3,20 @@ export type CatalogPlatform = 'modrinth' | 'curseforge' | 'ftb';
 export interface CatalogSearchOptions {
 	offset?: number;
 	limit?: number;
+	platform?: CatalogPlatform | 'all';
+}
+
+export interface CatalogInstallSource {
+	platform: CatalogPlatform;
+	projectId: string;
+	projectSlug: string;
+	url?: string;
 }
 
 export interface CatalogSearchResult {
-	platform?: CatalogPlatform;
-	projectId: string;
-	projectSlug: string;
+	modpackIndexId?: string;
+	modpackIndexUrl?: string;
+	installSources: CatalogInstallSource[];
 	title: string;
 	description: string;
 	versions: string[];
@@ -21,6 +29,7 @@ export interface CatalogSearchPage {
 	totalHits: number;
 	offset: number;
 	limit: number;
+	hasNextPage: boolean;
 }
 
 export interface CatalogVersion {

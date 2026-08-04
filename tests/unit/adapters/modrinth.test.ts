@@ -56,11 +56,11 @@ describe('ModrinthCatalog.search', () => {
 		mockFetch(jsonResponse(SEARCH_FIXTURE));
 		const results = await catalog.search('better');
 		expect(results).toHaveLength(1);
-		expect(results[0].projectId).toBe('abc123');
-		expect(results[0].projectSlug).toBe('better-mc');
+		expect(results[0].installSources).toEqual([{ platform: 'modrinth', projectId: 'abc123', projectSlug: 'better-mc' }]);
 		expect(results[0].title).toBe('Better MC');
 		expect(results[0].versions).toContain('1.21.1');
 		expect(results[0].iconUrl).toBe('https://cdn.modrinth.com/icon.png');
+		expect(results[0].installSources[0].platform).toBe('modrinth');
 		expect(results[0].author).toBe('Author');
 	});
 

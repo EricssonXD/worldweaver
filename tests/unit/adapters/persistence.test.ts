@@ -194,4 +194,9 @@ describe('settings store', () => {
 		const s = getSettings(db);
 		expect(s.udp_port_start).toBe(30000);
 	});
+
+	it('stores the CurseForge API key server-side', () => {
+		updateSettings(db, { curseforge_api_key: 'cf-secret-key' });
+		expect(getSettings(db).curseforge_api_key).toBe('cf-secret-key');
+	});
 });
