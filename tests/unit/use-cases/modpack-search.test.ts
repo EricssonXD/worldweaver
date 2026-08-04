@@ -62,6 +62,14 @@ describe('createModpackSearchService', () => {
 		expect(calls).toBe(0);
 	});
 
+	it('throws unavailable when every fallback fails', async () => {
+		const down = catalog(new Error('down'));
+		await expect(createModpackSearchService({
+			primary: { searchPage: async () => { throw new WorldweaverError('CATALOG_UNAVAILABLE', 'primary down'); } },
+			fallbacks: { modrinth: down, curseforge: down, ftb: down }
+		}).search('pack', { platform: 'all' })).rejects.toMatchObject({ code: 'CATALOG_UNAVAILABLE' });
+	});
+
 	it('returns successful fallback results and keyed errors', async () => {
 		const result = await createModpackSearchService({
 			primary: { searchPage: async () => { throw new WorldweaverError('CATALOG_RESPONSE_INVALID', 'bad'); } },
