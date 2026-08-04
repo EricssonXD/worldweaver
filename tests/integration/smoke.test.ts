@@ -180,7 +180,11 @@ exit 0
 				return json({ packs: [{ id: 777, name: 'FTB fixture', synopsis: 'Fallback result', versions: [{ id: 9001, name: '1.0.0', targets: [{ name: 'minecraft', version: '1.20.1' }] }] }], total: 1, limit: 12 });
 			}
 			if (url.pathname === '/ftb/public/ftb/127' || url.pathname === '/ftb/public/ftb/777' || url.pathname === '/ftb/public/ftb/778') {
-				return json({ versions: [{ id: url.pathname.endsWith('/778') ? 9002 : url.pathname.endsWith('/127') ? 127001 : 9001, name: '1.0.0', targets: [{ name: 'minecraft', version: '1.20.1' }] }] });
+				const currentId = url.pathname.endsWith('/778') ? 9002 : url.pathname.endsWith('/127') ? 127001 : 9001;
+				return json({ versions: [
+					{ id: currentId - 1, name: '0.9.0', released: 1704067200, targets: [{ name: 'minecraft', version: '1.20.1' }] },
+					{ id: currentId, name: '1.0.0', released: 1735689600, targets: [{ name: 'minecraft', version: '1.20.1' }] }
+				] });
 			}
 			return new Response('not found', { status: 404 });
 		}

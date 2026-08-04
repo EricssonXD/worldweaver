@@ -14,7 +14,12 @@ export async function GET({ url }) {
 
 	try {
 		const versions = await getAppServices().catalogs[platform].getVersions(project);
-		const compatible = platform === 'modrinth' ? versions.filter((version) => version.downloadUrl.includes('.mrpack')) : versions;
+		const compatible = (platform === 'modrinth' ? versions.filter((version) => version.downloadUrl.includes('.mrpack')) : versions)
+			.sort((left, right) => {
+				const leftTime = Date.parse(left.releaseDate);
+				const rightTime = Date.parse(right.releaseDate);
+				return (Number.isNaN(rightTime) ? Number.NEGATIVE_INFINITY : rightTime) - (Number.isNaN(leftTime) ? Number.NEGATIVE_INFINITY : leftTime);
+			});
 		return json(
 			compatible.map((version) => ({
 				versionId: version.versionId,

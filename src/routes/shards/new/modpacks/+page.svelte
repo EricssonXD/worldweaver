@@ -3,6 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import * as Card from '$lib/components/ui/card';
+	import * as Dialog from '$lib/components/ui/dialog/index.js';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Badge } from '$lib/components/ui/badge';
@@ -27,7 +28,11 @@
 	let platformErrors = $state<Record<string, string>>({});
 	let selected = $state<Result | null>(null);
 	let selectedSource = $state<InstallSource | null>(null);
+	let selectedSourceKey = $state('');
+	let releaseDialogOpen = $state(false);
 	let versions = $state<Version[]>([]);
+	let selectedVersionId = $state('');
+	let selectedVersion = $derived(versions.find((version) => version.versionId === selectedVersionId) ?? null);
 	let versionsLoading = $state(false);
 	let versionsError = $state<string | null>(null);
 	let searchController: AbortController | null = null;
@@ -38,11 +43,18 @@
 		return labels[source.platform];
 	}
 
+	function sourceKey(source: InstallSource): string {
+		return `${source.platform}:${source.projectId}`;
+	}
+
 	function clearSelection() {
 		versionsController?.abort();
+		releaseDialogOpen = false;
 		selected = null;
 		selectedSource = null;
+		selectedSourceKey = '';
 		versions = [];
+		selectedVersionId = '';
 		versionsError = null;
 	}
 
@@ -84,6 +96,7 @@
 		versionsController = controller;
 		const request = ++versionsRequest;
 		versions = [];
+		selectedVersionId = '';
 		versionsError = null;
 		versionsLoading = true;
 		try {
@@ -105,16 +118,26 @@
 	function chooseSource(source: InstallSource) {
 		if (!selected) return;
 		selectedSource = source;
+		selectedSourceKey = sourceKey(source);
+		selectedVersionId = '';
 		void loadVersions(selected, source);
+	}
+
+	function chooseSourceFromInput(event: Event) {
+		const key = (event.currentTarget as HTMLSelectElement).value;
+		const source = selected?.installSources.find((item) => sourceKey(item) === key);
+		if (source) chooseSource(source);
 	}
 
 	function chooseResult(result: Result) {
 		clearSelection();
 		selected = result;
-		if (result.installSources.length === 1) {
-			selectedSource = result.installSources[0];
-			void loadVersions(result, result.installSources[0]);
-		}
+		releaseDialogOpen = true;
+		if (result.installSources.length === 1) chooseSource(result.installSources[0]);
+	}
+
+	function chooseVersionFromInput(event: Event) {
+		selectedVersionId = (event.currentTarget as HTMLSelectElement).value;
 	}
 
 	async function useVersion(version: Version) {
@@ -140,6 +163,7 @@
 			params.set('ftbModpackId', source.projectId);
 			params.set('ftbVersionId', version.versionId);
 		}
+		releaseDialogOpen = false;
 		await goto(`/shards/new?${params}`);
 	}
 
@@ -196,13 +220,53 @@
 		<div class="mt-4 flex justify-between"><Button variant="outline" disabled={offset === 0 || loading} onclick={() => search(Math.max(0, offset - 12))}>Previous</Button><Button variant="outline" disabled={!hasNextPage || loading} onclick={() => search(offset + 12)}>Next</Button></div>
 	{/if}
 
-	{#if selected}
-		<Card.Root class="mt-6">
-			<Card.Header><Card.Title>Choose a release</Card.Title><Card.Description>{selected.title}</Card.Description></Card.Header>
-			<Card.Content>
-				{#if selected.installSources.length > 1}<fieldset class="mb-4 space-y-2"><legend class="text-sm font-medium">Install source</legend><div class="flex flex-wrap gap-2" role="radiogroup" aria-label={`Install source for ${selected.title}`}>{#each selected.installSources as source}<button type="button" role="radio" aria-checked={selectedSource?.platform === source.platform && selectedSource?.projectId === source.projectId} class="rounded-md border px-3 py-1.5 text-sm hover:bg-muted" class:bg-primary={selectedSource?.platform === source.platform && selectedSource?.projectId === source.projectId} class:text-primary-foreground={selectedSource?.platform === source.platform && selectedSource?.projectId === source.projectId} onclick={() => chooseSource(source)}>{sourceName(source)}</button>{/each}</div></fieldset>{/if}
-				{#if !selectedSource}<p class="text-sm text-muted-foreground" aria-live="polite">Choose an install source to load releases.</p>{:else if versionsLoading}<p class="text-sm text-muted-foreground" aria-live="polite">Loading {sourceName(selectedSource)} releases…</p>{:else if versionsError}<div class="flex items-center justify-between gap-3 rounded-md bg-destructive/10 p-3 text-sm text-destructive" role="alert"><span>{versionsError}</span><Button size="sm" variant="outline" onclick={() => void loadVersions(selected!, selectedSource!)}>Retry</Button></div>{:else if !versions.length}<p class="text-sm text-muted-foreground">No installable releases found on {sourceName(selectedSource)}.</p>{:else}<div class="divide-y rounded-md border" aria-live="polite">{#each versions as version}<div class="flex flex-wrap items-center justify-between gap-3 p-3"><div><p class="font-medium">{version.versionNumber}</p><p class="text-xs text-muted-foreground">MC {version.gameVersions.join(', ') || '?'} · {version.loader ?? 'loader in pack'} · {formatDate(version.releaseDate)}</p></div><Button size="sm" aria-label={`Use ${version.versionNumber} from ${sourceName(selectedSource)}`} onclick={() => useVersion(version)}>Use this release</Button></div>{/each}</div>{/if}
-			</Card.Content>
-		</Card.Root>
-	{/if}
+	<Dialog.Root bind:open={releaseDialogOpen}>
+		<Dialog.Content class="sm:max-w-lg">
+			<Dialog.Header>
+				<Dialog.Title>Choose a release</Dialog.Title>
+				<Dialog.Description>{selected?.title ?? 'Choose a modpack source and release.'}</Dialog.Description>
+			</Dialog.Header>
+
+			{#if selected}
+				<div class="flex flex-col gap-5">
+					<div class="flex flex-col gap-2">
+						<label for="install-source" class="text-sm font-medium">Install source</label>
+						<select id="install-source" value={selectedSourceKey} onchange={chooseSourceFromInput} class="h-10 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/30">
+							<option value="" disabled>Choose a provider…</option>
+							{#each selected.installSources as source}
+								<option value={sourceKey(source)}>{sourceName(source)} · {source.projectSlug}</option>
+							{/each}
+						</select>
+						<p class="text-xs text-muted-foreground">The provider resolves the downloadable release and installation metadata.</p>
+					</div>
+
+					{#if !selectedSource}
+						<p class="rounded-md border border-dashed p-4 text-sm text-muted-foreground" aria-live="polite">Choose an install source to load releases.</p>
+					{:else if versionsLoading}
+						<p class="rounded-md border border-dashed p-4 text-sm text-muted-foreground" aria-live="polite">Loading {sourceName(selectedSource)} releases…</p>
+					{:else if versionsError}
+						<div class="flex items-center justify-between gap-3 rounded-md bg-destructive/10 p-3 text-sm text-destructive" role="alert"><span>{versionsError}</span><Button size="sm" variant="outline" onclick={() => void loadVersions(selected!, selectedSource!)}>Retry</Button></div>
+					{:else if !versions.length}
+						<p class="rounded-md border border-dashed p-4 text-sm text-muted-foreground">No installable releases found on {sourceName(selectedSource)}.</p>
+					{:else}
+						<div class="flex flex-col gap-2">
+							<label for="modpack-version" class="text-sm font-medium">Release</label>
+							<select id="modpack-version" value={selectedVersionId} onchange={chooseVersionFromInput} class="h-10 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/30">
+								<option value="" disabled>Select a release…</option>
+								{#each versions as version}
+									<option value={version.versionId}>{version.versionNumber} · MC {version.gameVersions.join(', ') || '?'} · {formatDate(version.releaseDate)}</option>
+								{/each}
+							</select>
+							<p class="text-xs text-muted-foreground">Newest releases appear first.</p>
+						</div>
+					{/if}
+				</div>
+			{/if}
+
+			<Dialog.Footer>
+				<Button type="button" variant="outline" onclick={() => (releaseDialogOpen = false)}>Cancel</Button>
+				<Button type="button" disabled={!selectedVersion || versionsLoading} onclick={() => selectedVersion && void useVersion(selectedVersion)}>Use this release</Button>
+			</Dialog.Footer>
+		</Dialog.Content>
+	</Dialog.Root>
 </div>
