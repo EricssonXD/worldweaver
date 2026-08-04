@@ -10,7 +10,9 @@ import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
 import { getSettings } from '$lib/server/adapters/persistence/settings-store';
 import { fetchCatalogJson } from './http';
 
-const BASE_URL = 'https://api.curseforge.com/v1';
+const BASE_URL = process.env.WORLDWEAVER_TEST_MODE === '1'
+	? process.env.WORLDWEAVER_CURSEFORGE_BASE_URL ?? 'https://api.curseforge.com/v1'
+	: 'https://api.curseforge.com/v1';
 const MINECRAFT_GAME_ID = 432;
 const MODPACK_CLASS_ID = 4471;
 

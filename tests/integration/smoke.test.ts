@@ -1,7 +1,7 @@
 // @ts-nocheck — integration test, not part of SvelteKit build
 import { describe, it, expect, beforeAll, afterAll } from 'bun:test';
 import { spawn } from 'node:child_process';
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const PROJECT_ROOT = resolve(import.meta.dir, '../..');
@@ -14,6 +14,7 @@ const UPSTREAM_PORT = 5298 + Math.floor(Math.random() * 100);
 let server: ReturnType<typeof spawn>;
 let upstream: ReturnType<typeof Bun.serve>;
 let baseUrl: string;
+const upstreamRequests: string[] = [];
 
 function waitForServer(url: string, maxRetries = 40): Promise<void> {
 	return new Promise((resolve, reject) => {
@@ -106,26 +107,82 @@ exit 0
 	`]);
 	console.log('Seed verify:', verify.stdout.toString().trim());
 
-	// Keep primary discovery deterministic while the existing FTB release check remains real.
+	const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
+		status,
+		headers: { 'content-type': 'application/json' }
+	});
+	const primaryPack = {
+		id: 153236,
+		name: "FTB Presents Architect's Exodus",
+		slug: 'ftb-presents-architects-exodus',
+		summary: 'Integration fixture',
+		thumbnail_url: 'https://cdn.example/pack.png',
+		page_url: 'https://www.modpackindex.com/modpack/153236/ftb-presents-architects-exodus',
+		links: { 'feed-the-beast': 'https://www.feed-the-beast.com/modpacks/127_ftb_presents_architect_s_exodus' },
+		curse_info: { curse_id: 1585530 },
+		minecraft_versions: [{ name: '1.20.1' }]
+	};
+	const multiSourcePack = {
+		id: 200001,
+		name: 'Multi-source Fixture',
+		summary: 'All providers',
+		page_url: 'https://www.modpackindex.com/modpack/200001/multi-source-fixture',
+		links: {
+			modrinth: 'https://modrinth.com/modpack/multi-source',
+			curseforge: 'https://www.curseforge.com/minecraft/modpacks/multi-source',
+			'feed-the-beast': 'https://www.feed-the-beast.com/modpacks/777_multi_source_fixture'
+		},
+		modrinth_info: { project_id: 'mr-multi', slug: 'multi-source' },
+		curse_info: { curse_id: 300001 },
+		minecraft_versions: [{ name: '1.20.1' }]
+	};
 	upstream = Bun.serve({
 		port: UPSTREAM_PORT,
 		fetch(request) {
 			const url = new URL(request.url);
-			if (url.pathname !== '/api/v1/modpacks') return new Response('not found', { status: 404 });
-			return new Response(JSON.stringify({
-				data: [{
-					id: 153236,
-					name: "FTB Presents Architect's Exodus",
-					slug: 'ftb-presents-architects-exodus',
-					summary: 'Integration fixture',
-					thumbnail_url: 'https://cdn.example/pack.png',
-					page_url: 'https://www.modpackindex.com/modpack/153236/ftb-presents-architects-exodus',
-					links: { 'feed-the-beast': 'https://www.feed-the-beast.com/modpacks/127_ftb_presents_architect_s_exodus' },
-					curse_info: { curse_id: 1585530 },
-					minecraft_versions: [{ name: '1.20.1' }]
-				}],
-				meta: { current_page: 1, last_page: 1, per_page: 100, total: 1 }
-			}), { headers: { 'content-type': 'application/json' } });
+			upstreamRequests.push(`${url.pathname}${url.search}`);
+			const query = url.searchParams.get('name') ?? url.searchParams.get('query') ?? url.searchParams.get('searchFilter') ?? url.searchParams.get('term') ?? '';
+			if (url.pathname === '/api/v1/modpacks') {
+				if (query === 'Fallback-503' || query === 'Outage') return new Response('primary unavailable', { status: 503 });
+				if (query === 'Fallback-malformed') return json({ data: {} });
+				if (query === 'Empty') return json({ data: [], meta: { current_page: 1, last_page: 1, per_page: 100, total: 0 } });
+				if (query === 'Later-page') {
+					const page = url.searchParams.get('page');
+					return json({
+						data: page === '2' ? [{ ...primaryPack, id: 200002, name: 'Later FTB Fixture', links: { 'feed-the-beast': 'https://www.feed-the-beast.com/modpacks/778_later_ftb_fixture' }, curse_info: undefined, minecraft_versions: [{ name: '1.20.1' }] }] : [{ ...primaryPack, id: 200003, name: 'Earlier Modrinth Fixture', links: { modrinth: 'https://modrinth.com/modpack/earlier' }, modrinth_info: { project_id: 'mr-earlier', slug: 'earlier' }, curse_info: undefined }],
+						meta: { current_page: Number(page ?? 1), last_page: 2, per_page: 100, total: 2 }
+					});
+				}
+				return json({
+					data: [query === 'Multi-source' ? multiSourcePack : primaryPack],
+					meta: { current_page: 1, last_page: 1, per_page: 100, total: 1 }
+				});
+			}
+
+			if (url.pathname === '/modrinth/v2/search') {
+				if (query === 'Outage') return new Response('modrinth unavailable', { status: 503 });
+				return json({ hits: [{ project_id: query === 'Fallback-malformed' ? 'mr-fallback' : 'mr-search', slug: 'fixture-pack', title: 'Modrinth fallback fixture', description: 'Fallback result', project_type: 'modpack', versions: ['1.20.1'] }], total_hits: 1, offset: 0, limit: 12 });
+			}
+			if (url.pathname.startsWith('/modrinth/v2/project/')) {
+			return json([{ id: 'mr-version-1', version_number: '1.0.0', game_versions: ['1.20.1'], loaders: ['fabric'], date_published: '2026-01-01T00:00:00.000Z', files: [{ url: 'https://cdn.example/mr.mrpack', filename: 'mr.mrpack', hashes: {} }] }]);
+			}
+
+			if (url.pathname === '/curseforge/v1/mods/search') {
+				if (query === 'Outage') return new Response('curseforge unavailable', { status: 503 });
+				return json({ data: [{ id: 300001, slug: 'multi-source', name: 'CurseForge fixture', summary: 'Fallback result', latestFilesIndexes: [{ gameVersion: '1.20.1' }] }], pagination: { index: 0, pageSize: 12, totalCount: 1 } });
+			}
+			if (url.pathname.startsWith('/curseforge/v1/mods/') && url.pathname.endsWith('/files')) {
+				return json({ data: [{ id: 300002, displayName: 'CurseForge 1.0.0', gameVersions: ['1.20.1'], fileDate: '2026-01-01T00:00:00.000Z', downloadUrl: 'https://cdn.example/cf.zip' }] });
+			}
+
+			if (url.pathname.includes('/ftb/public/modpack/search/')) {
+				if (query === 'Outage') return new Response('ftb unavailable', { status: 503 });
+				return json({ packs: [{ id: 777, name: 'FTB fixture', synopsis: 'Fallback result', versions: [{ id: 9001, name: '1.0.0', targets: [{ name: 'minecraft', version: '1.20.1' }] }] }], total: 1, limit: 12 });
+			}
+			if (url.pathname === '/ftb/public/ftb/127' || url.pathname === '/ftb/public/ftb/777' || url.pathname === '/ftb/public/ftb/778') {
+				return json({ versions: [{ id: url.pathname.endsWith('/778') ? 9002 : url.pathname.endsWith('/127') ? 127001 : 9001, name: '1.0.0', targets: [{ name: 'minecraft', version: '1.20.1' }] }] });
+			}
+			return new Response('not found', { status: 404 });
 		}
 	});
 
@@ -138,7 +195,12 @@ exit 0
 		env: {
 			...process.env,
 			NODE_ENV: 'test',
+			WORLDWEAVER_TEST_MODE: '1',
 			WORLDWEAVER_MODPACK_INDEX_BASE_URL: `http://127.0.0.1:${UPSTREAM_PORT}/api/v1`,
+			WORLDWEAVER_MODRINTH_BASE_URL: `http://127.0.0.1:${UPSTREAM_PORT}/modrinth/v2`,
+			WORLDWEAVER_CURSEFORGE_BASE_URL: `http://127.0.0.1:${UPSTREAM_PORT}/curseforge/v1`,
+			WORLDWEAVER_FTB_BASE_URL: `http://127.0.0.1:${UPSTREAM_PORT}/ftb/public`,
+			CF_API_KEY: 'integration-test-key',
 			PATH: `${FAKE_DOCKER_DIR}:${process.env.PATH ?? ''}`,
 			WORLDWEAVER_ROOT: TEST_ROOT,
 			WORLDWEAVER_TERMINAL_TRANSPORT: 'legacy',
@@ -428,4 +490,83 @@ describe('smoke tests', () => {
 		expect(cancelledHtml).toContain('Startup failed: Startup cancelled');
 		expect(cancelledHtml).toContain('>stopped<');
 	}, 15000);
+
+	it('covers bounded source filtering, release handoff, and provider IDs in the manifest', async () => {
+		const login = await loginPost('username=admin&password=admin');
+		const session = login.headers.get('set-cookie')?.match(/session=([^;]+)/)?.[1];
+		const headers = { Cookie: `session=${session}`, Origin: baseUrl, 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'text/html' };
+
+		const multiSource = await fetch(`${baseUrl}/shards/new/modrinth/search?platform=all&q=Multi-source&limit=12`, { headers });
+		expect(multiSource.status).toBe(200);
+		const multiBody = await multiSource.json();
+		expect(multiBody.results).toHaveLength(1);
+		expect(multiBody.results[0].installSources).toEqual(expect.arrayContaining([
+			expect.objectContaining({ platform: 'modrinth', projectId: 'mr-multi' }),
+			expect.objectContaining({ platform: 'curseforge', projectId: '300001' }),
+			expect.objectContaining({ platform: 'ftb', projectId: '777' })
+		]));
+
+		const laterPage = await fetch(`${baseUrl}/shards/new/modrinth/search?platform=ftb&q=Later-page&limit=12`, { headers });
+		expect(laterPage.status).toBe(200);
+		const laterBody = await laterPage.json();
+		expect(laterBody.results[0].installSources[0]).toMatchObject({ platform: 'ftb', projectId: '778' });
+		expect(laterBody.hasNextPage).toBe(false);
+		expect(upstreamRequests.some((request) => request.includes('/api/v1/modpacks') && request.includes('page=2'))).toBe(true);
+
+		const modrinthVersions = await fetch(`${baseUrl}/shards/new/modrinth/versions?platform=modrinth&project=mr-multi`, { headers });
+		const modrinthBody = await modrinthVersions.json();
+		expect(modrinthVersions.status).toBe(200);
+		expect(modrinthBody[0]).toMatchObject({ platform: 'modrinth', versionId: 'mr-version-1', projectId: 'mr-multi' });
+		const curseforgeVersions = await fetch(`${baseUrl}/shards/new/modrinth/versions?platform=curseforge&project=300001`, { headers });
+		expect((await curseforgeVersions.json())[0]).toMatchObject({ platform: 'curseforge', versionId: '300002', projectId: '300001' });
+		const ftbVersions = await fetch(`${baseUrl}/shards/new/modrinth/versions?platform=ftb&project=777`, { headers });
+		expect((await ftbVersions.json())[0]).toMatchObject({ platform: 'ftb', versionId: '9001', projectId: '777' });
+
+		const create = await fetch(`${baseUrl}/shards/new`, {
+			method: 'POST',
+			headers,
+			body: new URLSearchParams({
+				driver: 'minecraft.ftb', displayName: 'U5 FTB Fixture', slug: 'u5-ftb-fixture', minecraftVersion: '1.20.1',
+				memoryMb: '2048', cpuLimit: '2', port: '25573', onlineMode: 'on', ftbModpackId: '777', ftbVersionId: '9001'
+			}),
+			redirect: 'manual'
+		});
+		expect(create.status).toBe(303);
+		const manifest = JSON.parse(readFileSync(`${TEST_ROOT}/shards/minecraft/u5-ftb-fixture/shard.json`, 'utf8'));
+		expect(manifest.game).toMatchObject({ ftbModpackId: '777', ftbVersionId: '9001' });
+	});
+
+	it('falls back only on primary failures and returns safe outage responses', async () => {
+		const login = await loginPost('username=admin&password=admin');
+		const session = login.headers.get('set-cookie')?.match(/session=([^;]+)/)?.[1];
+		const headers = { Cookie: `session=${session}`, Origin: baseUrl };
+
+		upstreamRequests.length = 0;
+		const fallback = await fetch(`${baseUrl}/shards/new/modrinth/search?platform=all&q=Fallback-503&limit=12`, { headers });
+		expect(fallback.status).toBe(200);
+		const fallbackBody = await fallback.json();
+		expect(fallbackBody.discoverySource).toBe('provider-fallback');
+		expect(fallbackBody.results).toHaveLength(3);
+		expect(fallbackBody.errors).toEqual({});
+
+		const malformed = await fetch(`${baseUrl}/shards/new/modrinth/search?platform=modrinth&q=Fallback-malformed&limit=12`, { headers });
+		expect(malformed.status).toBe(200);
+		expect((await malformed.json()).discoverySource).toBe('provider-fallback');
+
+		upstreamRequests.length = 0;
+		const empty = await fetch(`${baseUrl}/shards/new/modrinth/search?platform=all&q=Empty&limit=12`, { headers });
+		expect(empty.status).toBe(200);
+		const emptyBody = await empty.json();
+		expect(emptyBody).toMatchObject({ discoverySource: 'modpack-index', results: [], totalHits: 0, hasNextPage: false });
+		expect(upstreamRequests).toHaveLength(1);
+		expect(upstreamRequests[0]).toContain('/api/v1/modpacks');
+
+		const outage = await fetch(`${baseUrl}/shards/new/modrinth/search?platform=all&q=Outage&limit=12`, { headers });
+		expect(outage.status).toBe(502);
+		const outageBody = await outage.json();
+		expect(outageBody.error).toBe('CATALOG_UNAVAILABLE');
+		expect(outageBody.message).toBe('Modpack search is currently unavailable');
+		expect(JSON.stringify(outageBody)).not.toContain('primary unavailable');
+		expect(JSON.stringify(outageBody)).not.toContain('modrinth unavailable');
+	});
 });

@@ -8,7 +8,9 @@ import type {
 import { WorldweaverError } from '$lib/server/core/errors';
 import { fetchCatalogJson } from './http';
 
-const BASE_URL = 'https://api.modrinth.com/v2';
+const BASE_URL = process.env.WORLDWEAVER_TEST_MODE === '1'
+	? process.env.WORLDWEAVER_MODRINTH_BASE_URL ?? 'https://api.modrinth.com/v2'
+	: 'https://api.modrinth.com/v2';
 
 interface ModrinthSearchHit {
 	project_id: string;

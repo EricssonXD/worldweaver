@@ -8,7 +8,9 @@ import type {
 import { WorldweaverError } from '$lib/server/core/errors';
 import { fetchCatalogJson } from './http';
 
-const BASE_URL = 'https://api.modpacks.ch/public';
+const BASE_URL = process.env.WORLDWEAVER_TEST_MODE === '1'
+	? process.env.WORLDWEAVER_FTB_BASE_URL ?? 'https://api.modpacks.ch/public'
+	: 'https://api.modpacks.ch/public';
 
 interface FtbArt { type?: string; url?: string }
 interface FtbAuthor { name?: string }

@@ -147,7 +147,7 @@ export class ModpackIndexCatalog implements ModpackSearchProvider {
 	readonly name = 'modpack-index';
 	private readonly baseUrl: string;
 
-	constructor(baseUrl = process.env.NODE_ENV === 'test' ? process.env.WORLDWEAVER_MODPACK_INDEX_BASE_URL ?? BASE_URL : BASE_URL) {
+	constructor(baseUrl = process.env.WORLDWEAVER_TEST_MODE === '1' ? process.env.WORLDWEAVER_MODPACK_INDEX_BASE_URL ?? BASE_URL : BASE_URL) {
 		this.baseUrl = baseUrl.replace(/\/$/, '');
 	}
 
