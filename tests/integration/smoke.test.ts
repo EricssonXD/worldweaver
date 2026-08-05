@@ -322,6 +322,12 @@ describe('smoke tests', () => {
 			Accept: 'text/html'
 		};
 
+		const createPage = await fetch(`${baseUrl}/shards/new?driver=minecraft.modpack`, { headers });
+		expect(createPage.status).toBe(200);
+		const createHtml = await createPage.text();
+		expect(createHtml).toContain('Minecraft Modpack');
+		expect(createHtml).toContain('Supports Modrinth, CurseForge, and FTB');
+
 		const picker = await fetch(`${baseUrl}/shards/new/modpacks?platform=all`, { headers });
 		expect(picker.status).toBe(200);
 		const pickerHtml = await picker.text();
@@ -355,6 +361,7 @@ describe('smoke tests', () => {
 				slug: 'browser-control-test',
 				minecraftVersion: '1.21.1',
 				memoryMb: '2048',
+				initMemoryMb: '1024',
 				cpuLimit: '2',
 				port: '25571',
 				onlineMode: 'on'
@@ -388,7 +395,20 @@ describe('smoke tests', () => {
 			headers: { Cookie: `session=${session}` }
 		});
 		expect(settingsPage.status).toBe(200);
-		expect(await settingsPage.text()).toContain('Danger zone');
+		const settingsHtml = await settingsPage.text();
+		expect(settingsHtml).toContain('Danger zone');
+		expect(settingsHtml).toContain('name="initMemoryMb"');
+		expect(settingsHtml).toContain('value="1024"');
+
+		const memoryUpdate = await fetch(`${baseUrl}/shards/${shardId}?/updateMemory`, {
+			method: 'POST',
+			headers,
+			body: new URLSearchParams({ memoryMb: '4096', initMemoryMb: '1536' })
+		});
+		expect(memoryUpdate.status).toBe(200);
+
+		const updatedSettings = await fetch(`${baseUrl}/shards/${shardId}/settings`, { headers });
+		expect(await updatedSettings.text()).toContain('value="1536"');
 
 		const restartPolicy = await fetch(`${baseUrl}/shards/${shardId}?/setAutoRestart`, {
 			method: 'POST',
@@ -500,6 +520,23 @@ describe('smoke tests', () => {
 		const session = login.headers.get('set-cookie')?.match(/session=([^;]+)/)?.[1];
 		const headers = { Cookie: `session=${session}`, Origin: baseUrl, 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'text/html' };
 
+		const modrinthUrl = await fetch(`${baseUrl}/shards/new/modpacks/resolve?url=${encodeURIComponent('https://modrinth.com/modpack/fixture-pack')}`, { headers });
+		expect(modrinthUrl.status).toBe(200);
+		expect(await modrinthUrl.json()).toMatchObject({ title: 'Modrinth fallback fixture', installSource: { platform: 'modrinth', projectId: 'mr-search', projectSlug: 'fixture-pack' } });
+
+		const curseforgeUrl = await fetch(`${baseUrl}/shards/new/modpacks/resolve?url=${encodeURIComponent('https://www.curseforge.com/minecraft/modpacks/multi-source')}`, { headers });
+		expect(curseforgeUrl.status).toBe(200);
+		expect(await curseforgeUrl.json()).toMatchObject({ installSource: { platform: 'curseforge', projectId: '300001', projectSlug: 'multi-source' } });
+
+		const ftbUrl = await fetch(`${baseUrl}/shards/new/modpacks/resolve?url=${encodeURIComponent('https://www.feed-the-beast.com/modpacks/127_ftb-pack')}`, { headers });
+		expect(ftbUrl.status).toBe(200);
+		expect(await ftbUrl.json()).toMatchObject({ installSource: { platform: 'ftb', projectId: '127', projectSlug: 'ftb-pack' } });
+
+		upstreamRequests.length = 0;
+		const invalidUrl = await fetch(`${baseUrl}/shards/new/modpacks/resolve?url=${encodeURIComponent('https://example.com/modpacks/pack')}`, { headers });
+		expect(invalidUrl.status).toBe(400);
+		expect(upstreamRequests).toHaveLength(0);
+
 		const multiSource = await fetch(`${baseUrl}/shards/new/modrinth/search?platform=all&q=Multi-source&limit=12`, { headers });
 		expect(multiSource.status).toBe(200);
 		const multiBody = await multiSource.json();
@@ -538,6 +575,28 @@ describe('smoke tests', () => {
 		expect(create.status).toBe(303);
 		const manifest = JSON.parse(readFileSync(`${TEST_ROOT}/shards/minecraft/u5-ftb-fixture/shard.json`, 'utf8'));
 		expect(manifest.game).toMatchObject({ ftbModpackId: '777', ftbVersionId: '9001' });
+
+		const incompleteGenericCreate = await fetch(`${baseUrl}/shards/new`, {
+			method: 'POST',
+			headers,
+			body: new URLSearchParams({ driver: 'minecraft.modpack', modpackPlatform: 'ftb', displayName: 'Incomplete FTB Fixture', slug: 'incomplete-ftb-fixture', ftbModpackId: '777' }),
+			redirect: 'manual'
+		});
+		expect(incompleteGenericCreate.status).toBe(400);
+
+		const genericCreate = await fetch(`${baseUrl}/shards/new`, {
+			method: 'POST',
+			headers,
+			body: new URLSearchParams({
+				driver: 'minecraft.modpack', modpackPlatform: 'ftb', displayName: 'Generic FTB Fixture', slug: 'generic-ftb-fixture', minecraftVersion: '1.20.1',
+				memoryMb: '2048', cpuLimit: '2', port: '25574', onlineMode: 'on', ftbModpackId: '777', ftbVersionId: '9001'
+			}),
+			redirect: 'manual'
+		});
+		expect(genericCreate.status).toBe(303);
+		const genericManifest = JSON.parse(readFileSync(`${TEST_ROOT}/shards/minecraft/generic-ftb-fixture/shard.json`, 'utf8'));
+		expect(genericManifest.driver).toBe('minecraft.ftb');
+		expect(genericManifest.game).toMatchObject({ ftbModpackId: '777', ftbVersionId: '9001' });
 	});
 
 	it('falls back only on primary failures and returns safe outage responses', async () => {

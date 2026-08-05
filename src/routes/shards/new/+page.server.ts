@@ -5,10 +5,19 @@ import { getAppServices } from '$lib/server/composition';
 import { createShardUseCase } from '$lib/server/use-cases/shards/create-shard';
 import { WorldweaverError } from '$lib/server/core/errors';
 
+const modpackDriverIds = new Set(['minecraft.modrinth', 'minecraft.curseforge', 'minecraft.ftb']);
+
+function driverForPlatform(platform: string): string | null {
+	return platform === 'modrinth' ? 'minecraft.modrinth' : platform === 'curseforge' ? 'minecraft.curseforge' : platform === 'ftb' ? 'minecraft.ftb' : null;
+}
+
 export async function load({ url }) {
 	const services = getAppServices();
 	return {
-		drivers: services.drivers.getAll().map((driver) => ({ id: driver.id, displayName: driver.displayName })),
+		drivers: [
+			...services.drivers.getAll().filter((driver) => !modpackDriverIds.has(driver.id)).map((driver) => ({ id: driver.id, displayName: driver.displayName })),
+			{ id: 'minecraft.modpack', displayName: 'Minecraft Modpack' }
+		],
 		selectedModpack: url.searchParams.get('modpackVersionId')
 			? {
 					platform: url.searchParams.get('modpackPlatform') ?? '',
@@ -20,18 +29,22 @@ export async function load({ url }) {
 					versionNumber: url.searchParams.get('modpackVersionNumber') ?? ''
 				}
 			: null,
-		selectedDriver: url.searchParams.get('driver') ?? ''
+		selectedDriver: (url.searchParams.get('modpackVersionId') || modpackDriverIds.has(url.searchParams.get('driver') ?? '')) ? 'minecraft.modpack' : url.searchParams.get('driver') ?? ''
 	};
 }
 
 export const actions = {
 	default: async ({ request }) => {
 		const data = await request.formData();
-		const driver = String(data.get('driver') ?? '');
+		const requestedDriver = String(data.get('driver') ?? '');
+		const modpackPlatform = String(data.get('modpackPlatform') ?? '');
+		const driver = requestedDriver === 'minecraft.modpack' ? driverForPlatform(modpackPlatform) ?? '' : requestedDriver;
 		const displayName = String(data.get('displayName') ?? '');
 		const slug = String(data.get('slug') ?? '');
 		const minecraftVersion = String(data.get('minecraftVersion') ?? 'LATEST');
+		const javaVersion = String(data.get('javaVersion') ?? 'auto');
 		const memoryMb = data.get('memoryMb') ? parseInt(String(data.get('memoryMb'))) : undefined;
+		const initMemoryMb = data.get('initMemoryMb') ? parseInt(String(data.get('initMemoryMb'))) : undefined;
 		const cpuLimit = data.get('cpuLimit') ? parseInt(String(data.get('cpuLimit'))) : undefined;
 		const port = data.get('port') ? parseInt(String(data.get('port'))) : 0;
 		const onlineMode = data.get('onlineMode') !== 'off';
@@ -44,7 +57,11 @@ export const actions = {
 		const ftbModpackId = data.get('ftbModpackId') as string | null;
 		const ftbVersionId = data.get('ftbVersionId') as string | null;
 
-		if (!driver || !displayName || !slug) return fail(400, { message: 'Driver, display name, and slug are required' });
+		if (!driver || !displayName || !slug) return fail(400, { message: 'Server type, display name, and slug are required' });
+		if (requestedDriver === 'minecraft.modpack') {
+			const hasExactSelection = modpackPlatform === 'modrinth' ? Boolean(modpackProjectId && modpackVersionId) : modpackPlatform === 'curseforge' ? Boolean(curseforgeProjectId && curseforgeFileId) : modpackPlatform === 'ftb' ? Boolean(ftbModpackId && ftbVersionId) : false;
+			if (!hasExactSelection) return fail(400, { message: 'Select a modpack and exact version' });
+		}
 
 		try {
 			const root = resolveRoot();
@@ -78,7 +95,9 @@ export const actions = {
 					displayName,
 					slug,
 					minecraftVersion: resolvedMinecraftVersion,
+					javaVersion,
 					memoryMb,
+					initMemoryMb,
 					cpuLimit,
 					port,
 					onlineMode,

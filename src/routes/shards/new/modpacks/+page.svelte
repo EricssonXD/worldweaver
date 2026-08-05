@@ -18,6 +18,7 @@
 	const labels: Record<Platform, string> = { all: 'All platforms', modrinth: 'Modrinth', curseforge: 'CurseForge', ftb: 'FTB' };
 	let platform = $state<Platform>((page.url.searchParams.get('platform') as Platform) || 'all');
 	let query = $state(page.url.searchParams.get('q') ?? '');
+	let urlInput = $state(page.url.searchParams.get('url')?.trim() ?? '');
 	let offset = $state(Number(page.url.searchParams.get('offset') ?? 0) || 0);
 	let results = $state<Result[]>([]);
 	let totalHits = $state(0);
@@ -36,8 +37,11 @@
 	let versionsLoading = $state(false);
 	let versionsError = $state<string | null>(null);
 	let searchController: AbortController | null = null;
+	let urlResolutionController: AbortController | null = null;
+	let urlResolutionRequest = 0;
 	let versionsController: AbortController | null = null;
 	let versionsRequest = 0;
+	let urlLoading = $state(false);
 
 	function sourceName(source: InstallSource): string {
 		return labels[source.platform];
@@ -48,6 +52,8 @@
 	}
 
 	function clearSelection() {
+		urlResolutionRequest++;
+		urlResolutionController?.abort();
 		versionsController?.abort();
 		releaseDialogOpen = false;
 		selected = null;
@@ -58,8 +64,43 @@
 		versionsError = null;
 	}
 
+	async function resolveUrl(raw: string) {
+		searchController?.abort();
+		clearSelection();
+		urlResolutionController?.abort();
+		const controller = new AbortController();
+		urlResolutionController = controller;
+		const request = ++urlResolutionRequest;
+		urlLoading = true;
+		error = null;
+		results = [];
+		try {
+			const params = new URLSearchParams({ url: raw });
+			const response = await fetch(`/shards/new/modpacks/resolve?${params}`, { signal: controller.signal });
+			const body = await response.json();
+			if (!response.ok) throw new Error(body.message ?? 'Could not resolve modpack URL');
+			if (request !== urlResolutionRequest) return;
+			const result: Result = { title: body.title, description: '', versions: [], installSources: [body.installSource] };
+			results = [result];
+			totalHits = 1;
+			hasNextPage = false;
+			discoverySource = 'modpack-index';
+			selected = result;
+			releaseDialogOpen = true;
+			chooseSource(body.installSource);
+		} catch (cause) {
+			if ((cause as Error).name !== 'AbortError' && request === urlResolutionRequest) {
+				error = cause instanceof Error ? cause.message : 'Could not resolve modpack URL';
+				results = [];
+			}
+		} finally {
+			if (request === urlResolutionRequest) urlLoading = false;
+		}
+	}
+
 	async function search(nextOffset = offset) {
-		if (!query.trim() || loading) return;
+		if (!query.trim() || loading || urlLoading) return;
+		urlInput = '';
 		searchController?.abort();
 		searchController = new AbortController();
 		loading = true;
@@ -143,9 +184,8 @@
 	async function useVersion(version: Version) {
 		if (!selected || !selectedSource) return;
 		const source = selectedSource;
-		const driver = source.platform === 'modrinth' ? 'minecraft.modrinth' : source.platform === 'curseforge' ? 'minecraft.curseforge' : 'minecraft.ftb';
 		const params = new URLSearchParams({
-			driver,
+			driver: 'minecraft.modpack',
 			modpackPlatform: source.platform,
 			modpackProjectId: source.projectId,
 			modpackSlug: source.projectSlug,
@@ -174,7 +214,8 @@
 	}
 
 	onMount(() => {
-		if (query.trim()) void search(offset);
+		if (urlInput) void resolveUrl(urlInput);
+		else if (query.trim()) void search(offset);
 	});
 </script>
 
@@ -185,12 +226,13 @@
 	<div class="mb-6">
 		<p class="text-sm font-medium text-primary">Create Minecraft Shard</p>
 		<h1 class="text-3xl font-bold tracking-tight">Choose a modpack</h1>
-		<p class="mt-2 max-w-2xl text-muted-foreground">Search the Modpack Index, choose an install source and exact release, then finish configuring your shard.</p>
+		<p class="mt-2 max-w-2xl text-muted-foreground">Search supported modpack sources or paste a project URL. Choose an exact release, then finish configuring your shard.</p>
 	</div>
 
 	<Card.Root>
 		<Card.Content class="space-y-4 pt-6">
-			<nav aria-label="Modpack platforms" class="flex flex-wrap gap-2">
+			<p class="text-xs text-muted-foreground">Supported install platforms: Modrinth, CurseForge, and FTB. Platform filters are optional.</p>
+			<nav aria-label="Optional modpack platform filter" class="flex flex-wrap gap-2">
 				{#each Object.keys(labels) as item}
 					<button type="button" aria-pressed={platform === item} class="rounded-md border px-3 py-1.5 text-sm transition-colors hover:bg-muted" class:bg-primary={platform === item} class:text-primary-foreground={platform === item} onclick={() => { platform = item as Platform; offset = 0; clearSelection(); if (query.trim()) void search(0); }}>{labels[item as Platform]}</button>
 				{/each}
@@ -198,16 +240,16 @@
 			<form class="flex gap-2" onsubmit={(event) => { event.preventDefault(); void search(0); }}>
 				<label class="sr-only" for="modpack-search">Search modpacks</label>
 				<Input id="modpack-search" bind:value={query} placeholder={`Search ${labels[platform].toLowerCase()}...`} autocomplete="off" />
-				<Button type="submit" disabled={loading || !query.trim()} data-icon="inline-start"><SearchIcon size={15} />{loading ? 'Searching…' : 'Search'}</Button>
+				<Button type="submit" disabled={loading || urlLoading || !query.trim()} data-icon="inline-start"><SearchIcon size={15} />{loading ? 'Searching…' : 'Search'}</Button>
 			</form>
-			<p class="text-xs text-muted-foreground">Results are limited to Minecraft modpacks. Modpack Index is the discovery source; provider APIs resolve exact releases.</p>
+			<p class="text-xs text-muted-foreground">Results are limited to Minecraft modpacks. Modpack Index finds packs; provider APIs resolve exact releases. CurseForge search/install requires CF_API_KEY.</p>
 		</Card.Content>
 	</Card.Root>
 
-	{#if error}<div class="mt-4 flex items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive" role="alert"><span>{error}</span><Button size="sm" variant="outline" onclick={() => void search(offset)}>Retry</Button></div>{/if}
+	{#if error}<div class="mt-4 flex items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive" role="alert"><span>{error}</span><Button size="sm" variant="outline" onclick={() => urlInput ? void resolveUrl(urlInput) : void search(offset)}>Retry</Button></div>{/if}
 	{#if discoverySource === 'provider-fallback'}<p class="mt-4 rounded-md border border-yellow-500/30 bg-yellow-500/10 p-3 text-sm" role="status">Modpack Index is unavailable; showing provider fallback results.</p>{/if}
 	{#if Object.keys(platformErrors).length}<p class="mt-4 rounded-md border border-yellow-500/30 bg-yellow-500/10 p-3 text-sm" role="status">Some catalogs could not be searched: {Object.entries(platformErrors).map(([name, message]) => `${labels[name as Platform]} — ${message}`).join('; ')}</p>{/if}
-	{#if loading}<p class="py-12 text-center text-sm text-muted-foreground" aria-live="polite">Searching catalogs…</p>{:else if query && !results.length && !error}<div class="py-12 text-center text-sm text-muted-foreground" aria-live="polite"><p>No modpacks matched on this page.</p>{#if hasNextPage}<Button class="mt-3" variant="outline" onclick={() => search(offset + 12)}>Next page</Button>{/if}</div>{:else if results.length}
+	{#if urlLoading}<p class="py-12 text-center text-sm text-muted-foreground" aria-live="polite">Resolving modpack URL…</p>{:else if loading}<p class="py-12 text-center text-sm text-muted-foreground" aria-live="polite">Searching catalogs…</p>{:else if query && !results.length && !error}<div class="py-12 text-center text-sm text-muted-foreground" aria-live="polite"><p>No modpacks matched on this page.</p>{#if hasNextPage}<Button class="mt-3" variant="outline" onclick={() => search(offset + 12)}>Next page</Button>{/if}</div>{:else if results.length}
 		<div class="mt-6 flex items-center justify-between text-sm text-muted-foreground"><span>{results.length} result{results.length === 1 ? '' : 's'}{totalHits > results.length ? ` · ${totalHits} matching` : ''}</span><span>Showing {offset + 1}–{offset + results.length}</span></div>
 		<div class="mt-3 grid gap-3 md:grid-cols-2" aria-live="polite">
 			{#each results as result}
@@ -229,16 +271,20 @@
 
 			{#if selected}
 				<div class="flex flex-col gap-5">
-					<div class="flex flex-col gap-2">
-						<label for="install-source" class="text-sm font-medium">Install source</label>
-						<select id="install-source" value={selectedSourceKey} onchange={chooseSourceFromInput} class="h-10 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/30">
-							<option value="" disabled>Choose a provider…</option>
-							{#each selected.installSources as source}
-								<option value={sourceKey(source)}>{sourceName(source)} · {source.projectSlug}</option>
-							{/each}
-						</select>
-						<p class="text-xs text-muted-foreground">The provider resolves the downloadable release and installation metadata.</p>
-					</div>
+					{#if selected.installSources.length > 1}
+						<div class="flex flex-col gap-2">
+							<label for="install-source" class="text-sm font-medium">Install source</label>
+							<select id="install-source" value={selectedSourceKey} onchange={chooseSourceFromInput} class="h-10 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/30">
+								<option value="" disabled>Choose a provider…</option>
+								{#each selected.installSources as source}
+									<option value={sourceKey(source)}>{sourceName(source)} · {source.projectSlug}</option>
+								{/each}
+							</select>
+							<p class="text-xs text-muted-foreground">This pack is available from multiple supported platforms.</p>
+						</div>
+					{:else if selectedSource}
+						<p class="text-sm text-muted-foreground">Install source: <span class="font-medium text-foreground">{sourceName(selectedSource)}</span> · {selectedSource.projectSlug}</p>
+					{/if}
 
 					{#if !selectedSource}
 						<p class="rounded-md border border-dashed p-4 text-sm text-muted-foreground" aria-live="polite">Choose an install source to load releases.</p>

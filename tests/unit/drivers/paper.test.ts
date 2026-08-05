@@ -104,7 +104,8 @@ describe('PaperDriver.createManifest', () => {
 		expect(manifest.slug).toBe('my-world');
 		expect(manifest.displayName).toBe('My World');
 		expect(manifest.driver).toBe('minecraft.paper');
-		expect(manifest.runtime.image).toBe('itzg/minecraft-server:latest');
+		expect(manifest.runtime.image).toBe('itzg/minecraft-server:java21');
+		expect(manifest.runtime.javaVersion).toBe('auto');
 		expect(manifest.runtime.resources.memoryMb).toBe(2048);
 		expect(manifest.runtime.resources.cpuLimit).toBe(2);
 		expect(manifest.runtime.ports).toHaveLength(1);
@@ -176,16 +177,17 @@ describe('PaperDriver.createDeployment', () => {
 			slug: 'my-world',
 			minecraftVersion: '1.21.1',
 			memoryMb: 4096,
+			initMemoryMb: 3072,
 			cpuLimit: 4
 		});
 		const manifest = driver.createManifest(input, context);
 		const spec = driver.createDeployment(manifest, { rconPassword: 'test-rcon-pw' });
 
-		expect(spec.image).toBe('itzg/minecraft-server:latest');
+		expect(spec.image).toBe('itzg/minecraft-server:java21');
 		expect(spec.containerDataPath).toBe('/data');
 		expect(spec.environment.EULA).toBe('TRUE');
 		expect(spec.environment.TYPE).toBe('PAPER');
-		expect(spec.environment.INIT_MEMORY).toBe('4096M');
+		expect(spec.environment.INIT_MEMORY).toBe('3072M');
 		expect(spec.environment.MAX_MEMORY).toBe('4096M');
 		expect(spec.environment.MEMORY).toBeUndefined();
 		expect(spec.environment.VERSION).toBe('1.21.1');

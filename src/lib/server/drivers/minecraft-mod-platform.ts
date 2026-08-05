@@ -1,18 +1,21 @@
 import type { ServerDriver, CreateShardContext, BackupPreparationResult } from '$lib/server/contracts/server-driver';
+import { defaultInitMemoryMb, validateInitMemoryMb, validateSlug, validateDisplayName, validateMemoryMb, validateCpuLimit, validatePort, defaultMemoryMb, validateJavaVersion, minecraftImage } from '$lib/server/core/policies/validation';
 import type { ContainerRuntime } from '$lib/server/contracts/container-runtime';
 import type { ShardManifestV1 } from '$lib/server/core/shard';
+import type { JavaVersion } from '$lib/shared/constants';
 import type { ShardDeploymentSpec, ShardSecrets } from '$lib/server/core/deployment';
 import { WorldweaverError } from '$lib/server/core/errors';
 import { isPtyTerminalEnabled } from '$lib/server/terminal/config';
-import { MINECRAFT_IMAGE, minecraftMemoryEnvironment } from './minecraft-shared';
-import { validateSlug, validateDisplayName, validateMemoryMb, validateCpuLimit, validatePort, defaultMemoryMb } from '$lib/server/core/policies/validation';
+import { minecraftMemoryEnvironment } from './minecraft-shared';
 
 type Platform = 'curseforge' | 'ftb';
 export interface ModPlatformCreateInput {
 	displayName: string;
 	slug: string;
 	minecraftVersion: string;
+	javaVersion: JavaVersion;
 	memoryMb: number;
+	initMemoryMb: number;
 	cpuLimit: number;
 	port: number;
 	onlineMode: boolean;
@@ -38,15 +41,19 @@ function parseInput(raw: unknown, platform: Platform): ModPlatformCreateInput {
 	const slug = validateSlug(data.slug), name = validateDisplayName(data.displayName);
 	if (!slug.success || !name.success) throw new WorldweaverError('VALIDATION_FAILED', [...slug.issues, ...name.issues].map(i => i.message).join('; '));
 	const driverId = platform === 'curseforge' ? 'minecraft.curseforge' : 'minecraft.ftb';
-	const memory = validateMemoryMb(data.memoryMb ?? defaultMemoryMb(driverId)), cpu = validateCpuLimit(data.cpuLimit ?? 2);
-	if (!memory.success || !cpu.success) throw new WorldweaverError('VALIDATION_FAILED', [...memory.issues, ...cpu.issues].map(i => i.message).join('; '));
+	const javaResult = validateJavaVersion(data.javaVersion ?? 'auto');
+	if (!javaResult.success) throw new WorldweaverError('VALIDATION_FAILED', javaResult.issues.map(i => i.message).join('; '));
+	const memoryMb = data.memoryMb ?? defaultMemoryMb(driverId);
+	const memory = validateMemoryMb(memoryMb), initMemory = validateInitMemoryMb(data.initMemoryMb ?? defaultInitMemoryMb(driverId, Number(memoryMb)), memoryMb), cpu = validateCpuLimit(data.cpuLimit ?? 2);
+	if (!memory.success || !initMemory.success || !cpu.success) throw new WorldweaverError('VALIDATION_FAILED', [...memory.issues, ...initMemory.issues, ...cpu.issues].map(i => i.message).join('; '));
 	const port = data.port ?? 0;
 	if (port !== 0 && !validatePort(port).success) throw new WorldweaverError('VALIDATION_FAILED', 'Port must be between 1 and 65535');
 	if (platform === 'curseforge') required(data, 'curseforgeSlug');
 	else required(data, 'ftbModpackId');
 	return {
 		displayName: name.value!, slug: slug.value!, minecraftVersion: typeof data.minecraftVersion === 'string' ? data.minecraftVersion : 'LATEST',
-		memoryMb: memory.value!, cpuLimit: cpu.value!, port: Number(port), onlineMode: data.onlineMode !== false, whitelistEnabled: data.whitelistEnabled === true,
+		javaVersion: javaResult.value!,
+		memoryMb: memory.value!, initMemoryMb: initMemory.value!, cpuLimit: cpu.value!, port: Number(port), onlineMode: data.onlineMode !== false, whitelistEnabled: data.whitelistEnabled === true,
 		...(platform === 'curseforge' ? { curseforgeSlug: data.curseforgeSlug as string, curseforgeFileId: typeof data.curseforgeFileId === 'string' ? data.curseforgeFileId : undefined } : { ftbModpackId: data.ftbModpackId as string, ftbVersionId: typeof data.ftbVersionId === 'string' ? data.ftbVersionId : undefined })
 	};
 }
@@ -61,7 +68,7 @@ function createDriver(platform: Platform): ServerDriver<ModPlatformCreateInput> 
 		parseCreateInput: raw => parseInput(raw, platform),
 		createManifest: (input, _context) => ({
 			schemaVersion: 1, id: crypto.randomUUID(), slug: input.slug, displayName: input.displayName, driver: id,
-			createdAt: new Date().toISOString(), runtime: { projectName: `ww-${input.slug}`, containerName: `ww-${input.slug}`, autoRestart: false, image: MINECRAFT_IMAGE, resources: { memoryMb: input.memoryMb, cpuLimit: input.cpuLimit, pidsLimit: 512 }, ports: [{ name: 'game', hostPort: input.port, containerPort: GAME_PORT, protocol: 'tcp' }] },
+			createdAt: new Date().toISOString(), runtime: { projectName: `ww-${input.slug}`, containerName: `ww-${input.slug}`, autoRestart: false, javaVersion: input.javaVersion, image: minecraftImage(input.minecraftVersion, input.javaVersion), resources: { memoryMb: input.memoryMb, initMemoryMb: input.initMemoryMb, cpuLimit: input.cpuLimit, pidsLimit: 512 }, ports: [{ name: 'game', hostPort: input.port, containerPort: GAME_PORT, protocol: 'tcp' }] },
 			game: { version: input.minecraftVersion, onlineMode: input.onlineMode, whitelistEnabled: input.whitelistEnabled, ...(isCurseForge ? { curseforgeSlug: input.curseforgeSlug, curseforgeFileId: input.curseforgeFileId } : { ftbModpackId: input.ftbModpackId, ftbVersionId: input.ftbVersionId }) }
 		}),
 		createDeployment: (manifest, secrets) => createDeployment(manifest, secrets, platform),
@@ -73,7 +80,7 @@ function createDriver(platform: Platform): ServerDriver<ModPlatformCreateInput> 
 function createDeployment(manifest: ShardManifestV1, secrets: ShardSecrets, platform: Platform): ShardDeploymentSpec {
 	const game = manifest.game as Record<string, unknown>;
 	const env: Record<string, string> = {
-		EULA: 'TRUE', TYPE: platform === 'curseforge' ? 'AUTO_CURSEFORGE' : 'FTBA', ...minecraftMemoryEnvironment(manifest.runtime.resources.memoryMb), ENABLE_RCON: isPtyTerminalEnabled() ? 'false' : 'true',
+		EULA: 'TRUE', TYPE: platform === 'curseforge' ? 'AUTO_CURSEFORGE' : 'FTBA', ...minecraftMemoryEnvironment(manifest.runtime.resources.memoryMb, manifest.runtime.resources.initMemoryMb ?? defaultInitMemoryMb(platform === 'curseforge' ? 'minecraft.curseforge' : 'minecraft.ftb', manifest.runtime.resources.memoryMb)), ENABLE_RCON: isPtyTerminalEnabled() ? 'false' : 'true',
 		...(isPtyTerminalEnabled() ? {} : { RCON_PASSWORD: secrets.rconPassword ?? crypto.randomUUID() }), FORCE_WORLD_OWNERSHIP: 'FALSE',
 		...((game.onlineMode as boolean) === false ? { ONLINE_MODE: 'FALSE' } : { ONLINE_MODE: 'TRUE' }), ...((game.whitelistEnabled as boolean) ? { ENABLE_WHITELIST: 'true' } : {})
 	};
@@ -85,7 +92,7 @@ function createDeployment(manifest: ShardManifestV1, secrets: ShardSecrets, plat
 		env.FTB_MODPACK_ID = game.ftbModpackId as string;
 		if (game.ftbVersionId) env.FTB_MODPACK_VERSION_ID = game.ftbVersionId as string;
 	}
-	return { image: manifest.runtime.image, containerDataPath: '/data', environment: env, ports: manifest.runtime.ports, resources: manifest.runtime.resources, stopGracePeriodSeconds: 30, readiness: { type: 'tcp', port: GAME_PORT, timeoutSeconds: 600 } };
+	return { image: minecraftImage(manifest.game.version, manifest.runtime.javaVersion, manifest.runtime.image), containerDataPath: '/data', environment: env, ports: manifest.runtime.ports, resources: manifest.runtime.resources, stopGracePeriodSeconds: 30, readiness: { type: 'tcp', port: GAME_PORT, timeoutSeconds: 600 } };
 }
 
 export const CurseForgeDriver = createDriver('curseforge');

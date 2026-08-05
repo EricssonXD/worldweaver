@@ -7,13 +7,17 @@ import {
 	MEMORY_MB_MAX,
 	DEFAULT_MEMORY_MB,
 	DEFAULT_MODDED_MEMORY_MB,
+	DEFAULT_INIT_MEMORY_MB,
+	DEFAULT_MODDED_INIT_MEMORY_MB,
 	CPU_LIMIT_MIN,
 	CPU_LIMIT_MAX,
 	PIDS_LIMIT_DEFAULT,
 	PORT_RANGE_DEFAULT_MIN,
-	PORT_RANGE_DEFAULT_MAX
+	PORT_RANGE_DEFAULT_MAX,
+	JAVA_VERSION_OPTIONS
 } from '$lib/shared/constants';
 import type { DriverId, PortMapping, Protocol } from '../shard';
+import type { JavaVersion } from '$lib/shared/constants';
 
 const VALID_DRIVERS: DriverId[] = [
 	'minecraft.paper',
@@ -28,6 +32,13 @@ export function defaultMemoryMb(driver: unknown): number {
 	return ['minecraft.modrinth', 'minecraft.curseforge', 'minecraft.ftb'].includes(String(driver))
 		? DEFAULT_MODDED_MEMORY_MB
 		: DEFAULT_MEMORY_MB;
+}
+
+export function defaultInitMemoryMb(driver: unknown, maxMemoryMb?: number): number {
+	const value = ['minecraft.modrinth', 'minecraft.curseforge', 'minecraft.ftb'].includes(String(driver))
+		? DEFAULT_MODDED_INIT_MEMORY_MB
+		: DEFAULT_INIT_MEMORY_MB;
+	return maxMemoryMb === undefined ? value : Math.min(value, Math.max(MEMORY_MB_MIN, maxMemoryMb - 1));
 }
 
 export interface ValidationIssue {
@@ -97,6 +108,40 @@ export function validateDriver(driver: unknown): ValidationResult<DriverId> {
 	return { success: true, value: driver as DriverId, issues: [] };
 }
 
+export function validateJavaVersion(value: unknown): ValidationResult<JavaVersion> {
+	if (typeof value !== 'string' || !(JAVA_VERSION_OPTIONS as readonly string[]).includes(value)) {
+		return {
+			success: false,
+			issues: [issue('javaVersion', `Java version must be one of: ${JAVA_VERSION_OPTIONS.join(', ')}`)]
+		};
+	}
+	return { success: true, value: value as JavaVersion, issues: [] };
+}
+
+export function javaVersionForMinecraft(version: unknown): Exclude<JavaVersion, 'auto'> | null {
+	if (typeof version !== 'string' || version.toUpperCase() === 'LATEST') return null;
+	const match = version.match(/^(\d+)\.(\d+)(?:\.(\d+))?/);
+	if (!match) return null;
+
+	const major = Number(match[1]);
+	const minor = Number(match[2]);
+	const patch = Number(match[3] ?? 0);
+	if (major >= 26) return '25';
+	if (major !== 1) return null;
+	if (minor >= 20 && (minor > 20 || patch >= 5)) return '21';
+	if (minor >= 18) return '17';
+	if (minor === 17) return '16';
+	return '8';
+}
+
+export function minecraftImage(version: unknown, javaVersion: unknown = 'auto', currentImage?: string): string {
+	if (currentImage && !currentImage.startsWith('itzg/minecraft-server:')) return currentImage;
+	const selected = validateJavaVersion(javaVersion).value;
+	if (!selected) return 'itzg/minecraft-server:latest';
+	const resolved = selected === 'auto' ? javaVersionForMinecraft(version) : selected;
+	return resolved ? `itzg/minecraft-server:java${resolved}` : 'itzg/minecraft-server:latest';
+}
+
 export function validateMemoryMb(memory: unknown): ValidationResult<number> {
 	const num = typeof memory === 'number' ? memory : Number(memory);
 	if (!Number.isFinite(num) || !Number.isInteger(num)) {
@@ -114,6 +159,21 @@ export function validateMemoryMb(memory: unknown): ValidationResult<number> {
 		};
 	}
 	return { success: true, value: num, issues: [] };
+}
+
+export function validateInitMemoryMb(initMemory: unknown, maxMemory: unknown): ValidationResult<number> {
+	const result = validateMemoryMb(initMemory);
+	if (!result.success) {
+		return { ...result, issues: result.issues.map((item) => ({ ...item, field: 'initMemoryMb' })) };
+	}
+	const max = validateMemoryMb(maxMemory);
+	if (max.success && result.value! >= max.value!) {
+		return {
+			success: false,
+			issues: [issue('initMemoryMb', 'Initial memory must be less than maximum memory')]
+		};
+	}
+	return result;
 }
 
 export function validateCpuLimit(cpu: unknown): ValidationResult<number> {

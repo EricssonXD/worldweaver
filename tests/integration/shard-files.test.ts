@@ -1,7 +1,7 @@
 // @ts-nocheck — integration test, not part of SvelteKit build
 import { describe, it, expect, beforeAll, afterAll } from 'bun:test';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 
 const PROJECT_ROOT = resolve(import.meta.dir, '../..');
@@ -110,6 +110,7 @@ describe('shard file browser (read-only)', () => {
 				displayName: 'Files Test',
 				slug: 'files-test',
 				minecraftVersion: '1.21.1',
+				javaVersion: 'auto',
 				memoryMb: '2048',
 				cpuLimit: '2',
 				port: '25580',
@@ -175,8 +176,27 @@ describe('shard file browser (read-only)', () => {
 		const settingsHtml = await settings.text();
 		expect(settingsHtml).toContain('Runtime');
 		expect(settingsHtml).toContain('Memory allocation');
+		expect(settingsHtml).toContain('Java version');
+		expect(settingsHtml).toContain(`action="/shards/${shardId}?/updateJavaVersion"`);
 		expect(settingsHtml).toContain('Danger zone');
 		expect(settingsHtml).toContain(`action="/shards/${shardId}?/updateMemory"`);
+		expect(settingsHtml).toContain('name="initMemoryMb"');
+
+		const updateJava = await fetch(`${baseUrl}/shards/${shardId}?/updateJavaVersion`, {
+			method: 'POST',
+			headers: {
+				Cookie: `session=${session}`,
+				Origin: baseUrl,
+				'Content-Type': 'application/x-www-form-urlencoded',
+				Accept: 'text/html'
+			},
+			body: new URLSearchParams({ javaVersion: '17' })
+		});
+		expect(updateJava.status).toBe(200);
+		const manifest = JSON.parse(readFileSync(join(TEST_ROOT, 'shards', 'minecraft', 'files-test', 'shard.json'), 'utf8'));
+		expect(manifest.runtime.javaVersion).toBe('17');
+		expect(manifest.runtime.image).toBe('itzg/minecraft-server:java17');
+		expect(readFileSync(join(TEST_ROOT, 'shards', 'minecraft', 'files-test', 'compose.yaml'), 'utf8')).toContain('image: itzg/minecraft-server:java17');
 	});
 
 	it('navigates into a subdirectory', async () => {

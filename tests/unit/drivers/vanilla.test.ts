@@ -63,6 +63,9 @@ describe('VanillaDriver', () => {
 			const manifest = driver.createManifest(input, context);
 			const spec = driver.createDeployment(manifest, { rconPassword: 'secret' });
 			expect(spec.environment.TYPE).toBe('VANILLA');
+			expect(spec.environment.INIT_MEMORY).toBe('2048M');
+			expect(spec.environment.MAX_MEMORY).toBe('4096M');
+			expect(spec.environment.INIT_MEMORY).not.toBe(spec.environment.MAX_MEMORY);
 			expect(spec.environment.ENABLE_RCON).toBe('true');
 			expect(spec.environment.RCON_PASSWORD).toBe('secret');
 		} finally {

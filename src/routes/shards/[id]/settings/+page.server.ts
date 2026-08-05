@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { readdirSync, statSync } from 'node:fs';
 import { resolveRoot } from '$lib/server/adapters/filesystem/root';
 import { scanManifests } from '$lib/server/adapters/filesystem/manifest-repo';
+import { defaultInitMemoryMb } from '$lib/server/core/policies/validation';
 
 export function load({ params }: { params: { id: string } }) {
 	const root = resolveRoot();
@@ -41,6 +42,8 @@ export function load({ params }: { params: { id: string } }) {
 			driver: manifest.driver,
 			port: manifest.runtime.ports[0]?.hostPort ?? 0,
 			memoryMb: manifest.runtime.resources.memoryMb,
+			initMemoryMb: manifest.runtime.resources.initMemoryMb ?? defaultInitMemoryMb(manifest.driver, manifest.runtime.resources.memoryMb),
+			javaVersion: manifest.driver.startsWith('minecraft.') && manifest.runtime.image.startsWith('itzg/minecraft-server:') ? manifest.runtime.javaVersion ?? 'auto' : null,
 			autoRestart: manifest.runtime.autoRestart === true,
 			cpuLimit: manifest.runtime.resources.cpuLimit,
 			pidsLimit: manifest.runtime.resources.pidsLimit,

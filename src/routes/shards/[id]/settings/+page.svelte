@@ -5,11 +5,14 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import ShardNavigation from '$lib/components/shard-navigation.svelte';
+	import { JAVA_VERSION_OPTIONS } from '$lib/shared/constants';
 
 	let { data } = $props();
 	let shard = $derived(data.shard);
 	let mods = $state((() => data.mods ?? [])());
 	let memoryMb = $state((() => data.shard.memoryMb)());
+	let initMemoryMb = $state((() => data.shard.initMemoryMb)());
+	let javaVersion = $state((() => data.shard.javaVersion)());
 	let autoRestart = $state((() => data.shard.autoRestart)());
 	let statusMessage = $state<string | null>(null);
 	let errorMessage = $state<string | null>(null);
@@ -41,9 +44,11 @@
 			if (result.type === 'failure') {
 				errorMessage = (result.data as { message?: string })?.message ?? 'Settings action failed';
 			} else if (result.type === 'success') {
-				const action = result.data as { autoRestart?: boolean; memoryMb?: number; restarted?: boolean };
+				const action = result.data as { autoRestart?: boolean; memoryMb?: number; initMemoryMb?: number; javaVersion?: string; restarted?: boolean };
 				if (typeof action.autoRestart === 'boolean') autoRestart = action.autoRestart;
 				if (typeof action.memoryMb === 'number') memoryMb = action.memoryMb;
+				if (typeof action.initMemoryMb === 'number') initMemoryMb = action.initMemoryMb;
+				if (typeof action.javaVersion === 'string') javaVersion = action.javaVersion as (typeof JAVA_VERSION_OPTIONS)[number];
 				statusMessage = action.restarted ? 'Saved and restarted the shard.' : 'Saved.';
 			}
 			await update({ reset: false, invalidateAll: true });
@@ -96,14 +101,38 @@
 				<Card.Content>
 					<form method="post" action={`/shards/${shard.id}?/updateMemory`} use:enhance={submitAction} class="flex flex-col gap-3 sm:flex-row sm:items-end">
 						<div class="flex-1">
-							<label for="memoryMb" class="mb-1 block text-sm font-medium">Memory (MB)</label>
+							<label for="memoryMb" class="mb-1 block text-sm font-medium">Maximum memory (MB)</label>
 							<Input id="memoryMb" name="memoryMb" type="number" bind:value={memoryMb} min="256" max="65536" required />
-							<p class="mt-1 text-xs text-muted-foreground">{(memoryMb / 1024).toFixed(1)} GB allocated</p>
+							<p class="mt-1 text-xs text-muted-foreground">{(memoryMb / 1024).toFixed(1)} GB maximum</p>
+						</div>
+						<div class="flex-1">
+							<label for="initMemoryMb" class="mb-1 block text-sm font-medium">Initial memory (MB)</label>
+							<Input id="initMemoryMb" name="initMemoryMb" type="number" bind:value={initMemoryMb} min="256" max="65536" required />
+							<p class="mt-1 text-xs text-muted-foreground">{(initMemoryMb / 1024).toFixed(1)} GB initial; below maximum</p>
 						</div>
 						<Button type="submit" variant="outline">Save memory</Button>
 					</form>
 				</Card.Content>
 			</Card.Root>
+
+			{#if shard.javaVersion !== null}
+				<Card.Root>
+					<Card.Header>
+						<Card.Title>Java version</Card.Title>
+						<Card.Description>Auto chooses the image from the Minecraft version. Manual overrides help with older modpacks.</Card.Description>
+					</Card.Header>
+					<Card.Content>
+						<form method="post" action={`/shards/${shard.id}?/updateJavaVersion`} use:enhance={submitAction} class="flex items-end gap-3">
+							<select id="javaVersion" name="javaVersion" bind:value={javaVersion} class="flex h-10 flex-1 rounded-md border border-input bg-background px-3 py-2 text-sm">
+								{#each JAVA_VERSION_OPTIONS as version}
+									<option value={version}>{version === 'auto' ? 'Auto (recommended)' : `Java ${version}`}</option>
+								{/each}
+							</select>
+							<Button type="submit" variant="outline">Save</Button>
+						</form>
+					</Card.Content>
+				</Card.Root>
+			{/if}
 
 			<Card.Root>
 				<Card.Header>
