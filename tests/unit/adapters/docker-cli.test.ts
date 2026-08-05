@@ -92,6 +92,12 @@ describe('Docker CLI argument construction', () => {
 			const args = makeLogsArgs('ww-abc-123');
 			expect(args).toEqual(['logs', '--follow', '--tail', '200', 'ww-abc-123']);
 		});
+
+		it('reads retained logs without following a stopped container', () => {
+			expect(makeLogsArgs('ww-abc-123', '50', undefined, false)).toEqual([
+				'logs', '--tail', '50', 'ww-abc-123'
+			]);
+		});
 	});
 
 	describe('makeExecArgs', () => {

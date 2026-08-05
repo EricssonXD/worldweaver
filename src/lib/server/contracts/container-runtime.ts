@@ -14,7 +14,7 @@ export interface ContainerRuntime {
 	stop(composePath: string, projectName: string, timeoutSeconds: number): Promise<void>;
 	down(composePath: string, projectName: string): Promise<void>;
 	inspect(containerName: string): Promise<ContainerObservation | null>;
-	streamLogs(containerName: string, signal: AbortSignal): ReadableStream<Uint8Array>;
+	streamLogs(containerName: string, signal: AbortSignal, opts?: { tail?: string; until?: string; follow?: boolean }): ReadableStream<Uint8Array>;
 	execute(containerName: string, argv: string[]): Promise<CommandResult>;
 	kill(containerName: string, signal: 'SIGINT'): Promise<void>;
 	updateRestartPolicy(containerName: string, autoRestart: boolean): Promise<void>;

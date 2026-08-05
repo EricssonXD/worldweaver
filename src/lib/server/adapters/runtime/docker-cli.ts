@@ -32,8 +32,10 @@ export function makeInspectArgs(containerName: string): string[] {
 	return ['inspect', containerName];
 }
 
-export function makeLogsArgs(containerName: string, tail?: string, until?: string): string[] {
-	const args = ['logs', '--follow', '--tail', tail ?? '200'];
+export function makeLogsArgs(containerName: string, tail?: string, until?: string, follow = true): string[] {
+	const args = ['logs'];
+	if (follow) args.push('--follow');
+	args.push('--tail', tail ?? '200');
 	if (until) args.push('--until', until);
 	args.push(containerName);
 	return args;
@@ -302,8 +304,8 @@ export class DockerCliRuntime implements ContainerRuntime {
 		return parseInspectOutput(result.stdout);
 	}
 
-	streamLogs(containerName: string, signal: AbortSignal, opts?: { tail?: string; until?: string }): ReadableStream<Uint8Array> {
-		const args = makeLogsArgs(containerName, opts?.tail, opts?.until);
+	streamLogs(containerName: string, signal: AbortSignal, opts?: { tail?: string; until?: string; follow?: boolean }): ReadableStream<Uint8Array> {
+		const args = makeLogsArgs(containerName, opts?.tail, opts?.until, opts?.follow ?? true);
 		return spawnProcess({
 			executable: this.dockerExecutable,
 			args,

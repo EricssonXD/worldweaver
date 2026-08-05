@@ -59,6 +59,11 @@
 		logEventSource = new EventSource(`/shards/${shard.id}/logs`);
 		logEventSource.onopen = () => (logConnected = true);
 		logEventSource.onmessage = (event) => writeTerminal(event.data);
+		logEventSource.addEventListener('done', () => {
+			logEventSource?.close();
+			logEventSource = null;
+			logConnected = false;
+		});
 		logEventSource.onerror = () => {
 			logConnected = false;
 			if (logEventSource?.readyState === EventSource.CLOSED) {
@@ -324,11 +329,8 @@
 				terminal.onResize(({ cols, rows }) => terminalSocket?.emit('terminal:resize', { cols, rows }));
 			}
 			terminalReady = true;
-			// Only connect terminal/logs when the container is actually running
-			if (runtimeState === 'running') {
-				if (terminalTransport === 'pty') await connectPty();
-				else connectLogs();
-			}
+			if (runtimeState === 'running' && terminalTransport === 'pty') await connectPty();
+			else connectLogs();
 			} catch (error) {
 				terminalError = error instanceof Error ? error.message : String(error);
 				console.error('Terminal initialization failed', error);
@@ -345,11 +347,16 @@
 				statusWasStopped = true;
 				runtimeState = 'stopped';
 				if (terminalTransport === 'pty') disconnectPty();
+				connectLogs();
 				return;
 			}
-			if (statusWasStopped && terminalTransport === 'pty') disconnectPty();
+			if (statusWasStopped) {
+				disconnectLogs();
+				if (terminalTransport === 'pty') disconnectPty();
+			}
 			statusWasStopped = false;
 			runtimeState = 'running';
+			if (terminalTransport === 'legacy') connectLogs();
 		});
 
 
