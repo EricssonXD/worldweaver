@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import * as Card from '$lib/components/ui/card';
 	import * as Dialog from '$lib/components/ui/dialog/index.js';
+	import * as Select from '$lib/components/ui/select';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Badge } from '$lib/components/ui/badge';
@@ -164,8 +165,7 @@
 		void loadVersions(selected, source);
 	}
 
-	function chooseSourceFromInput(event: Event) {
-		const key = (event.currentTarget as HTMLSelectElement).value;
+	function chooseSourceFromInput(key: string | undefined) {
 		const source = selected?.installSources.find((item) => sourceKey(item) === key);
 		if (source) chooseSource(source);
 	}
@@ -177,8 +177,8 @@
 		if (result.installSources.length === 1) chooseSource(result.installSources[0]);
 	}
 
-	function chooseVersionFromInput(event: Event) {
-		selectedVersionId = (event.currentTarget as HTMLSelectElement).value;
+	function chooseVersionFromInput(value: string | undefined) {
+		selectedVersionId = value ?? '';
 	}
 
 	async function useVersion(version: Version) {
@@ -274,12 +274,14 @@
 					{#if selected.installSources.length > 1}
 						<div class="flex flex-col gap-2">
 							<label for="install-source" class="text-sm font-medium">Install source</label>
-							<select id="install-source" value={selectedSourceKey} onchange={chooseSourceFromInput} class="h-10 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/30">
-								<option value="" disabled>Choose a provider…</option>
-								{#each selected.installSources as source}
-									<option value={sourceKey(source)}>{sourceName(source)} · {source.projectSlug}</option>
-								{/each}
-							</select>
+							<Select.Root type="single" items={selected.installSources.map((source) => ({ value: sourceKey(source), label: `${sourceName(source)} · ${source.projectSlug}` }))} bind:value={selectedSourceKey} onValueChange={chooseSourceFromInput}>
+								<Select.Trigger id="install-source" class="w-full" aria-label="Install source"><Select.Value placeholder="Choose a provider…" /></Select.Trigger>
+								<Select.Content>
+									{#each selected.installSources as source}
+										<Select.Item value={sourceKey(source)} label={`${sourceName(source)} · ${source.projectSlug}`}>{sourceName(source)} · {source.projectSlug}</Select.Item>
+									{/each}
+								</Select.Content>
+							</Select.Root>
 							<p class="text-xs text-muted-foreground">This pack is available from multiple supported platforms.</p>
 						</div>
 					{:else if selectedSource}
@@ -297,12 +299,14 @@
 					{:else}
 						<div class="flex flex-col gap-2">
 							<label for="modpack-version" class="text-sm font-medium">Release</label>
-							<select id="modpack-version" value={selectedVersionId} onchange={chooseVersionFromInput} class="h-10 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/30">
-								<option value="" disabled>Select a release…</option>
-								{#each versions as version}
-									<option value={version.versionId}>{version.versionNumber} · MC {version.gameVersions.join(', ') || '?'} · {formatDate(version.releaseDate)}</option>
-								{/each}
-							</select>
+							<Select.Root type="single" items={versions.map((version) => ({ value: version.versionId, label: `${version.versionNumber} · MC ${version.gameVersions.join(', ') || '?'} · ${formatDate(version.releaseDate)}` }))} bind:value={selectedVersionId} onValueChange={chooseVersionFromInput}>
+								<Select.Trigger id="modpack-version" class="w-full" aria-label="Release"><Select.Value placeholder="Select a release…" /></Select.Trigger>
+								<Select.Content>
+									{#each versions as version}
+										<Select.Item value={version.versionId} label={`${version.versionNumber} · MC ${version.gameVersions.join(', ') || '?'} · ${formatDate(version.releaseDate)}`}>{version.versionNumber} · MC {version.gameVersions.join(', ') || '?'} · {formatDate(version.releaseDate)}</Select.Item>
+									{/each}
+								</Select.Content>
+							</Select.Root>
 							<p class="text-xs text-muted-foreground">Newest releases appear first.</p>
 						</div>
 					{/if}

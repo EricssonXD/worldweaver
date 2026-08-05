@@ -2,6 +2,7 @@
 	import { enhance } from '$app/forms';
 	import { onMount } from 'svelte';
 	import * as Card from '$lib/components/ui/card';
+	import * as Select from '$lib/components/ui/select';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import ShardNavigation from '$lib/components/shard-navigation.svelte';
@@ -12,7 +13,8 @@
 	let mods = $state((() => data.mods ?? [])());
 	let memoryMb = $state((() => data.shard.memoryMb)());
 	let initMemoryMb = $state((() => data.shard.initMemoryMb)());
-	let javaVersion = $state((() => data.shard.javaVersion)());
+	let javaVersion = $state((() => data.shard.javaVersion ?? 'auto')());
+	let targetVersionId = $state<string | undefined>(undefined);
 	let autoRestart = $state((() => data.shard.autoRestart)());
 	let statusMessage = $state<string | null>(null);
 	let errorMessage = $state<string | null>(null);
@@ -123,11 +125,12 @@
 					</Card.Header>
 					<Card.Content>
 						<form method="post" action={`/shards/${shard.id}?/updateJavaVersion`} use:enhance={submitAction} class="flex items-end gap-3">
-							<select id="javaVersion" name="javaVersion" bind:value={javaVersion} class="flex h-10 flex-1 rounded-md border border-input bg-background px-3 py-2 text-sm">
-								{#each JAVA_VERSION_OPTIONS as version}
-									<option value={version}>{version === 'auto' ? 'Auto (recommended)' : `Java ${version}`}</option>
-								{/each}
-							</select>
+							<Select.Root type="single" name="javaVersion" items={JAVA_VERSION_OPTIONS.map((version) => ({ value: version, label: version === 'auto' ? 'Auto (recommended)' : `Java ${version}` }))} bind:value={javaVersion}>
+								<Select.Trigger id="javaVersion" class="flex-1" aria-label="Java Version"><Select.Value /></Select.Trigger>
+								<Select.Content>
+									{#each JAVA_VERSION_OPTIONS as version}<Select.Item value={version} label={version === 'auto' ? 'Auto (recommended)' : `Java ${version}`}>{version === 'auto' ? 'Auto (recommended)' : `Java ${version}`}</Select.Item>{/each}
+								</Select.Content>
+							</Select.Root>
 							<Button type="submit" variant="outline">Save</Button>
 						</form>
 					</Card.Content>
@@ -181,12 +184,14 @@
 					<form method="post" action={`/shards/${shard.id}?/update`} use:enhance={submitAction} class="flex flex-col gap-3 sm:flex-row sm:items-end">
 						<div class="flex-1">
 							<label for="updateVersion" class="mb-1 block text-sm font-medium">Target version</label>
-							<select id="updateVersion" name="targetVersionId" class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" required>
-								<option value="">Select a version...</option>
-								{#each updateVersions as version}
-									<option value={version.versionId}>{version.versionNumber} · {version.loader ?? 'auto'} · MC {version.gameVersions?.[0] ?? '?'}</option>
-								{/each}
-							</select>
+							<Select.Root type="single" name="targetVersionId" items={updateVersions.map((version) => ({ value: version.versionId, label: `${version.versionNumber} · ${version.loader ?? 'auto'} · MC ${version.gameVersions?.[0] ?? '?'}` }))} bind:value={targetVersionId} required>
+								<Select.Trigger id="updateVersion" class="w-full" aria-label="Target version"><Select.Value placeholder="Select a version..." /></Select.Trigger>
+								<Select.Content>
+									{#each updateVersions as version}
+										<Select.Item value={version.versionId} label={`${version.versionNumber} · ${version.loader ?? 'auto'} · MC ${version.gameVersions?.[0] ?? '?'}`}>{version.versionNumber} · {version.loader ?? 'auto'} · MC {version.gameVersions?.[0] ?? '?'}</Select.Item>
+									{/each}
+								</Select.Content>
+							</Select.Root>
 						</div>
 						<Button type="submit" variant="outline" disabled={updateVersions.length === 0}>Update modpack</Button>
 					</form>

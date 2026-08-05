@@ -18,7 +18,8 @@
 	let inconsistency = $derived(data.inconsistency);
 	let backupOp = $derived(data.backupOp);
 	let terminalTransport = $derived(data.terminalTransport);
-	let stats = $derived(data.stats);
+	type CurrentStats = { cpuPercent: number; memoryMb: number; memoryPercent: number };
+	let stats = $state<CurrentStats | null>((() => data.stats)());
 	// $state(data.x) trips state_referenced_locally; these are intentional one-time
 	// snapshots (mutated later by events/status stream), so wrap the reads in an IIFE.
 	let runtimeState = $state((() => data?.runtimeState ?? 'stopped')());
@@ -40,6 +41,8 @@
 	let logEventSource: EventSource | null = null;
 	let pullEventSource: EventSource | null = null;
 	let statusEventSource: EventSource | null = null;
+	let statsInterval: ReturnType<typeof setInterval> | undefined;
+	let statsRequestInFlight = false;
 	let statusWasStopped = false;
 	let pullProgress = $state<string[]>([]);
 	let pullError = $state<string | null>(null);
@@ -240,6 +243,22 @@
 		};
 	};
 
+	async function refreshStats() {
+		if (statsRequestInFlight) return;
+		statsRequestInFlight = true;
+		try {
+			const response = await fetch(`/shards/${shard.id}/stats`, { cache: 'no-store' });
+			if (response.ok) {
+				const body = (await response.json()) as { stats: CurrentStats | null };
+				stats = body.stats ?? null;
+			}
+		} catch {
+			stats = null;
+		} finally {
+			statsRequestInFlight = false;
+		}
+	}
+
 	function connectPullProgress() {
 		if (pullEventSource) return;
 		pullProgress = [];
@@ -336,6 +355,8 @@
 		})();
 
 		if (runtimeState === 'starting') connectPullProgress();
+		void refreshStats();
+		statsInterval = setInterval(() => void refreshStats(), 2000);
 		statusEventSource = new EventSource(`/shards/${shard.id}/status`);
 		statusEventSource.addEventListener('state', (event) => {
 			if (runtimeState === 'inconsistent') return; // reconciliation is authoritative
@@ -356,6 +377,7 @@
 		return () => {
 			disposed = true;
 			resizeObserver?.disconnect();
+			if (statsInterval) clearInterval(statsInterval);
 			disconnectPty();
 			disconnectLogs();
 			pullEventSource?.close();

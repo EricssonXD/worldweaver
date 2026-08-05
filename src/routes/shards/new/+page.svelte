@@ -4,6 +4,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import * as Field from '$lib/components/ui/field';
+	import * as Select from '$lib/components/ui/select';
 	import { Separator } from '$lib/components/ui/separator';
 	import { untrack } from 'svelte';
 	import { Package } from '@lucide/svelte';
@@ -20,6 +21,8 @@
 };
 	let { data, form } = $props();
 	let driver = $state(untrack(() => data.selectedDriver || data.drivers[0]?.id || 'minecraft.paper'));
+	let minecraftVersion = $state('LATEST');
+	let javaVersion = $state('auto');
 	let selected = $state<SelectedModpack | null>(untrack(() => data.selectedModpack));
 	let modpackUrl = $state('');
 	let modpackUrlError = $state<string | null>(null);
@@ -73,9 +76,12 @@
 			<form method="post" class="space-y-4">
 				<Field.Field>
 					<Field.FieldLabel for="driver">Server Type</Field.FieldLabel>
-					<select id="driver" name="driver" bind:value={driver} onchange={() => (selected = null)} class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
-						{#each data.drivers as d}<option value={d.id}>{d.displayName}</option>{/each}
-					</select>
+					<Select.Root type="single" name="driver" items={data.drivers.map((item) => ({ value: item.id, label: item.displayName }))} bind:value={driver} onValueChange={() => (selected = null)}>
+						<Select.Trigger id="driver" class="w-full" aria-label="Server Type"><Select.Value placeholder="Select server type" /></Select.Trigger>
+						<Select.Content>
+							{#each data.drivers as d}<Select.Item value={d.id} label={d.displayName}>{d.displayName}</Select.Item>{/each}
+						</Select.Content>
+					</Select.Root>
 				</Field.Field>
 
 				{#if driver === 'minecraft.modpack'}
@@ -108,17 +114,27 @@
 						{/if}
 					</Field.Field>
 				{:else}
-					<Field.Field><Field.FieldLabel for="minecraftVersion">Minecraft Version</Field.FieldLabel><select id="minecraftVersion" name="minecraftVersion" required class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">{#each gameVersions as version}<option value={version}>{version === 'LATEST' ? 'Latest release' : version}</option>{/each}</select>{#if gameVersionsError}<Field.FieldDescription>{gameVersionsError} — using Latest release.</Field.FieldDescription>{/if}</Field.Field>
+					<Field.Field>
+						<Field.FieldLabel for="minecraftVersion">Minecraft Version</Field.FieldLabel>
+						<Select.Root type="single" name="minecraftVersion" items={gameVersions.map((version) => ({ value: version, label: version === 'LATEST' ? 'Latest release' : version }))} bind:value={minecraftVersion}>
+							<Select.Trigger id="minecraftVersion" class="w-full" aria-label="Minecraft Version"><Select.Value /></Select.Trigger>
+							<Select.Content>
+								{#each gameVersions as version}<Select.Item value={version} label={version === 'LATEST' ? 'Latest release' : version}>{version === 'LATEST' ? 'Latest release' : version}</Select.Item>{/each}
+							</Select.Content>
+						</Select.Root>
+						{#if gameVersionsError}<Field.FieldDescription>{gameVersionsError} — using Latest release.</Field.FieldDescription>{/if}
+					</Field.Field>
 				{/if}
 
 				{#if isMinecraftDriver}
 					<Field.Field>
 						<Field.FieldLabel for="javaVersion">Java Version</Field.FieldLabel>
-						<select id="javaVersion" name="javaVersion" class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
-							{#each JAVA_VERSION_OPTIONS as version}
-								<option value={version}>{version === 'auto' ? 'Auto (recommended)' : `Java ${version}`}</option>
-							{/each}
-						</select>
+						<Select.Root type="single" name="javaVersion" items={JAVA_VERSION_OPTIONS.map((version) => ({ value: version, label: version === 'auto' ? 'Auto (recommended)' : `Java ${version}` }))} bind:value={javaVersion}>
+							<Select.Trigger id="javaVersion" class="w-full" aria-label="Java Version"><Select.Value /></Select.Trigger>
+							<Select.Content>
+								{#each JAVA_VERSION_OPTIONS as version}<Select.Item value={version} label={version === 'auto' ? 'Auto (recommended)' : `Java ${version}`}>{version === 'auto' ? 'Auto (recommended)' : `Java ${version}`}</Select.Item>{/each}
+							</Select.Content>
+						</Select.Root>
 						<Field.FieldDescription>Auto selects a compatible Java image from the Minecraft version. Override it for unusual modpacks.</Field.FieldDescription>
 					</Field.Field>
 				{/if}

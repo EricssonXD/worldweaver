@@ -399,6 +399,8 @@ describe('smoke tests', () => {
 		expect(settingsHtml).toContain('Danger zone');
 		expect(settingsHtml).toContain('name="initMemoryMb"');
 		expect(settingsHtml).toContain('value="1024"');
+		expect(settingsHtml).toContain('data-slot="select-trigger"');
+		expect(settingsHtml).not.toContain('<select');
 
 		const memoryUpdate = await fetch(`${baseUrl}/shards/${shardId}?/updateMemory`, {
 			method: 'POST',
@@ -443,6 +445,12 @@ describe('smoke tests', () => {
 		}
 		expect(runningHtml).toContain('>running<');
 		expect(startedHtml).toContain('action="?/cancel"');
+
+		const statsResponse = await fetch(`${baseUrl}/shards/${shardId}/stats`, {
+			headers: { Cookie: `session=${session}` }
+		});
+		expect(statsResponse.status).toBe(200);
+		expect(await statsResponse.json()).toHaveProperty('stats');
 
 		const commandResponse = await fetch(`${baseUrl}/shards/${shardId}?/command`, {
 			method: 'POST',
