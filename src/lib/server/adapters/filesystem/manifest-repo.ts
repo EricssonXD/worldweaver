@@ -2,7 +2,7 @@ import { readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ShardManifestV1 } from '$lib/server/core/shard';
 import { WorldweaverError } from '$lib/server/core/errors';
-import { validateSlug, validateDriver } from '$lib/server/core/policies/validation';
+import { validateSlug, validateDriver, validateJavaVersion } from '$lib/server/core/policies/validation';
 import { readJsonFile, writeJsonAtomic } from './atomic';
 
 // ── Schema validation ─────────────────────────────────────────────────
@@ -66,6 +66,7 @@ export function validateManifest(data: unknown): ManifestValidationResult {
 		if (typeof rt.projectName !== 'string') errors.push('runtime.projectName must be a string');
 		if (typeof rt.containerName !== 'string') errors.push('runtime.containerName must be a string');
 		if (rt.autoRestart !== undefined && typeof rt.autoRestart !== 'boolean') errors.push('runtime.autoRestart must be a boolean');
+		if (rt.javaVersion !== undefined && !validateJavaVersion(rt.javaVersion).success) errors.push('runtime.javaVersion is invalid');
 		if (typeof rt.image !== 'string' || rt.image.length === 0) errors.push('runtime.image is required');
 		if (typeof rt.resources !== 'object' || rt.resources === null) errors.push('runtime.resources is required');
 		if (!Array.isArray(rt.ports)) errors.push('runtime.ports must be an array');

@@ -4,11 +4,16 @@ import {
 	validateDisplayName,
 	validateDriver,
 	validateMemoryMb,
+	validateInitMemoryMb,
 	defaultMemoryMb,
+	defaultInitMemoryMb,
 	validateCpuLimit,
 	validatePort,
 	validatePortMapping,
-	collectFirstError
+	collectFirstError,
+	validateJavaVersion,
+	javaVersionForMinecraft,
+	minecraftImage
 } from '../../../src/lib/server/core/policies/validation';
 
 describe('validateSlug', () => {
@@ -86,6 +91,32 @@ describe('validateDriver', () => {
 	});
 });
 
+describe('Java version selection', () => {
+	it('validates auto and supported image versions', () => {
+		expect(validateJavaVersion('auto').success).toBe(true);
+		expect(validateJavaVersion('21').success).toBe(true);
+		expect(validateJavaVersion('22').success).toBe(false);
+	});
+
+	it('maps Minecraft compatibility boundaries', () => {
+		expect(javaVersionForMinecraft('1.16.5')).toBe('8');
+		expect(javaVersionForMinecraft('1.17.1')).toBe('16');
+		expect(javaVersionForMinecraft('1.20.4')).toBe('17');
+		expect(javaVersionForMinecraft('1.20.5')).toBe('21');
+		expect(javaVersionForMinecraft('26.1')).toBe('25');
+		expect(javaVersionForMinecraft('LATEST')).toBeNull();
+	});
+
+	it('renders an image tag for auto and every manual choice', () => {
+		expect(minecraftImage('1.21.1')).toBe('itzg/minecraft-server:java21');
+		for (const version of ['8', '11', '16', '17', '21', '25']) {
+			expect(minecraftImage('1.21.1', version)).toBe(`itzg/minecraft-server:java${version}`);
+		}
+		expect(minecraftImage('LATEST')).toBe('itzg/minecraft-server:latest');
+		expect(minecraftImage('1.21.1', '17', 'registry.example/minecraft:custom')).toBe('registry.example/minecraft:custom');
+	});
+});
+
 describe('defaultMemoryMb', () => {
 	it('uses 8 GB for modded packs and 4 GB otherwise', () => {
 		expect(defaultMemoryMb('minecraft.modrinth')).toBe(8192);
@@ -93,6 +124,15 @@ describe('defaultMemoryMb', () => {
 		expect(defaultMemoryMb('minecraft.ftb')).toBe(8192);
 		expect(defaultMemoryMb('minecraft.paper')).toBe(4096);
 		expect(defaultMemoryMb('corekeeper')).toBe(4096);
+	});
+});
+
+describe('defaultInitMemoryMb', () => {
+	it('uses 4 GB for modded packs and 2 GB otherwise', () => {
+		expect(defaultInitMemoryMb('minecraft.modrinth')).toBe(4096);
+		expect(defaultInitMemoryMb('minecraft.curseforge')).toBe(4096);
+		expect(defaultInitMemoryMb('minecraft.ftb')).toBe(4096);
+		expect(defaultInitMemoryMb('minecraft.paper')).toBe(2048);
 	});
 });
 
@@ -113,6 +153,17 @@ describe('validateMemoryMb', () => {
 
 	it('rejects non-integer', () => {
 		expect(validateMemoryMb(1024.5).success).toBe(false);
+	});
+});
+
+describe('validateInitMemoryMb', () => {
+	it('accepts an initial value below the maximum', () => {
+		expect(validateInitMemoryMb(2048, 4096).success).toBe(true);
+	});
+
+	it('rejects an initial value equal to or above the maximum', () => {
+		expect(validateInitMemoryMb(4096, 4096).success).toBe(false);
+		expect(validateInitMemoryMb(8192, 4096).success).toBe(false);
 	});
 });
 

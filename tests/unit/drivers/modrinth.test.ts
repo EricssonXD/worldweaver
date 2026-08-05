@@ -13,7 +13,7 @@ const VALID_INPUT = {
 	modpackProjectId: 'abc123',
 	modpackVersionId: 'ver-xyz',
 	minecraftVersion: '1.21.1',
-	memoryMb: 4096,
+	memoryMb: 8192,
 	cpuLimit: 2,
 	port: 0,
 	onlineMode: true,
@@ -29,6 +29,16 @@ describe('ModrinthDriver', () => {
 	it('defaults modpacks to 8 GB when memory is omitted', () => {
 		const input = driver.parseCreateInput({ ...VALID_INPUT, memoryMb: undefined });
 		expect(input.memoryMb).toBe(8192);
+	});
+
+	it('accepts a custom initial memory value', () => {
+		const input = driver.parseCreateInput({ ...VALID_INPUT, initMemoryMb: 5120 });
+		const manifest = driver.createManifest(input, context);
+		const spec = driver.createDeployment(manifest, { rconPassword: 'secret' });
+		expect(input.initMemoryMb).toBe(5120);
+		expect(manifest.runtime.resources.initMemoryMb).toBe(5120);
+		expect(spec.environment.INIT_MEMORY).toBe('5120M');
+		expect(spec.environment.MAX_MEMORY).toBe('8192M');
 	});
 
 	it('accepts valid input', () => {
@@ -65,7 +75,7 @@ describe('ModrinthDriver', () => {
 		const spec = driver.createDeployment(manifest, { rconPassword: 'secret' });
 		expect(spec.environment.TYPE).toBe('MODRINTH');
 		expect(spec.environment.INIT_MEMORY).toBe('4096M');
-		expect(spec.environment.MAX_MEMORY).toBe('4096M');
+		expect(spec.environment.MAX_MEMORY).toBe('8192M');
 		expect(spec.environment.MEMORY).toBeUndefined();
 		expect(spec.environment.MODRINTH_MODPACK).toBe('abc123');
 		expect(spec.environment.MODRINTH_VERSION).toBe('ver-xyz');

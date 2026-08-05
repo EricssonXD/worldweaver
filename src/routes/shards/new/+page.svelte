@@ -1,302 +1,159 @@
 <script lang="ts">
+	import { goto } from '$app/navigation';
 	import * as Card from '$lib/components/ui/card';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import * as Field from '$lib/components/ui/field';
+	import * as Select from '$lib/components/ui/select';
 	import { Separator } from '$lib/components/ui/separator';
 	import { untrack } from 'svelte';
+	import { Package } from '@lucide/svelte';
+	import { DEFAULT_INIT_MEMORY_MB, DEFAULT_MODDED_INIT_MEMORY_MB, JAVA_VERSION_OPTIONS } from '$lib/shared/constants';
 
+	type SelectedModpack = {
+	platform: string;
+	projectId: string;
+	slug: string;
+	title: string;
+	iconUrl: string;
+	versionId: string;
+	versionNumber: string;
+};
 	let { data, form } = $props();
-	let driver = $state(untrack(() => data.drivers[0]?.id ?? 'minecraft.paper'));
-	let isModrinth = $derived(driver === 'minecraft.modrinth');
-	let isCurseForge = $derived(driver === 'minecraft.curseforge');
-	let isFtb = $derived(driver === 'minecraft.ftb');
-	let defaultMemoryMb = $derived(isModrinth || isCurseForge || isFtb ? 8192 : 4096);
-
-	// Minecraft versions for Paper/Vanilla (select, not free text)
+	let driver = $state(untrack(() => data.selectedDriver || data.drivers[0]?.id || 'minecraft.paper'));
+	let minecraftVersion = $state('LATEST');
+	let javaVersion = $state('auto');
+	let selected = $state<SelectedModpack | null>(untrack(() => data.selectedModpack));
+	let modpackUrl = $state('');
+	let modpackUrlError = $state<string | null>(null);
 	let gameVersions = $state<string[]>(['LATEST']);
 	let gameVersionsError = $state<string | null>(null);
+	let isModpack = $derived(driver === 'minecraft.modpack');
+	let isMinecraftDriver = $derived(driver.startsWith('minecraft.'));
+	let defaultMemoryMb = $derived(isModpack ? 8192 : 4096);
+	let defaultInitMemoryMb = $derived(isModpack ? DEFAULT_MODDED_INIT_MEMORY_MB : DEFAULT_INIT_MEMORY_MB);
+	let isModded = $derived(isModpack);
 
-	// Modrinth pack selection state
-	let searchQuery = $state('');
-	let searchBusy = $state(false);
-	let searchResults = $state<{ projectId: string; slug: string; title: string; description: string }[]>([]);
-	let searchError = $state<string | null>(null);
-	let selectedProject = $state<{ projectId: string; slug: string; title: string } | null>(null);
-	let versions = $state<{ versionId: string; versionNumber: string; releaseDate: string; gameVersions: string[]; loader: string | null }[]>([]);
-	let versionsBusy = $state(false);
-	// The modpack version declares its Minecraft version — derived from the selection.
-	let minecraftVersion = $state('LATEST');
+	function pickerHref(): string {
+		return '/shards/new/modpacks';
+	}
+
+	async function useModpackUrl() {
+		const value = modpackUrl.trim();
+		if (!value) {
+			modpackUrlError = 'Enter a modpack project URL.';
+			return;
+		}
+		modpackUrlError = null;
+		await goto(`${pickerHref()}?url=${encodeURIComponent(value)}`);
+	}
 
 	async function loadGameVersions() {
 		try {
 			const res = await fetch('/shards/new/modrinth/game-versions');
 			const body = await res.json();
-			if (res.ok && Array.isArray(body.versions)) {
-				gameVersions = ['LATEST', ...body.versions];
-			} else {
-				gameVersionsError = body.message ?? 'Could not load Minecraft versions';
-			}
+			if (res.ok && Array.isArray(body.versions)) gameVersions = ['LATEST', ...body.versions];
+			else gameVersionsError = body.message ?? 'Could not load Minecraft versions';
 		} catch {
 			gameVersionsError = 'Could not load Minecraft versions';
 		}
 	}
 
-	async function doSearch() {
-		if (!searchQuery.trim() || searchBusy) return;
-		searchBusy = true;
-		searchError = null;
-		try {
-			const res = await fetch(`/shards/new/modrinth/search?q=${encodeURIComponent(searchQuery.trim())}`);
-			const body = await res.json();
-			if (!res.ok) {
-				searchError = body.message ?? 'Search failed';
-				searchResults = [];
-			} else {
-				searchResults = body;
-			}
-		} catch {
-			searchError = 'Search failed — catalog unreachable';
-			searchResults = [];
-		} finally {
-			searchBusy = false;
-		}
-	}
-
-	async function loadVersions() {
-		if (!selectedProject) return;
-		versions = [];
-		versionsBusy = true;
-		try {
-			const res = await fetch(
-				`/shards/new/modrinth/versions?project=${encodeURIComponent(selectedProject.projectId)}`
-			);
-			const body = await res.json();
-			if (!res.ok) {
-				searchError = body.message ?? 'Could not load versions';
-			} else {
-				versions = body;
-			}
-		} catch {
-			searchError = 'Could not load versions';
-		} finally {
-			versionsBusy = false;
-		}
-	}
-
-	function selectProject(project: { projectId: string; slug: string; title: string }) {
-		selectedProject = project;
-		void loadVersions();
-	}
-
-	function onVersionSelect(event: Event) {
-		const versionId = (event.currentTarget as HTMLSelectElement).value;
-		const version = versions.find((v) => v.versionId === versionId);
-		// The modpack version declares its Minecraft version — derive it for display.
-		minecraftVersion = version?.gameVersions?.[0] ?? 'LATEST';
-	}
-
-	// Load the Minecraft version list once for the Paper/Vanilla select.
 	void loadGameVersions();
 </script>
 
-<div class="p-6 max-w-2xl mx-auto">
-	<a href="/shards" class="text-sm text-muted-foreground hover:underline mb-4 inline-block">&larr; Back to Shards</a>
+<div class="mx-auto max-w-2xl p-6">
+	<a href="/shards" class="mb-4 inline-block text-sm text-muted-foreground hover:underline">&larr; Back to Shards</a>
 
 	<Card.Root>
 		<Card.Header>
 			<Card.Title>Create Minecraft Shard</Card.Title>
-			<Card.Description>Start a new Paper Minecraft server</Card.Description>
+			<Card.Description>Choose a server type, then configure the server.</Card.Description>
 		</Card.Header>
-
 		<Card.Content>
-			{#if form?.message}
-				<div class="mb-4 p-3 rounded-md bg-destructive/10 text-destructive text-sm">
-					{form.message}
-				</div>
-			{/if}
+			{#if form?.message}<div class="mb-4 rounded-md bg-destructive/10 p-3 text-sm text-destructive" role="alert">{form.message}</div>{/if}
 
 			<form method="post" class="space-y-4">
-			<Field.Field>
+				<Field.Field>
 					<Field.FieldLabel for="driver">Server Type</Field.FieldLabel>
-					<select
-						id="driver"
-						name="driver"
-						bind:value={driver}
-						class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-					>
-						{#each data.drivers as d}
-							<option value={d.id}>{d.displayName}</option>
-						{/each}
-					</select>
+					<Select.Root type="single" name="driver" items={data.drivers.map((item) => ({ value: item.id, label: item.displayName }))} bind:value={driver} onValueChange={() => (selected = null)}>
+						<Select.Trigger id="driver" class="w-full" aria-label="Server Type"><Select.Value placeholder="Select server type" /></Select.Trigger>
+						<Select.Content>
+							{#each data.drivers as d}<Select.Item value={d.id} label={d.displayName}>{d.displayName}</Select.Item>{/each}
+						</Select.Content>
+					</Select.Root>
 				</Field.Field>
 
-				{#if isCurseForge}
+				{#if driver === 'minecraft.modpack'}
 					<Field.Field>
-						<Field.FieldLabel for="curseforgeSlug">CurseForge Modpack Slug</Field.FieldLabel>
-						<Input id="curseforgeSlug" name="curseforgeSlug" required placeholder="all-the-mods-8" />
-						<Field.FieldDescription>Set CF_API_KEY in Worldweaver's environment when the image requires your own key.</Field.FieldDescription>
-					</Field.Field>
-					<Field.Field>
-						<Field.FieldLabel for="curseforgeFileId">File ID (optional)</Field.FieldLabel>
-						<Input id="curseforgeFileId" name="curseforgeFileId" placeholder="Latest version if empty" />
-					</Field.Field>
-				{:else if isFtb}
-					<Field.Field>
-						<Field.FieldLabel for="ftbModpackId">FTB Modpack ID</Field.FieldLabel>
-						<Input id="ftbModpackId" name="ftbModpackId" required placeholder="31" />
-					</Field.Field>
-					<Field.Field>
-						<Field.FieldLabel for="ftbVersionId">FTB Version ID (optional)</Field.FieldLabel>
-						<Input id="ftbVersionId" name="ftbVersionId" placeholder="Latest version if empty" />
-					</Field.Field>
-				{:else if isModrinth}
-					<Field.Field>
-						<Field.FieldLabel for="searchQuery">Search Modrinth Modpack</Field.FieldLabel>
-						<div class="flex gap-2">
-							<Input id="searchQuery" bind:value={searchQuery} type="text" placeholder="e.g. Better Minecraft" />
-							<Button type="button" variant="outline" onclick={doSearch} disabled={searchBusy}>
-								{searchBusy ? 'Searching...' : 'Search'}
-							</Button>
-						</div>
-						<Field.FieldDescription>
-							Choose a project, then the exact modpack version. The mod loader and Minecraft version are
-							bundled into the modpack version — no separate choices needed.
-						</Field.FieldDescription>
-					</Field.Field>
-
-					{#if searchError}
-						<div class="p-3 rounded-md bg-destructive/10 text-destructive text-sm">{searchError}</div>
-					{/if}
-
-					{#if !selectedProject && searchResults.length > 0}
-						<ul class="divide-y divide-border rounded-md border">
-							{#each searchResults as r}
-								<li>
-									<button
-										type="button"
-										class="w-full text-left px-3 py-2 hover:bg-accent text-sm"
-										onclick={() => selectProject(r)}
-									>
-										<span class="font-medium">{r.title}</span>
-										<span class="block text-xs text-muted-foreground">{r.description}</span>
-									</button>
-								</li>
-							{/each}
-						</ul>
-					{/if}
-
-					{#if selectedProject}
-						<Field.Field>
-							<Field.FieldLabel>Selected Pack</Field.FieldLabel>
-							<div class="flex items-center justify-between rounded-md border px-3 py-2">
-								<span class="text-sm">{selectedProject.title}</span>
-								<Button type="button" variant="ghost" size="sm" onclick={() => { selectedProject = null; versions = []; }}>
-									Change
-								</Button>
-							</div>
-							<input type="hidden" name="modpackProjectId" value={selectedProject.projectId} />
-						</Field.Field>
-
-						<Field.Field>
-							<Field.FieldLabel for="modpackVersionId">Modpack Version</Field.FieldLabel>
-							{#if versionsBusy}
-								<p class="text-sm text-muted-foreground">Loading versions...</p>
-							{:else if versions.length === 0}
-								<p class="text-sm text-muted-foreground">
-									No server-compatible versions found for this modpack.
-								</p>
-							{:else}
-								<select
-									id="modpackVersionId"
-									name="modpackVersionId"
-									required
-									onchange={onVersionSelect}
-									class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-								>
-									<option value="">Select a version...</option>
-									{#each versions as v}
-										<option value={v.versionId}>
-											{v.versionNumber} · {v.loader ?? 'auto'} · MC {v.gameVersions?.[0] ?? '?'}
-										</option>
-									{/each}
-								</select>
+						<Field.FieldLabel for="modpack-url">Modpack</Field.FieldLabel>
+						{#if selected}
+							<input type="hidden" name="modpackPlatform" value={selected.platform} />
+							<input type="hidden" name="modpackProjectId" value={selected.projectId} />
+							<input type="hidden" name="modpackVersionId" value={selected.versionId} />
+							{#if selected.platform === 'curseforge'}
+								<input type="hidden" name="curseforgeProjectId" value={selected.projectId} />
+								<input type="hidden" name="curseforgeSlug" value={selected.slug} />
+								<input type="hidden" name="curseforgeFileId" value={selected.versionId} />
+							{:else if selected.platform === 'ftb'}
+								<input type="hidden" name="ftbModpackId" value={selected.projectId} />
+								<input type="hidden" name="ftbVersionId" value={selected.versionId} />
 							{/if}
-							<!-- Shown for reference; the server re-derives these from the catalog. -->
-							<input type="hidden" name="minecraftVersion" value={minecraftVersion} />
-						</Field.Field>
-					{/if}
+							<div class="flex items-center gap-3 rounded-md border p-3">
+								<div class="relative flex size-12 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"><Package size={18} />{#if selected.iconUrl}<img src={selected.iconUrl} alt="" class="absolute inset-0 size-12 rounded-md object-cover" onerror={(event) => event.currentTarget.remove()} />{/if}</div>
+								<div class="min-w-0 flex-1"><p class="truncate text-sm font-medium">{selected.title}</p><p class="text-xs text-muted-foreground">{selected.platform} · {selected.versionNumber}</p></div>
+								<a href={pickerHref()} class="text-sm text-muted-foreground hover:underline">Change</a>
+							</div>
+						{:else}
+							<div class="flex flex-col gap-2 sm:flex-row">
+								<Input id="modpack-url" bind:value={modpackUrl} aria-describedby="modpack-url-help" placeholder="https://modrinth.com/modpack/..." autocomplete="url" />
+								<Button type="button" disabled={!modpackUrl.trim()} onclick={() => void useModpackUrl()}>Use URL</Button>
+							</div>
+							{#if modpackUrlError}<p class="text-sm text-destructive" role="alert">{modpackUrlError}</p>{/if}
+							<Field.FieldDescription id="modpack-url-help">Supports Modrinth, CurseForge, and FTB project pages. Examples: modrinth.com/modpack/pack, curseforge.com/minecraft/modpacks/pack, or feed-the-beast.com/modpacks/127_pack. CurseForge requires CF_API_KEY. Or <a href={pickerHref()} class="underline">search modpacks</a>.</Field.FieldDescription>
+						{/if}
+					</Field.Field>
+				{:else}
+					<Field.Field>
+						<Field.FieldLabel for="minecraftVersion">Minecraft Version</Field.FieldLabel>
+						<Select.Root type="single" name="minecraftVersion" items={gameVersions.map((version) => ({ value: version, label: version === 'LATEST' ? 'Latest release' : version }))} bind:value={minecraftVersion}>
+							<Select.Trigger id="minecraftVersion" class="w-full" aria-label="Minecraft Version"><Select.Value /></Select.Trigger>
+							<Select.Content>
+								{#each gameVersions as version}<Select.Item value={version} label={version === 'LATEST' ? 'Latest release' : version}>{version === 'LATEST' ? 'Latest release' : version}</Select.Item>{/each}
+							</Select.Content>
+						</Select.Root>
+						{#if gameVersionsError}<Field.FieldDescription>{gameVersionsError} — using Latest release.</Field.FieldDescription>{/if}
+					</Field.Field>
+				{/if}
+
+				{#if isMinecraftDriver}
+					<Field.Field>
+						<Field.FieldLabel for="javaVersion">Java Version</Field.FieldLabel>
+						<Select.Root type="single" name="javaVersion" items={JAVA_VERSION_OPTIONS.map((version) => ({ value: version, label: version === 'auto' ? 'Auto (recommended)' : `Java ${version}` }))} bind:value={javaVersion}>
+							<Select.Trigger id="javaVersion" class="w-full" aria-label="Java Version"><Select.Value /></Select.Trigger>
+							<Select.Content>
+								{#each JAVA_VERSION_OPTIONS as version}<Select.Item value={version} label={version === 'auto' ? 'Auto (recommended)' : `Java ${version}`}>{version === 'auto' ? 'Auto (recommended)' : `Java ${version}`}</Select.Item>{/each}
+							</Select.Content>
+						</Select.Root>
+						<Field.FieldDescription>Auto selects a compatible Java image from the Minecraft version. Override it for unusual modpacks.</Field.FieldDescription>
+					</Field.Field>
 				{/if}
 
 				<Field.FieldGroup class="gap-4">
-					<Field.Field>
-						<Field.FieldLabel for="displayName">Display Name</Field.FieldLabel>
-						<Input id="displayName" name="displayName" type="text" required placeholder="My Survival World" />
-					</Field.Field>
-
-					<Field.Field>
-						<Field.FieldLabel for="slug">Folder Slug</Field.FieldLabel>
-						<Input id="slug" name="slug" type="text" required placeholder="my-survival-world" />
-						<Field.FieldDescription>Lowercase letters, numbers, and hyphens</Field.FieldDescription>
-					</Field.Field>
-
-				{#if !isModrinth && !isCurseForge && !isFtb}
-					<Field.Field>
-						<Field.FieldLabel for="minecraftVersion">Minecraft Version</Field.FieldLabel>
-						<select
-							id="minecraftVersion"
-							name="minecraftVersion"
-							required
-							class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-						>
-							{#each gameVersions as v}
-								<option value={v}>{v === 'LATEST' ? 'Latest release' : v}</option>
-							{/each}
-						</select>
-						{#if gameVersionsError}
-							<Field.FieldDescription>{gameVersionsError} — using Latest release.</Field.FieldDescription>
-						{/if}
-					</Field.Field>
-					{/if}
+					<Field.Field><Field.FieldLabel for="displayName">Display Name</Field.FieldLabel><Input id="displayName" name="displayName" required placeholder="My Survival World" /></Field.Field>
+					<Field.Field><Field.FieldLabel for="slug">Folder Slug</Field.FieldLabel><Input id="slug" name="slug" required placeholder="my-survival-world" /><Field.FieldDescription>Lowercase letters, numbers, and hyphens</Field.FieldDescription></Field.Field>
 				</Field.FieldGroup>
-
+				{#if isModded}<input type="hidden" name="minecraftVersion" value="LATEST" />{/if}
 				<Separator />
-
 				<Field.FieldGroup class="gap-4">
-					<Field.Field>
-						<Field.FieldLabel for="memoryMb">Memory (MB)</Field.FieldLabel>
-						<Field.FieldDescription>{defaultMemoryMb / 1024} GB default; adjust as needed.</Field.FieldDescription>
-						<Input id="memoryMb" name="memoryMb" type="number" value={defaultMemoryMb} min="256" max="65536" />
-					</Field.Field>
-
-					<Field.Field>
-						<Field.FieldLabel for="cpuLimit">CPU Cores</Field.FieldLabel>
-						<Input id="cpuLimit" name="cpuLimit" type="number" value="2" min="1" max="64" />
-					</Field.Field>
-
-					<Field.Field>
-						<Field.FieldLabel for="port">Port (0 = auto)</Field.FieldLabel>
-						<Input id="port" name="port" type="number" value="0" min="0" max="65535" />
-					</Field.Field>
+					<Field.Field><Field.FieldLabel for="memoryMb">Maximum memory (MB)</Field.FieldLabel><Field.FieldDescription>{defaultMemoryMb / 1024} GB maximum default; adjust as needed.</Field.FieldDescription><Input id="memoryMb" name="memoryMb" type="number" value={defaultMemoryMb} min="256" max="65536" /></Field.Field>
+					<Field.Field><Field.FieldLabel for="initMemoryMb">Initial memory (MB)</Field.FieldLabel><Field.FieldDescription>{defaultInitMemoryMb / 1024} GB initial default; must be below maximum.</Field.FieldDescription><Input id="initMemoryMb" name="initMemoryMb" type="number" value={defaultInitMemoryMb} min="256" max="65536" /></Field.Field>
+					<Field.Field><Field.FieldLabel for="cpuLimit">CPU Cores</Field.FieldLabel><Input id="cpuLimit" name="cpuLimit" type="number" value="2" min="1" max="64" /></Field.Field>
+					<Field.Field><Field.FieldLabel for="port">Port (0 = auto)</Field.FieldLabel><Input id="port" name="port" type="number" value="0" min="0" max="65535" /></Field.Field>
 				</Field.FieldGroup>
-
 				<Separator />
-
-				<Field.FieldGroup class="gap-4">
-					<label class="flex items-center gap-2">
-						<input type="checkbox" name="onlineMode" checked />
-						<span class="text-sm">Online Mode</span>
-					</label>
-
-					<label class="flex items-center gap-2">
-						<input type="checkbox" name="whitelistEnabled" />
-						<span class="text-sm">Enable Whitelist</span>
-					</label>
-				</Field.FieldGroup>
-
-				<div class="pt-4">
-					<Button type="submit">Create Shard</Button>
-				</div>
+				<Field.FieldGroup class="gap-4"><label class="flex items-center gap-2"><input type="checkbox" name="onlineMode" checked /><span class="text-sm">Online Mode</span></label><label class="flex items-center gap-2"><input type="checkbox" name="whitelistEnabled" /><span class="text-sm">Enable Whitelist</span></label></Field.FieldGroup>
+				<div class="pt-4"><Button type="submit">Create Shard</Button></div>
 			</form>
 		</Card.Content>
 	</Card.Root>

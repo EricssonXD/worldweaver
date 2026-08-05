@@ -1,3 +1,5 @@
+import type { JavaVersion } from '$lib/shared/constants';
+
 export type ShardId = string;
 
 export type DriverId =
@@ -19,6 +21,8 @@ export interface PortMapping {
 
 export interface ShardResources {
 	memoryMb: number;
+	/** Initial JVM heap size; omitted on legacy manifests. */
+	initMemoryMb?: number;
 	cpuLimit: number;
 	pidsLimit: number;
 }
@@ -27,6 +31,8 @@ export interface ShardRuntime {
 	projectName: string;
 	containerName: string;
 	autoRestart?: boolean;
+	/** User policy; image is derived from this and game.version. */
+	javaVersion?: JavaVersion;
 	image: string;
 	resources: ShardResources;
 	ports: PortMapping[];

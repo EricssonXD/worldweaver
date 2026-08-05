@@ -3,8 +3,10 @@ import type {
 	CreateShardContext,
 	BackupPreparationResult
 } from '$lib/server/contracts/server-driver';
+import { DEFAULT_INIT_MEMORY_MB } from '$lib/shared/constants';
 import type { ContainerRuntime } from '$lib/server/contracts/container-runtime';
 import type { DriverId, ShardManifestV1 } from '$lib/server/core/shard';
+import type { JavaVersion } from '$lib/shared/constants';
 import type { ShardDeploymentSpec, ShardSecrets } from '$lib/server/core/deployment';
 import { WorldweaverError } from '$lib/server/core/errors';
 import { isPtyTerminalEnabled } from '$lib/server/terminal/config';
@@ -12,9 +14,13 @@ import {
 	validateSlug,
 	validateDisplayName,
 	validateMemoryMb,
+	validateInitMemoryMb,
 	validateCpuLimit,
 	validatePort,
-	defaultMemoryMb
+	defaultMemoryMb,
+	defaultInitMemoryMb,
+	validateJavaVersion,
+	minecraftImage
 } from '$lib/server/core/policies/validation';
 
 // ── Shared create input for Minecraft variants ─────────────────────────
@@ -23,15 +29,20 @@ export interface MinecraftCreateInput {
 	displayName: string;
 	slug: string;
 	minecraftVersion: string;
+	javaVersion: JavaVersion;
 	memoryMb: number;
+	initMemoryMb: number;
 	cpuLimit: number;
 	port: number;
 	onlineMode: boolean;
 	whitelistEnabled: boolean;
 }
 
-export function minecraftMemoryEnvironment(memoryMb: number): Record<string, string> {
-	return { INIT_MEMORY: `${memoryMb}M`, MAX_MEMORY: `${memoryMb}M` };
+export function minecraftMemoryEnvironment(
+	memoryMb: number,
+	initMemoryMb = DEFAULT_INIT_MEMORY_MB
+): Record<string, string> {
+	return { INIT_MEMORY: `${initMemoryMb}M`, MAX_MEMORY: `${memoryMb}M` };
 }
 
 export interface MinecraftDriverConfig {
@@ -42,8 +53,6 @@ export interface MinecraftDriverConfig {
 	serverType: 'PAPER' | 'VANILLA' | 'AUTO_CURSEFORGE' | 'FTBA';
 }
 
-const MINECRAFT_IMAGE = 'itzg/minecraft-server:latest';
-export { MINECRAFT_IMAGE };
 const GAME_PORT = 25565;
 
 function parseMinecraftCreateInput(raw: unknown, driver: DriverId): MinecraftCreateInput {
@@ -67,9 +76,16 @@ function parseMinecraftCreateInput(raw: unknown, driver: DriverId): MinecraftCre
 		throw new WorldweaverError('VALIDATION_FAILED', 'Minecraft version is required');
 	}
 
-	const memoryResult = validateMemoryMb(data.memoryMb ?? defaultMemoryMb(driver));
-	if (!memoryResult.success) {
-		throw new WorldweaverError('VALIDATION_FAILED', memoryResult.issues.map(i => i.message).join('; '));
+	const javaResult = validateJavaVersion(data.javaVersion ?? 'auto');
+	if (!javaResult.success) {
+		throw new WorldweaverError('VALIDATION_FAILED', javaResult.issues.map(i => i.message).join('; '));
+	}
+
+	const memoryMb = data.memoryMb ?? defaultMemoryMb(driver);
+	const memoryResult = validateMemoryMb(memoryMb);
+	const initMemoryResult = validateInitMemoryMb(data.initMemoryMb ?? defaultInitMemoryMb(driver, Number(memoryMb)), memoryMb);
+	if (!memoryResult.success || !initMemoryResult.success) {
+		throw new WorldweaverError('VALIDATION_FAILED', [...memoryResult.issues, ...initMemoryResult.issues].map(i => i.message).join('; '));
 	}
 
 	const cpuResult = validateCpuLimit(data.cpuLimit ?? 2);
@@ -89,7 +105,9 @@ function parseMinecraftCreateInput(raw: unknown, driver: DriverId): MinecraftCre
 		displayName: nameResult.value!,
 		slug: slugResult.value!,
 		minecraftVersion: data.minecraftVersion as string,
+		javaVersion: javaResult.value!,
 		memoryMb: memoryResult.value!,
+		initMemoryMb: initMemoryResult.value!,
 		cpuLimit: cpuResult.value!,
 		port: portValue === 0 ? 0 : Number(portValue),
 		onlineMode: data.onlineMode !== false,
@@ -116,9 +134,11 @@ function createMinecraftManifest(
 			projectName: `ww-${id}`,
 			containerName: `ww-${id}`,
 			autoRestart: false,
-			image: MINECRAFT_IMAGE,
+			javaVersion: input.javaVersion,
+			image: minecraftImage(input.minecraftVersion, input.javaVersion),
 			resources: {
 				memoryMb: input.memoryMb,
+				initMemoryMb: input.initMemoryMb,
 				cpuLimit: input.cpuLimit,
 				pidsLimit: 512
 			},
@@ -149,12 +169,15 @@ function createMinecraftDeployment(
 	const whitelist = (manifest.game.whitelistEnabled as boolean) ?? false;
 
 	return {
-		image: manifest.runtime.image,
+		image: minecraftImage(manifest.game.version, manifest.runtime.javaVersion, manifest.runtime.image),
 		containerDataPath: '/data',
 		environment: {
 			EULA: 'TRUE',
 			TYPE: config.serverType,
-			...minecraftMemoryEnvironment(manifest.runtime.resources.memoryMb),
+			...minecraftMemoryEnvironment(
+				manifest.runtime.resources.memoryMb,
+				manifest.runtime.resources.initMemoryMb ?? defaultInitMemoryMb(config.id, manifest.runtime.resources.memoryMb)
+			),
 			VERSION: mcVersion,
 			ENABLE_RCON: isPtyTerminalEnabled() ? 'false' : 'true',
 			...(isPtyTerminalEnabled()

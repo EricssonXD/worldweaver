@@ -16,7 +16,7 @@ import { ensureTerminalSession, releaseTerminalSession, sendTerminalInput } from
 import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
 import { reconcileShards } from '$lib/server/use-cases/shards/reconcile';
 import type { InconsistencyReason } from '$lib/server/core/reconcile';
-import { validateMemoryMb } from '$lib/server/core/policies/validation';
+import { minecraftImage, validateInitMemoryMb, validateJavaVersion, validateMemoryMb } from '$lib/server/core/policies/validation';
 import { readBackupManifest } from '$lib/server/adapters/backup/archive';
 import { shardFamily } from '$lib/server/core/shard';
 import {
@@ -149,7 +149,7 @@ export const actions = {
 		const manifest = readManifest(entry.shardRoot);
 		if (!manifest) return fail(400, { message: 'Shard manifest not found' });
 		const spec = driver.createDeployment(manifest, { rconPassword: crypto.randomUUID() });
-		if (needsComposeRegeneration(composeFile)) generateCompose(entry.shardRoot, manifest, driver);
+		if (needsComposeRegeneration(composeFile, spec.image)) generateCompose(entry.shardRoot, manifest, driver);
 		writeComposeEnvironment(entry.shardRoot, spec, manifest.runtime.autoRestart === true);
 
 		const db = getDatabaseSync(root);
@@ -329,7 +329,7 @@ export const actions = {
 		const manifest = readManifest(entry.shardRoot);
 		if (manifest) {
 			const spec = driver.createDeployment(manifest, { rconPassword: crypto.randomUUID() });
-			if (needsComposeRegeneration(composeFile)) generateCompose(entry.shardRoot, manifest, driver);
+			if (needsComposeRegeneration(composeFile, spec.image)) generateCompose(entry.shardRoot, manifest, driver);
 			writeComposeEnvironment(entry.shardRoot, spec, manifest.runtime.autoRestart === true);
 		}
 
@@ -375,10 +375,59 @@ export const actions = {
 		redirect(303, `/shards`);
 	},
 
+	updateJavaVersion: async ({ params, request }) => {
+		const result = validateJavaVersion((await request.formData()).get('javaVersion'));
+		if (!result.success) return fail(400, { message: result.issues[0]?.message ?? 'Invalid Java version' });
+
+		const root = resolveRoot();
+		const entry = scanManifests(root).valid.find((e) => e.manifest.id === params.id);
+		if (!entry) return fail(404, { message: 'Shard not found' });
+		if (!entry.manifest.driver.startsWith('minecraft.')) return fail(400, { message: 'Java version is only available for Minecraft shards' });
+		const inconsistent = await mutationBlocked(entry.manifest);
+		if (inconsistent) return inconsistent;
+
+		const manifest = readManifest(entry.shardRoot);
+		if (!manifest) return fail(400, { message: 'Shard manifest not found' });
+		if (!manifest.runtime.image.startsWith('itzg/minecraft-server:')) return fail(400, { message: 'Java selection is unavailable for custom images' });
+		const updated: ShardManifestV1 = {
+			...manifest,
+			runtime: {
+				...manifest.runtime,
+				javaVersion: result.value!,
+				image: minecraftImage(manifest.game.version, result.value!)
+			}
+		};
+		writeManifest(entry.shardRoot, updated);
+
+		const driver = getAppServices().drivers.get(updated.driver);
+		const composeFile = join(entry.shardRoot, 'compose.yaml');
+		generateCompose(entry.shardRoot, updated, driver);
+
+		let restarted = false;
+		try {
+			const runtime = new DockerCliRuntime();
+			if ((await runtime.inspect(updated.runtime.containerName))?.state === 'running') {
+				await runtime.stop(composeFile, updated.runtime.projectName, 30);
+				await runtime.up(composeFile, updated.runtime.projectName);
+				restarted = true;
+			}
+		} catch (err) {
+			return fail(500, { message: err instanceof Error ? err.message : 'Failed to apply Java version' });
+		}
+
+		writeAuditEvent(getDatabaseSync(root), 'shard.java.updated', updated.slug, {
+			shardId: updated.id,
+			javaVersion: result.value,
+			restarted
+		});
+		return { success: true, javaVersion: result.value, restarted };
+	},
+
 	updateMemory: async ({ params, request }) => {
 		const data = await request.formData();
 		const result = validateMemoryMb(data.get('memoryMb'));
-		if (!result.success) return fail(400, { message: result.issues[0]?.message ?? 'Invalid memory allocation' });
+		const initResult = validateInitMemoryMb(data.get('initMemoryMb'), data.get('memoryMb'));
+		if (!result.success || !initResult.success) return fail(400, { message: [...result.issues, ...initResult.issues][0]?.message ?? 'Invalid memory allocation' });
 
 		const root = resolveRoot();
 		const entry = scanManifests(root).valid.find((e) => e.manifest.id === params.id);
@@ -390,7 +439,7 @@ export const actions = {
 		if (!manifest) return fail(400, { message: 'Shard manifest not found' });
 		const updated: ShardManifestV1 = {
 			...manifest,
-			runtime: { ...manifest.runtime, resources: { ...manifest.runtime.resources, memoryMb: result.value! } }
+			runtime: { ...manifest.runtime, resources: { ...manifest.runtime.resources, memoryMb: result.value!, initMemoryMb: initResult.value! } }
 		};
 		writeManifest(entry.shardRoot, updated);
 
@@ -412,9 +461,10 @@ export const actions = {
 
 		writeAuditEvent(getDatabaseSync(root), 'shard.memory.updated', updated.slug, {
 			shardId: updated.id,
-			memoryMb: result.value
+			memoryMb: result.value,
+			initMemoryMb: initResult.value
 		});
-		return { success: true, memoryMb: result.value, restarted };
+		return { success: true, memoryMb: result.value, initMemoryMb: initResult.value, restarted };
 	},
 
 	update: async ({ params, request }) => {
@@ -502,7 +552,7 @@ export const actions = {
 		const driver = services.drivers.get(manifest.driver);
 		const composeFile = join(entry.shardRoot, 'compose.yaml');
 		const spec = driver.createDeployment(updated, { rconPassword: crypto.randomUUID() });
-		if (needsComposeRegeneration(composeFile)) generateCompose(entry.shardRoot, updated, driver);
+		if (needsComposeRegeneration(composeFile, spec.image)) generateCompose(entry.shardRoot, updated, driver);
 		writeComposeEnvironment(entry.shardRoot, spec, updated.runtime.autoRestart === true);
 
 		const db = getDatabaseSync(root);
@@ -753,7 +803,7 @@ async function waitForContainerState(
 		: 'Container did not stop within 30 seconds');
 }
 
-function needsComposeRegeneration(composeFile: string): boolean {
+function needsComposeRegeneration(composeFile: string, expectedImage?: string): boolean {
 	if (!existsSync(composeFile)) return true;
 	try {
 		const compose = readFileSync(composeFile, 'utf8');
@@ -762,7 +812,8 @@ function needsComposeRegeneration(composeFile: string): boolean {
 		const rconEnabled = /(^|\n)ENABLE_RCON=true(\n|$)/.test(env);
 		const rconDisabled = /(^|\n)ENABLE_RCON=false(\n|$)/.test(env);
 		const stdinEnabled = compose.includes('stdin_open: true') && compose.includes('tty: true');
-		return !compose.includes('WORLDWEAVER_RESTART_POLICY') ||
+		return (expectedImage !== undefined && !compose.includes(`image: ${expectedImage}`)) ||
+			!compose.includes('WORLDWEAVER_RESTART_POLICY') ||
 			(isPtyTerminalEnabled() ? !stdinEnabled || !rconDisabled : stdinEnabled || !rconEnabled);
 	} catch {
 		return true;

@@ -11,7 +11,11 @@ import { createBackupShardHandler } from './operations/handlers/backup-shard';
 import { createRestoreShardHandler } from './operations/handlers/restore-shard';
 import { createUpdateShardHandler } from './operations/handlers/update-shard';
 import { ModrinthCatalog } from './adapters/catalogs/modrinth';
-import type { Catalog } from './contracts/catalog';
+import { CurseForgeCatalog } from './adapters/catalogs/curseforge';
+import { FtbCatalog } from './adapters/catalogs/ftb';
+import { ModpackIndexCatalog } from './adapters/catalogs/modpack-index';
+import { createModpackSearchService, type ModpackSearchService } from './use-cases/modpacks/search';
+import type { Catalog, CatalogPlatform } from './contracts/catalog';
 import type { Database } from 'bun:sqlite';
 import type { OperationKind } from './core/operation';
 import type { OperationHandler } from './operations/worker';
@@ -20,6 +24,8 @@ export interface AppServices {
 	drivers: DriverRegistry;
 	worker: OperationWorker;
 	catalog: Catalog;
+	catalogs: Record<CatalogPlatform, Catalog>;
+	modpackSearch: ModpackSearchService;
 }
 
 let services: AppServices | null = null;
@@ -35,7 +41,13 @@ export function createAppServices(db: Database, root: string): AppServices {
 	driverRegistry.register(FtbDriver);
 
 	const runtime = new DockerCliRuntime();
-	const catalog = new ModrinthCatalog();
+	const catalogs = {
+		modrinth: new ModrinthCatalog(),
+		curseforge: new CurseForgeCatalog(),
+		ftb: new FtbCatalog()
+	} satisfies Record<CatalogPlatform, Catalog>;
+	const catalog = catalogs.modrinth;
+	const modpackSearch = createModpackSearchService({ primary: new ModpackIndexCatalog(), fallbacks: catalogs });
 
 	const handlers = new Map<OperationKind, OperationHandler>();
 	handlers.set('CREATE_SHARD', createCreateShardHandler(root, driverRegistry, runtime));
@@ -50,7 +62,9 @@ export function createAppServices(db: Database, root: string): AppServices {
 	services = {
 		drivers: driverRegistry,
 		worker,
-		catalog
+		catalog,
+		catalogs,
+		modpackSearch
 	};
 
 	return services;

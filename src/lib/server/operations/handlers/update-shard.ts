@@ -11,6 +11,7 @@ import { createBackupArchive } from '$lib/server/adapters/backup/archive';
 import { updateOperationStage, completeOperation } from '$lib/server/adapters/persistence/operation-store';
 import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
 import { WorldweaverError } from '$lib/server/core/errors';
+import { minecraftImage } from '$lib/server/core/policies/validation';
 import type { ShardManifestV1 } from '$lib/server/core/shard';
 import { join } from 'node:path';
 
@@ -130,6 +131,10 @@ async function executeUpdate(
 	const driver = registry.get(manifest.driver);
 	const candidateManifest: ShardManifestV1 = {
 		...manifest,
+		runtime: {
+			...manifest.runtime,
+			image: minecraftImage(targetMinecraftVersion, manifest.runtime.javaVersion, manifest.runtime.image)
+		},
 		game: {
 			...manifest.game,
 			modpackVersionId: targetVersionId,

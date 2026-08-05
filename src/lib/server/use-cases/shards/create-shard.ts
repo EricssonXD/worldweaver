@@ -16,7 +16,9 @@ export interface CreateShardFormInput {
 	slug: string;
 	driver: string;
 	minecraftVersion?: string;
+	javaVersion?: string;
 	memoryMb?: number;
+	initMemoryMb?: number;
 	cpuLimit?: number;
 	port?: number;
 	onlineMode?: boolean;

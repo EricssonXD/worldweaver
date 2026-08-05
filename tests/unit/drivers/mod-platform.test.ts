@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { CurseForgeDriver, FtbDriver } from '../../../src/lib/server/drivers/minecraft-mod-platform';
 
-const base = { displayName: 'Pack', slug: 'pack', memoryMb: 2048, cpuLimit: 2, port: 0, onlineMode: true, whitelistEnabled: false };
+const base = { displayName: 'Pack', slug: 'pack', memoryMb: 8192, cpuLimit: 2, port: 0, onlineMode: true, whitelistEnabled: false };
 
 describe('mod platform drivers', () => {
 	it('deploys CurseForge with slug, optional file, and API key', () => {
@@ -12,8 +12,8 @@ describe('mod platform drivers', () => {
 			const manifest = CurseForgeDriver.createManifest(input, { shardRoot: '/tmp/pack' });
 			const env = CurseForgeDriver.createDeployment(manifest, { rconPassword: 'pw' }).environment;
 			expect(env.TYPE).toBe('AUTO_CURSEFORGE');
-			expect(env.INIT_MEMORY).toBe('2048M');
-			expect(env.MAX_MEMORY).toBe('2048M');
+			expect(env.INIT_MEMORY).toBe('4096M');
+			expect(env.MAX_MEMORY).toBe('8192M');
 			expect(env.MEMORY).toBeUndefined();
 			expect(env.CF_SLUG).toBe('atm8');
 			expect(env.CF_FILE_ID).toBe('123');

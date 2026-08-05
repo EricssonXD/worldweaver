@@ -1,21 +1,22 @@
-import type {
-	ServerDriver,
-	CreateShardContext,
-	BackupPreparationResult
-} from '$lib/server/contracts/server-driver';
+import type { ServerDriver, CreateShardContext, BackupPreparationResult } from '$lib/server/contracts/server-driver';
 import type { ContainerRuntime } from '$lib/server/contracts/container-runtime';
 import type { ShardManifestV1 } from '$lib/server/core/shard';
+import type { JavaVersion } from '$lib/shared/constants';
 import type { ShardDeploymentSpec, ShardSecrets } from '$lib/server/core/deployment';
 import { WorldweaverError } from '$lib/server/core/errors';
 import { isPtyTerminalEnabled } from '$lib/server/terminal/config';
-import { MINECRAFT_IMAGE, minecraftMemoryEnvironment } from './minecraft-shared';
+import { minecraftMemoryEnvironment } from './minecraft-shared';
 import {
 	validateSlug,
 	validateDisplayName,
 	validateMemoryMb,
 	validateCpuLimit,
 	validatePort,
-	defaultMemoryMb
+	defaultMemoryMb,
+	defaultInitMemoryMb,
+	validateInitMemoryMb,
+	validateJavaVersion,
+	minecraftImage
 } from '$lib/server/core/policies/validation';
 
 // ── Types ──────────────────────────────────────────────────────────────
@@ -28,7 +29,9 @@ export interface ModrinthCreateInput {
 	/** Exact Modrinth version ID — persisted so the install is reproducible. */
 	modpackVersionId: string;
 	minecraftVersion: string;
+	javaVersion: JavaVersion;
 	memoryMb: number;
+	initMemoryMb: number;
 	cpuLimit: number;
 	port: number;
 	onlineMode: boolean;
@@ -64,9 +67,16 @@ function parseModrinthInput(raw: unknown): ModrinthCreateInput {
 		throw new WorldweaverError('VALIDATION_FAILED', 'Minecraft version is required');
 	}
 
-	const memoryResult = validateMemoryMb(data.memoryMb ?? defaultMemoryMb('minecraft.modrinth'));
-	if (!memoryResult.success) {
-		throw new WorldweaverError('VALIDATION_FAILED', memoryResult.issues.map(i => i.message).join('; '));
+	const javaResult = validateJavaVersion(data.javaVersion ?? 'auto');
+	if (!javaResult.success) {
+		throw new WorldweaverError('VALIDATION_FAILED', javaResult.issues.map(i => i.message).join('; '));
+	}
+
+	const memoryMb = data.memoryMb ?? defaultMemoryMb('minecraft.modrinth');
+	const memoryResult = validateMemoryMb(memoryMb);
+	const initMemoryResult = validateInitMemoryMb(data.initMemoryMb ?? defaultInitMemoryMb('minecraft.modrinth', Number(memoryMb)), memoryMb);
+	if (!memoryResult.success || !initMemoryResult.success) {
+		throw new WorldweaverError('VALIDATION_FAILED', [...memoryResult.issues, ...initMemoryResult.issues].map(i => i.message).join('; '));
 	}
 
 	const cpuResult = validateCpuLimit(data.cpuLimit ?? 2);
@@ -88,7 +98,9 @@ function parseModrinthInput(raw: unknown): ModrinthCreateInput {
 		modpackProjectId: data.modpackProjectId as string,
 		modpackVersionId: data.modpackVersionId as string,
 		minecraftVersion: data.minecraftVersion as string,
+		javaVersion: javaResult.value!,
 		memoryMb: memoryResult.value!,
+		initMemoryMb: initMemoryResult.value!,
 		cpuLimit: cpuResult.value!,
 		port: portValue === 0 ? 0 : Number(portValue),
 		onlineMode: data.onlineMode !== false,
@@ -114,9 +126,11 @@ function createModrinthManifest(
 			projectName: `ww-${id}`,
 			containerName: `ww-${id}`,
 			autoRestart: false,
-			image: MINECRAFT_IMAGE,
+			javaVersion: input.javaVersion,
+			image: minecraftImage(input.minecraftVersion, input.javaVersion),
 			resources: {
 				memoryMb: input.memoryMb,
+				initMemoryMb: input.initMemoryMb,
 				cpuLimit: input.cpuLimit,
 				pidsLimit: 512
 			},
@@ -156,12 +170,12 @@ function createModrinthDeployment(
 		: [];
 
 	return {
-		image: manifest.runtime.image,
+		image: minecraftImage(manifest.game.version, manifest.runtime.javaVersion, manifest.runtime.image),
 		containerDataPath: '/data',
 		environment: {
 			EULA: 'TRUE',
 			TYPE: 'MODRINTH',
-			...minecraftMemoryEnvironment(manifest.runtime.resources.memoryMb),
+			...minecraftMemoryEnvironment(manifest.runtime.resources.memoryMb, manifest.runtime.resources.initMemoryMb ?? defaultInitMemoryMb('minecraft.modrinth', manifest.runtime.resources.memoryMb)),
 			MODRINTH_MODPACK: projectId,
 			// Exact version pin — the image resolves no newer version on restart.
 			// No MODRINTH_LOADER: with a pinned version ID the image ignores it and

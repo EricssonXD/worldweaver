@@ -102,4 +102,9 @@ function runEmbeddedMigrations(db: Database): void {
 			throw err;
 		}
 	}
+
+	if (!applied.has(2)) {
+		db.run('ALTER TABLE settings ADD COLUMN curseforge_api_key TEXT');
+		db.run('INSERT INTO schema_migrations (version, applied_at) VALUES (2, ?)', [new Date().toISOString()]);
+	}
 }
