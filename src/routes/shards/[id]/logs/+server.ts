@@ -37,6 +37,7 @@ export async function GET({ params, request, url }) {
 		});
 	}
 
+	const follow = observation.state === 'running';
 	const abortController = new AbortController();
 
 	// Clean up on client disconnect
@@ -47,7 +48,7 @@ export async function GET({ params, request, url }) {
 	const logStream = runtime.streamLogs(
 		entry.manifest.runtime.containerName,
 		abortController.signal,
-		{ tail, until }
+		{ tail, until, follow }
 	);
 
 	const stream = new ReadableStream({
@@ -72,6 +73,7 @@ export async function GET({ params, request, url }) {
 				// Stream ended or aborted
 			} finally {
 				reader.releaseLock();
+				if (!follow) controller.enqueue(encoder.encode('event: done\ndata: \n\n'));
 				controller.close();
 			}
 		},
