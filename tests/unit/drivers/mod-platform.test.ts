@@ -1,26 +1,34 @@
 import { describe, expect, it } from 'bun:test';
+import { rmSync } from 'node:fs';
+import { curseforgeApiKeyPath, writeCurseforgeApiKey } from '../../../src/lib/server/adapters/filesystem/curseforge-secret';
 import { CurseForgeDriver, FtbDriver } from '../../../src/lib/server/drivers/minecraft-mod-platform';
 
 const base = { displayName: 'Pack', slug: 'pack', memoryMb: 8192, cpuLimit: 2, port: 0, onlineMode: true, whitelistEnabled: false };
 
 describe('mod platform drivers', () => {
-	it('deploys CurseForge with slug, optional file, and API key', () => {
-		const old = process.env.CF_API_KEY;
-		process.env.CF_API_KEY = 'test-key';
+	it('deploys CurseForge with slug, optional file, and secret file', () => {
+		const oldRoot = process.env.WORLDWEAVER_ROOT;
+		const root = `/tmp/worldweaver-test-driver-${process.pid}`;
+		process.env.WORLDWEAVER_ROOT = root;
+		rmSync(root, { recursive: true, force: true });
+		writeCurseforgeApiKey(root, 'test-key');
 		try {
 			const input = CurseForgeDriver.parseCreateInput({ ...base, curseforgeSlug: 'atm8', curseforgeFileId: '123' });
 			const manifest = CurseForgeDriver.createManifest(input, { shardRoot: '/tmp/pack' });
-			const env = CurseForgeDriver.createDeployment(manifest, { rconPassword: 'pw' }).environment;
+			const spec = CurseForgeDriver.createDeployment(manifest, { rconPassword: 'pw' });
+			const env = spec.environment;
 			expect(env.TYPE).toBe('AUTO_CURSEFORGE');
 			expect(env.INIT_MEMORY).toBe('4096M');
 			expect(env.MAX_MEMORY).toBe('8192M');
 			expect(env.MEMORY).toBeUndefined();
 			expect(env.CF_SLUG).toBe('atm8');
 			expect(env.CF_FILE_ID).toBe('123');
-			expect(env.CF_API_KEY).toBe('test-key');
+			expect(env.CF_API_KEY).toBeUndefined();
+			expect(spec.secretFiles?.curseforgeApiKey).toBe(curseforgeApiKeyPath(root));
 		} finally {
-			if (old === undefined) delete process.env.CF_API_KEY;
-			else process.env.CF_API_KEY = old;
+			rmSync(root, { recursive: true, force: true });
+			if (oldRoot === undefined) delete process.env.WORLDWEAVER_ROOT;
+			else process.env.WORLDWEAVER_ROOT = oldRoot;
 		}
 	});
 

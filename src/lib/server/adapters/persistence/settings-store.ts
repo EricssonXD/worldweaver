@@ -2,7 +2,6 @@ import type { Database } from 'bun:sqlite';
 
 export interface SettingsRow {
 	id: number;
-	curseforge_api_key: string | null;
 	tcp_port_start: number;
 	tcp_port_end: number;
 	udp_port_start: number;
@@ -11,7 +10,6 @@ export interface SettingsRow {
 
 export const DEFAULT_SETTINGS: SettingsRow = {
 	id: 1,
-	curseforge_api_key: null,
 	tcp_port_start: 25565,
 	tcp_port_end: 26000,
 	udp_port_start: 25565,
@@ -32,12 +30,10 @@ export function updateSettings(
 
 	db.run(
 		`UPDATE settings SET
-      curseforge_api_key = ?,
       tcp_port_start = ?, tcp_port_end = ?,
       udp_port_start = ?, udp_port_end = ?
     WHERE id = 1`,
 		[
-			updated.curseforge_api_key,
 			updated.tcp_port_start,
 			updated.tcp_port_end,
 			updated.udp_port_start,

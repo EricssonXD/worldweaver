@@ -303,6 +303,7 @@ describe('smoke tests', () => {
 		const html = await save.text();
 		expect(html).toContain('cf-s••••3456');
 		expect(html).not.toContain(key);
+		expect(readFileSync(`${TEST_ROOT}/secrets/curseforge-api-key`, 'utf8').trim()).toBe(key);
 	});
 
 	it('dashboard redirects to login when unauthenticated', async () => {

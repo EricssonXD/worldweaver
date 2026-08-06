@@ -110,7 +110,7 @@
 								<Button type="button" disabled={!modpackUrl.trim()} onclick={() => void useModpackUrl()}>Use URL</Button>
 							</div>
 							{#if modpackUrlError}<p class="text-sm text-destructive" role="alert">{modpackUrlError}</p>{/if}
-							<Field.FieldDescription id="modpack-url-help">Supports Modrinth, CurseForge, and FTB project pages. Examples: modrinth.com/modpack/pack, curseforge.com/minecraft/modpacks/pack, or feed-the-beast.com/modpacks/127_pack. CurseForge requires CF_API_KEY. Or <a href={pickerHref()} class="underline">search modpacks</a>.</Field.FieldDescription>
+							<Field.FieldDescription id="modpack-url-help">Supports Modrinth, CurseForge, and FTB project pages. Examples: modrinth.com/modpack/pack, curseforge.com/minecraft/modpacks/pack, or feed-the-beast.com/modpacks/127_pack. CurseForge requires an API key configured in Settings. Or <a href={pickerHref()} class="underline">search modpacks</a>.</Field.FieldDescription>
 						{/if}
 					</Field.Field>
 				{:else}

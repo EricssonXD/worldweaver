@@ -2,6 +2,7 @@ import { validateDeploymentSpec } from './policy';
 import type { ShardManifestV1 } from '$lib/server/core/shard';
 import type { ShardDeploymentSpec } from '$lib/server/core/deployment';
 import { isPtyTerminalEnabled } from '$lib/server/terminal/config';
+import { CURSEFORGE_API_KEY_CONTAINER_PATH } from '$lib/server/adapters/filesystem/curseforge-secret';
 
 export interface RenderComposeInput {
 	manifest: ShardManifestV1;
@@ -30,9 +31,17 @@ export function renderCompose(input: RenderComposeInput): string {
 		`      worldweaver.shard-type: "${manifest.driver}"`,
 		`      worldweaver.shard-slug: "${manifest.slug}"`
 	].join('\n');
+	const curseforgeSecretPath = spec.secretFiles?.curseforgeApiKey;
+	const secretConfig = curseforgeSecretPath
+		? `\nsecrets:\n  cf_api_key:\n    file: ${curseforgeSecretPath}\n`
+		: '';
+	const serviceSecret = curseforgeSecretPath
+		? `    environment:\n      CF_API_KEY_FILE: ${CURSEFORGE_API_KEY_CONTAINER_PATH}\n    secrets:\n      - cf_api_key\n`
+		: '';
 
+	// ponytail: fixed public DNS avoids broken Docker bridge forwarding; make DNS configurable per host if restricted networks need internal resolvers.
 	return `name: ${runtime.projectName}
-
+${secretConfig}
 services:
   "${manifest.slug}":
     image: ${spec.image}
@@ -40,7 +49,7 @@ services:
     restart: \${WORLDWEAVER_RESTART_POLICY:-no}
     init: true
     env_file: ${envFile}
-    volumes:
+${serviceSecret}    volumes:
       - ${dataPath}:${spec.containerDataPath}
     ports:
 ${ports}
@@ -57,6 +66,9 @@ ${labels}
       - SETUID
       - SETGID
     network_mode: bridge
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
     stdin_open: ${isPtyTerminalEnabled()}
     tty: ${isPtyTerminalEnabled()}
 `;

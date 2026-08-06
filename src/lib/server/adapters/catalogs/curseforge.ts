@@ -6,8 +6,7 @@ import type {
 	CatalogVersion
 } from '$lib/server/contracts/catalog';
 import { WorldweaverError } from '$lib/server/core/errors';
-import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
-import { getSettings } from '$lib/server/adapters/persistence/settings-store';
+import { readCurseforgeApiKey } from '$lib/server/adapters/filesystem/curseforge-secret';
 import { fetchCatalogJson } from './http';
 
 const BASE_URL = process.env.WORLDWEAVER_TEST_MODE === '1'
@@ -51,9 +50,9 @@ interface CurseForgeFileResponse {
 }
 
 function apiKey(): string {
-	const key = getSettings(getDatabaseSync()).curseforge_api_key?.trim() || process.env.CF_API_KEY;
+	const key = readCurseforgeApiKey();
 	if (!key) {
-		throw new WorldweaverError('CATALOG_UNAVAILABLE', 'CurseForge search requires CF_API_KEY', {
+		throw new WorldweaverError('CATALOG_UNAVAILABLE', 'CurseForge API key is not configured', {
 			configured: false,
 			platform: 'curseforge'
 		});

@@ -7,6 +7,7 @@ import type { ShardDeploymentSpec, ShardSecrets } from '$lib/server/core/deploym
 import { WorldweaverError } from '$lib/server/core/errors';
 import { isPtyTerminalEnabled } from '$lib/server/terminal/config';
 import { minecraftMemoryEnvironment } from './minecraft-shared';
+import { curseforgeApiKeyPath, readCurseforgeApiKey } from '$lib/server/adapters/filesystem/curseforge-secret';
 
 type Platform = 'curseforge' | 'ftb';
 export interface ModPlatformCreateInput {
@@ -84,15 +85,17 @@ function createDeployment(manifest: ShardManifestV1, secrets: ShardSecrets, plat
 		...(isPtyTerminalEnabled() ? {} : { RCON_PASSWORD: secrets.rconPassword ?? crypto.randomUUID() }), FORCE_WORLD_OWNERSHIP: 'FALSE',
 		...((game.onlineMode as boolean) === false ? { ONLINE_MODE: 'FALSE' } : { ONLINE_MODE: 'TRUE' }), ...((game.whitelistEnabled as boolean) ? { ENABLE_WHITELIST: 'true' } : {})
 	};
+	const secretFiles = platform === 'curseforge' && readCurseforgeApiKey()
+		? { curseforgeApiKey: curseforgeApiKeyPath() }
+		: undefined;
 	if (platform === 'curseforge') {
 		env.CF_SLUG = game.curseforgeSlug as string;
 		if (game.curseforgeFileId) env.CF_FILE_ID = game.curseforgeFileId as string;
-		if (process.env.CF_API_KEY) env.CF_API_KEY = process.env.CF_API_KEY;
 	} else {
 		env.FTB_MODPACK_ID = game.ftbModpackId as string;
 		if (game.ftbVersionId) env.FTB_MODPACK_VERSION_ID = game.ftbVersionId as string;
 	}
-	return { image: minecraftImage(manifest.game.version, manifest.runtime.javaVersion, manifest.runtime.image), containerDataPath: '/data', environment: env, ports: manifest.runtime.ports, resources: manifest.runtime.resources, stopGracePeriodSeconds: 30, readiness: { type: 'tcp', port: GAME_PORT, timeoutSeconds: 600 } };
+	return { image: minecraftImage(manifest.game.version, manifest.runtime.javaVersion, manifest.runtime.image), containerDataPath: '/data', environment: env, ports: manifest.runtime.ports, resources: manifest.runtime.resources, stopGracePeriodSeconds: 30, readiness: { type: 'tcp', port: GAME_PORT, timeoutSeconds: 600 }, secretFiles };
 }
 
 export const CurseForgeDriver = createDriver('curseforge');

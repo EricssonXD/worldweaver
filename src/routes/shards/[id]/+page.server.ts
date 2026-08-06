@@ -28,6 +28,7 @@ import {
 } from '$lib/server/adapters/persistence/operation-store';
 import { startupProgressMap } from '$lib/server/startup-state';
 import { join, dirname } from 'node:path';
+import { readCurseforgeApiKey } from '$lib/server/adapters/filesystem/curseforge-secret';
 import { existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs';
 
 export async function load({ params }) {
@@ -149,7 +150,7 @@ export const actions = {
 		const manifest = readManifest(entry.shardRoot);
 		if (!manifest) return fail(400, { message: 'Shard manifest not found' });
 		const spec = driver.createDeployment(manifest, { rconPassword: crypto.randomUUID() });
-		if (needsComposeRegeneration(composeFile, spec.image)) generateCompose(entry.shardRoot, manifest, driver);
+		if (needsComposeRegeneration(composeFile, spec.image, manifest.driver === 'minecraft.curseforge')) generateCompose(entry.shardRoot, manifest, driver);
 		writeComposeEnvironment(entry.shardRoot, spec, manifest.runtime.autoRestart === true);
 
 		const db = getDatabaseSync(root);
@@ -329,7 +330,7 @@ export const actions = {
 		const manifest = readManifest(entry.shardRoot);
 		if (manifest) {
 			const spec = driver.createDeployment(manifest, { rconPassword: crypto.randomUUID() });
-			if (needsComposeRegeneration(composeFile, spec.image)) generateCompose(entry.shardRoot, manifest, driver);
+			if (needsComposeRegeneration(composeFile, spec.image, manifest.driver === 'minecraft.curseforge')) generateCompose(entry.shardRoot, manifest, driver);
 			writeComposeEnvironment(entry.shardRoot, spec, manifest.runtime.autoRestart === true);
 		}
 
@@ -803,7 +804,7 @@ async function waitForContainerState(
 		: 'Container did not stop within 30 seconds');
 }
 
-function needsComposeRegeneration(composeFile: string, expectedImage?: string): boolean {
+function needsComposeRegeneration(composeFile: string, expectedImage?: string, expectsCurseforgeSecret = false): boolean {
 	if (!existsSync(composeFile)) return true;
 	try {
 		const compose = readFileSync(composeFile, 'utf8');
@@ -812,8 +813,13 @@ function needsComposeRegeneration(composeFile: string, expectedImage?: string): 
 		const rconEnabled = /(^|\n)ENABLE_RCON=true(\n|$)/.test(env);
 		const rconDisabled = /(^|\n)ENABLE_RCON=false(\n|$)/.test(env);
 		const stdinEnabled = compose.includes('stdin_open: true') && compose.includes('tty: true');
+		const hasReliableDns = compose.includes('dns:\n      - 1.1.1.1\n      - 8.8.8.8');
+		const hasCurseforgeSecret = compose.includes('CF_API_KEY_FILE: /run/secrets/cf_api_key');
+		const needsCurseforgeSecret = expectsCurseforgeSecret && Boolean(readCurseforgeApiKey());
 		return (expectedImage !== undefined && !compose.includes(`image: ${expectedImage}`)) ||
 			!compose.includes('WORLDWEAVER_RESTART_POLICY') ||
+			!hasReliableDns ||
+			hasCurseforgeSecret !== needsCurseforgeSecret ||
 			(isPtyTerminalEnabled() ? !stdinEnabled || !rconDisabled : stdinEnabled || !rconEnabled);
 	} catch {
 		return true;

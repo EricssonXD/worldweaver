@@ -95,6 +95,18 @@ describe('renderCompose', () => {
 		expect(legacyYaml).toContain('tty: false');
 	});
 
+	it('mounts the CurseForge key as a Compose secret', () => {
+		const yaml = renderCompose({
+			manifest: { ...validManifest, driver: 'minecraft.curseforge' },
+			spec: { ...validSpec, secretFiles: { curseforgeApiKey: '/srv/worldweaver/secrets/curseforge-api-key' } },
+			workspacePath: '/tmp', dataPath: '/tmp/data', envFilePath: '/tmp/.env'
+		});
+		expect(yaml).toContain('CF_API_KEY_FILE: /run/secrets/cf_api_key');
+		expect(yaml).toContain('file: /srv/worldweaver/secrets/curseforge-api-key');
+		expect(yaml).toContain('secrets:\n      - cf_api_key');
+		expect(yaml).not.toContain('CF_API_KEY:');
+	});
+
 	it('uses the restart policy from the generated environment', () => {
 		const yaml = renderCompose({ manifest: validManifest, spec: validSpec, workspacePath: '/tmp', dataPath: '/tmp/data', envFilePath: '/tmp/.env' });
 		expect(yaml).toContain('restart: ${WORLDWEAVER_RESTART_POLICY:-no}');
@@ -120,6 +132,7 @@ describe('renderCompose', () => {
 		expect(yaml).toContain('cpus: 2');
 		expect(yaml).toContain('pids_limit: 512');
 		expect(yaml).toContain('stop_grace_period: 30s');
+		expect(yaml).toContain('dns:\n      - 1.1.1.1\n      - 8.8.8.8');
 		expect(yaml).toContain('no-new-privileges:true');
 		expect(yaml).toContain('cap_drop:\n      - ALL');
 		expect(yaml).toContain('"25565:25565/tcp"');

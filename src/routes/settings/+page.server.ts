@@ -1,6 +1,6 @@
 import { fail } from '@sveltejs/kit';
-import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
-import { getSettings, updateSettings } from '$lib/server/adapters/persistence/settings-store';
+import { resolveRoot } from '$lib/server/adapters/filesystem/root';
+import { readCurseforgeApiKey, writeCurseforgeApiKey } from '$lib/server/adapters/filesystem/curseforge-secret';
 
 function maskKey(key: string): string {
 	if (key.length <= 8) return '••••••••';
@@ -8,8 +8,7 @@ function maskKey(key: string): string {
 }
 
 export function load() {
-	const settings = getSettings(getDatabaseSync());
-	const key = settings.curseforge_api_key?.trim() || process.env.CF_API_KEY?.trim() || '';
+	const key = readCurseforgeApiKey() ?? '';
 	return { curseforgeApiKey: key ? { configured: true, preview: maskKey(key) } : { configured: false, preview: '' } };
 }
 
@@ -18,7 +17,7 @@ export const actions = {
 		const data = await request.formData();
 		const key = String(data.get('curseforgeApiKey') ?? '').trim();
 		if (key.length > 512) return fail(400, { message: 'CurseForge API key is too long' });
-		updateSettings(getDatabaseSync(), { curseforge_api_key: key || null });
+		writeCurseforgeApiKey(resolveRoot(), key || null);
 		return { success: true, configured: Boolean(key), preview: key ? maskKey(key) : '' };
 	}
 };

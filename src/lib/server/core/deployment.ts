@@ -16,6 +16,7 @@ export interface ShardDeploymentSpec {
 	resources: ShardResources;
 	stopGracePeriodSeconds: number;
 	readiness: ReadinessRule;
+	secretFiles?: { curseforgeApiKey?: string };
 }
 
 export interface ShardSecrets {

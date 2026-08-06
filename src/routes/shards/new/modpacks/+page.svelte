@@ -242,7 +242,7 @@
 				<Input id="modpack-search" bind:value={query} placeholder={`Search ${labels[platform].toLowerCase()}...`} autocomplete="off" />
 				<Button type="submit" disabled={loading || urlLoading || !query.trim()} data-icon="inline-start"><SearchIcon size={15} />{loading ? 'Searching…' : 'Search'}</Button>
 			</form>
-			<p class="text-xs text-muted-foreground">Results are limited to Minecraft modpacks. Modpack Index finds packs; provider APIs resolve exact releases. CurseForge search/install requires CF_API_KEY.</p>
+			<p class="text-xs text-muted-foreground">Results are limited to Minecraft modpacks. Modpack Index finds packs; provider APIs resolve exact releases. CurseForge search/install requires an API key configured in Settings.</p>
 		</Card.Content>
 	</Card.Root>
 

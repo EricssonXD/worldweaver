@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test';
 import { rmSync } from 'node:fs';
 import { closeDatabase, getDatabaseSync } from '../../../src/lib/server/adapters/persistence/database';
 import { CurseForgeCatalog } from '../../../src/lib/server/adapters/catalogs/curseforge';
+import { writeCurseforgeApiKey } from '../../../src/lib/server/adapters/filesystem/curseforge-secret';
 import { FtbCatalog } from '../../../src/lib/server/adapters/catalogs/ftb';
 import { applyTestMigrations } from '../../helpers/migrate';
 
@@ -28,6 +29,7 @@ function mockJson(body: unknown, status = 200): void {
 }
 
 afterEach(() => {
+	writeCurseforgeApiKey(testRoot, null);
 	if (oldKey === undefined) delete process.env.CF_API_KEY;
 	else process.env.CF_API_KEY = oldKey;
 	// @ts-expect-error restoring global fetch
@@ -36,7 +38,7 @@ afterEach(() => {
 
 describe('CurseForgeCatalog', () => {
 	it('maps search cards and paginates', async () => {
-		process.env.CF_API_KEY = 'test-key';
+		writeCurseforgeApiKey(testRoot, 'test-key');
 		mockJson({
 			data: [{ id: 123, slug: 'pack', name: 'Pack', summary: 'Summary', logo: { url: 'https://cdn/icon.png' }, authors: [{ name: 'Author' }], latestFilesIndexes: [{ gameVersion: '1.20.1' }] }],
 			pagination: { index: 0, pageSize: 12, totalCount: 1 }
@@ -47,6 +49,7 @@ describe('CurseForgeCatalog', () => {
 	});
 
 	it('requires an API key', async () => {
+		writeCurseforgeApiKey(testRoot, null);
 		delete process.env.CF_API_KEY;
 		await expect(new CurseForgeCatalog().search('pack')).rejects.toMatchObject({ code: 'CATALOG_UNAVAILABLE' });
 	});

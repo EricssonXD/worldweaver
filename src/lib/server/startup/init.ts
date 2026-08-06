@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import { getDatabase } from '$lib/server/adapters/persistence/database';
 import { resolveRoot, ensureDirectories } from '$lib/server/adapters/filesystem/root';
+import { readCurseforgeApiKey, writeCurseforgeApiKey } from '$lib/server/adapters/filesystem/curseforge-secret';
 import { interruptRunningOperations } from '$lib/server/adapters/persistence/operation-store';
 import { createAppServices } from '$lib/server/composition';
 
@@ -14,7 +15,7 @@ export function initialize(): void {
 	ensureDirectories(root);
 
 	const db = getDatabase(root);
-	runEmbeddedMigrations(db);
+	runEmbeddedMigrations(db, root);
 
 	// Operations left 'running' by a crash are stale; the worker only claims 'queued'.
 	interruptRunningOperations(db);
@@ -23,7 +24,7 @@ export function initialize(): void {
 	createAppServices(db, root);
 }
 
-function runEmbeddedMigrations(db: Database): void {
+function runEmbeddedMigrations(db: Database, root: string): void {
 	// Ensure schema_migrations table exists
 	db.run(`CREATE TABLE IF NOT EXISTS schema_migrations (
 		version INTEGER PRIMARY KEY,
@@ -106,5 +107,15 @@ function runEmbeddedMigrations(db: Database): void {
 	if (!applied.has(2)) {
 		db.run('ALTER TABLE settings ADD COLUMN curseforge_api_key TEXT');
 		db.run('INSERT INTO schema_migrations (version, applied_at) VALUES (2, ?)', [new Date().toISOString()]);
+	}
+
+	if (!applied.has(3)) {
+		const legacy = db.query('SELECT curseforge_api_key FROM settings WHERE id = 1').get() as { curseforge_api_key?: string | null } | null;
+		if (!readCurseforgeApiKey(root)) {
+			const key = legacy?.curseforge_api_key?.trim() || process.env.CF_API_KEY?.trim();
+			if (key) writeCurseforgeApiKey(root, key);
+		}
+		db.run('ALTER TABLE settings DROP COLUMN curseforge_api_key');
+		db.run('INSERT INTO schema_migrations (version, applied_at) VALUES (3, ?)', [new Date().toISOString()]);
 	}
 }
