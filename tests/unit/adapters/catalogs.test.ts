@@ -1,6 +1,25 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test';
+import { rmSync } from 'node:fs';
+import { closeDatabase, getDatabaseSync } from '../../../src/lib/server/adapters/persistence/database';
 import { CurseForgeCatalog } from '../../../src/lib/server/adapters/catalogs/curseforge';
 import { FtbCatalog } from '../../../src/lib/server/adapters/catalogs/ftb';
+import { applyTestMigrations } from '../../helpers/migrate';
+
+const testRoot = `/tmp/worldweaver-test-catalogs-${process.pid}`;
+const oldRoot = process.env.WORLDWEAVER_ROOT;
+
+beforeAll(() => {
+	process.env.WORLDWEAVER_ROOT = testRoot;
+	rmSync(testRoot, { recursive: true, force: true });
+	applyTestMigrations(getDatabaseSync());
+});
+
+afterAll(() => {
+	closeDatabase();
+	rmSync(testRoot, { recursive: true, force: true });
+	if (oldRoot === undefined) delete process.env.WORLDWEAVER_ROOT;
+	else process.env.WORLDWEAVER_ROOT = oldRoot;
+});
 
 const oldKey = process.env.CF_API_KEY;
 

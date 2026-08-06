@@ -86,6 +86,7 @@ describe('session store', () => {
 
 	it('touchSession updates last_seen_at', () => {
 		createSession(db, 'hash-token', 1, '2099-01-01T00:00:00.000Z');
+		db.run('UPDATE sessions SET last_seen_at = ? WHERE id_hash = ?', ['2000-01-01T00:00:00.000Z', 'hash-token']);
 		const before = getSession(db, 'hash-token')!;
 		touchSession(db, 'hash-token');
 		const after = getSession(db, 'hash-token')!;
