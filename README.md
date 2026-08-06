@@ -1,42 +1,90 @@
-# sv
+# Worldweaver
 
-Everything you need to build a Svelte project, powered by [`sv`](https://github.com/sveltejs/cli).
+Worldweaver is a Docker-based game server manager.
 
-## Creating a project
+## Production install
 
-If you're seeing this, you've probably already done this step. Congrats!
+Prerequisites: Linux, Docker Engine with the Compose plugin, `curl`, and access
+to `/var/run/docker.sock`. The manager uses that socket to create and control
+child game-server containers, so the host and operators must trust the image.
 
-```sh
-# create a new project
-npx sv create my-app
-```
-
-To recreate this project with the same configuration:
+Run this from the directory where you want the Compose file and installation
+configuration stored:
 
 ```sh
-# recreate this project
-bun x sv@0.16.6 create --template minimal --types ts --add tailwindcss="plugins:typography,forms" --install bun .
+curl -fsSL https://github.com/EricssonXD/worldweaver/releases/latest/download/install.sh | sh
 ```
 
-## Developing
+The installer asks where to store Worldweaver data. Press Enter to use `.`
+(the current directory). It downloads `compose.yaml`, writes `.env`, and starts
+Worldweaver detached. The selected directory is used as both the host data root
+and the container root so generated child Compose bind mounts remain valid.
 
-Once you've created a project and installed dependencies with `npm install` (or `pnpm install` or `yarn`), start a development server:
+Open <http://localhost:25555> and complete the first-run setup. The default
+image is:
+
+```text
+ghcr.io/ericssonxd/worldweaver:latest
+```
+
+Run the installer from a dedicated directory. It backs up an existing `.env`
+before replacing it. The data root must be an absolute, dedicated directory;
+do not select `/`, `/etc`, `/var`, `/home`, `/root`, `/dev`, `/proc`, or `/sys`.
+
+## Upgrade and rollback
+
+Run these commands from the directory containing the downloaded Compose file:
 
 ```sh
-npm run dev
-
-# or start the server and open the app in a new browser tab
-npm run dev -- --open
+docker compose pull
+docker compose up -d
 ```
 
-## Building
+To roll back, edit `compose.yaml` and replace `:latest` with an immutable
+release tag such as `:v0.1.0`, then run `docker compose up -d`.
 
-To create a production version of your app:
+The SQLite database, shard files, and backups remain in the selected data root.
+The default bind is `127.0.0.1`; exposing the UI beyond localhost is an explicit
+operator decision and should use appropriate HTTPS/authenticated access.
+
+## Development
 
 ```sh
-npm run build
+bun install --frozen-lockfile
+bun run dev
 ```
 
-You can preview the production build with `npm run preview`.
+For a local production image from a source checkout:
 
-> To deploy your app, you may need to install an [adapter](https://svelte.dev/docs/kit/adapters) for your target environment.
+```sh
+./setup.sh
+bun run docker:prod:build
+```
+
+The local production scripts use `compose.local.yaml` as a build override.
+Development Docker uses the separate `compose.dev.yaml` composition:
+
+```sh
+./setup.sh
+bun run docker:dev
+```
+
+Do not merge the development and production Compose files.
+
+## Release operations
+
+Publish releases with `vMAJOR.MINOR.PATCH` tags, for example `v0.1.0`. The
+release workflow builds `Dockerfile`, publishes the version tag and `latest` to
+GHCR, attests image provenance, and uploads both `compose.yaml` and `install.sh`
+to the GitHub Release.
+
+The first published package is private by default. Before announcing the
+installer:
+
+1. Confirm the `worldweaver` GHCR package is linked to this repository.
+2. Change the package visibility to **Public**.
+3. Verify an unauthenticated `docker pull ghcr.io/ericssonxd/worldweaver:latest`.
+4. Run the installer from a clean directory and verify `/health`.
+
+The Docker socket and host data mount are privileged administrative boundaries,
+not isolation boundaries.

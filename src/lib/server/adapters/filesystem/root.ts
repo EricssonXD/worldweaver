@@ -3,7 +3,8 @@ import { realpathSync } from 'node:fs';
 import { WORLDWEAVER_ROOT_DEFAULT } from '$lib/shared/constants';
 import { WorldweaverError } from '$lib/server/core/errors';
 
-const UNSAFE_ROOTS = ['/', '/etc', '/var', '/home', '/root', '/dev', '/proc', '/sys'];
+const UNSAFE_ROOTS = ['/', '/etc', '/var', '/dev', '/proc', '/sys'];
+const RESERVED_ROOTS = ['/home', '/root'];
 
 export function resolveRoot(envRoot?: string): string {
 	const defaultRoot = process.env.NODE_ENV === 'development' ? '/tmp/worldweaver-dev' : WORLDWEAVER_ROOT_DEFAULT;
@@ -20,6 +21,13 @@ export function resolveRoot(envRoot?: string): string {
 				`Root path "${root}" is too broad or unsafe`
 			);
 		}
+	}
+
+	if (RESERVED_ROOTS.includes(root)) {
+		throw new WorldweaverError(
+			'PATH_OUTSIDE_ROOT',
+			`Root path "${root}" is too broad or unsafe`
+		);
 	}
 
 	if (existsSync(root)) {
