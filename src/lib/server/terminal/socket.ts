@@ -7,8 +7,11 @@ import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
 import { getSession } from '$lib/server/adapters/persistence/session-store';
 import { resolveRoot } from '$lib/server/adapters/filesystem/root';
 import { scanManifests } from '$lib/server/adapters/filesystem/manifest-repo';
+import { runProcess } from '$lib/server/adapters/runtime/process-runner';
+
 const SOCKET_PATH = '/socket.io/';
 const HISTORY_LIMIT = 256_000;
+const LOG_PRELOAD_LINES = 200;
 const DOCKER_ATTACH_TIMEOUT_MS = 10_000;
 const DOCKER_SOCKET_PATH = process.env.DOCKER_SOCKET_PATH ?? '/var/run/docker.sock';
 
@@ -78,8 +81,12 @@ function validDimension(value: unknown, max: number): value is number {
 	return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= max;
 }
 
+export function limitTerminalHistory(history: string): string {
+	return history.slice(-HISTORY_LIMIT);
+}
+
 function appendHistory(session: TerminalSession, data: string): void {
-	session.history = `${session.history}${data}`.slice(-HISTORY_LIMIT);
+	session.history = limitTerminalHistory(`${session.history}${data}`);
 }
 
 function removeClient(shardId: string, socket: Socket): void {
@@ -162,7 +169,7 @@ export function attachDockerContainer(containerName: string, timeoutMs = DOCKER_
 		socket.on('data', onData);
 		socket.once('error', fail);
 		socket.once('connect', () => socket.write(
-			`POST /containers/${encodeURIComponent(containerName)}/attach?logs=1&stream=1&stdout=1&stderr=1&stdin=1 HTTP/1.1\r\n` +
+			`POST /containers/${encodeURIComponent(containerName)}/attach?logs=0&stream=1&stdout=1&stderr=1&stdin=1 HTTP/1.1\r\n` +
 			'Host: docker\r\nConnection: Upgrade\r\nUpgrade: tcp\r\nContent-Length: 0\r\n\r\n'
 		));
 	});
@@ -179,8 +186,21 @@ function resizeDockerContainer(containerName: string, cols: number, rows: number
 }
 
 async function createSession(shardId: string, containerName: string, cols: number, rows: number): Promise<TerminalSession> {
-	// One Docker attach stream carries both replayed history and live stdin/stdout.
-	// This avoids a logs→attach gap where output can be lost between requests.
+	// Docker attach has no tail option: logs=1 replays the container's entire
+	// retained history on every restart. Preload a bounded tail, then attach only
+	// to live output so the terminal always reaches the newest commands quickly.
+	let initialHistory = '';
+	try {
+		const result = await runProcess({
+			executable: 'docker',
+			args: ['logs', '--tail', String(LOG_PRELOAD_LINES), containerName],
+			timeoutMs: 10_000
+		});
+		initialHistory = limitTerminalHistory(`${result.stdout}${result.stderr}`);
+	} catch {
+		// Container may disappear between status and attach.
+	}
+
 	const stream = await attachDockerContainer(containerName);
 	const process: TerminalProcess = {
 		write: (data) => stream.write(data),
@@ -193,7 +213,7 @@ async function createSession(shardId: string, containerName: string, cols: numbe
 	const session: TerminalSession = {
 		pty: process,
 		clients: new Set(),
-		history: '',
+		history: initialHistory,
 		closed: false,
 		containerName
 	};

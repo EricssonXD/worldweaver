@@ -6,7 +6,15 @@ import { tmpdir } from 'node:os';
 
 const socketPath = join(mkdtempSync(join(tmpdir(), 'worldweaver-docker-')), 'docker.sock');
 process.env.DOCKER_SOCKET_PATH = socketPath;
-const { attachDockerContainer, parseDockerAttachHeaders } = await import('../../../src/lib/server/terminal/socket');
+const { attachDockerContainer, limitTerminalHistory, parseDockerAttachHeaders } = await import('../../../src/lib/server/terminal/socket');
+
+describe('Docker terminal history', () => {
+	it('keeps the newest output within the history cap', () => {
+		const history = limitTerminalHistory(`${'old output\n'.repeat(30_000)}latest command output`);
+		expect(history.length).toBeLessThanOrEqual(256_000);
+		expect(history.endsWith('latest command output')).toBe(true);
+	});
+});
 
 describe('Docker attach response', () => {
 	it('parses the 101 response and preserves bytes after the headers', () => {
@@ -55,7 +63,8 @@ describe('Docker attach response', () => {
 			const output = new Promise<string>((resolve) => stream.once('data', (data) => resolve(data.toString())));
 			stream.write('client-input');
 			expect(await output).toBe('server-output');
-			expect(requestText).toContain('/attach?logs=1&stream=1&stdout=1&stderr=1&stdin=1');
+			expect(requestText).toContain('/attach?logs=0&stream=1&stdout=1&stderr=1&stdin=1');
+			expect(requestText).not.toContain('logs=1');
 			expect(await received.promise).toBe('client-input');
 			stream.destroy();
 		} finally {
