@@ -1,9 +1,9 @@
 # Copy Docker CLI and its Compose/Buildx plugins from the official Docker image.
 # Worldweaver uses the host daemon through docker.sock; it does not run DinD.
-FROM docker:cli AS docker-cli
+FROM docker:cli@sha256:27a51d5ab1cd38d9eeaba7b415b8c07bc10c31e1cf1ec8d78f6413fcfab3f44f AS docker-cli
 
 # ── Build stage ───────────────────────────────────────────────────────────────
-FROM oven/bun:1.3.14 AS build
+FROM oven/bun:1.3.14@sha256:e10577f0db68676a7024391c6e5cb4b879ebd17188ab750cf10024a6d700e5c4 AS build
 
 WORKDIR /app
 
@@ -14,7 +14,7 @@ COPY . .
 RUN bun run build
 
 # ── Runtime stage ─────────────────────────────────────────────────────────────
-FROM oven/bun:1.3.14 AS runtime
+FROM oven/bun:1.3.14@sha256:e10577f0db68676a7024391c6e5cb4b879ebd17188ab750cf10024a6d700e5c4 AS runtime
 
 COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=docker-cli /usr/local/libexec/docker/cli-plugins /usr/local/libexec/docker/cli-plugins
@@ -23,6 +23,7 @@ RUN apt-get update -qq \
     && apt-get install -y -qq --no-install-recommends \
       ca-certificates \
       tar \
+      unzip \
       zstd \
     && rm -rf /var/lib/apt/lists/* \
     && docker --version \

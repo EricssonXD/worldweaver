@@ -25,3 +25,6 @@ jobs:
 
       - name: Build
         run: bun run build
+
+      - name: Build production Docker image
+        run: docker build --target runtime --tag worldweaver:ci .

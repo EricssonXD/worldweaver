@@ -1,5 +1,7 @@
 name: worldweaver
 
+x-worldweaver-root: &worldweaver-root "${WORLDWEAVER_HOST_ROOT:-/srv/worldweaver}"
+
 services:
   # Repairs the shared host tree before Worldweaver starts. This also fixes
   # directories previously created as root:root.
@@ -9,19 +11,32 @@ services:
     user: "0:0"
     restart: "no"
     environment:
+      WORLDWEAVER_HOST_ROOT: *worldweaver-root
       WORLDWEAVER_UID: "${WORLDWEAVER_UID:-1000}"
       WORLDWEAVER_GID: "${WORLDWEAVER_GID:-1000}"
     volumes:
       - type: bind
-        source: "${WORLDWEAVER_HOST_ROOT:-/srv/worldweaver}"
-        target: /srv/worldweaver
+        source: *worldweaver-root
+        target: *worldweaver-root
         bind:
           create_host_path: true
     command:
       - sh
       - -euc
       - |
-        root=/srv/worldweaver
+        host_root="$${WORLDWEAVER_HOST_ROOT}"
+        case "$${host_root}" in
+          /*) ;;
+          *) echo "WORLDWEAVER_HOST_ROOT must be an absolute path: $${host_root}" >&2; exit 1 ;;
+        esac
+        case "$${host_root}" in
+          /|/etc|/etc/*|/var|/var/*|/home|/root|/dev|/dev/*|/proc|/proc/*|/sys|/sys/*)
+            echo "WORLDWEAVER_HOST_ROOT is unsafe: $${host_root}" >&2
+            exit 1
+            ;;
+        esac
+
+        root="$${WORLDWEAVER_HOST_ROOT}"
         uid="$${WORLDWEAVER_UID}"
         gid="$${WORLDWEAVER_GID}"
 
@@ -46,11 +61,7 @@ services:
       - no-new-privileges:true
 
   worldweaver:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      target: runtime
-    image: "${WORLDWEAVER_IMAGE:-worldweaver:0.1.0}"
+    image: ghcr.io/ericssonxd/worldweaver:latest
     container_name: worldweaver
     restart: unless-stopped
     init: true
@@ -76,7 +87,7 @@ services:
         exec bun ./build/index.js
 
     ports:
-      - "${WORLDWEAVER_BIND:-0.0.0.0}:25555:3000"
+      - "${WORLDWEAVER_BIND:-127.0.0.1}:25555:3000"
 
     environment:
       HOME: /tmp
@@ -84,16 +95,17 @@ services:
       PORT: "3000"
       ORIGIN: "${WORLDWEAVER_ORIGIN:-http://localhost:25555}"
       TZ: "${TZ:-UTC}"
-      WORLDWEAVER_ROOT: /srv/worldweaver
+      WORLDWEAVER_ROOT: *worldweaver-root
+      WORLDWEAVER_HOST_ROOT: *worldweaver-root
       WORLDWEAVER_UID: "${WORLDWEAVER_UID:-1000}"
       WORLDWEAVER_GID: "${WORLDWEAVER_GID:-1000}"
 
     volumes:
-      # The source path is an absolute host path. Keep the same target path so
-      # generated child Compose files contain host-valid bind-mount paths.
+      # Keep source and target identical: generated child Compose files use
+      # WORLDWEAVER_ROOT paths that the host Docker daemon must also see.
       - type: bind
-        source: "${WORLDWEAVER_HOST_ROOT:-/srv/worldweaver}"
-        target: /srv/worldweaver
+        source: *worldweaver-root
+        target: *worldweaver-root
         bind:
           create_host_path: true
       - /var/run/docker.sock:/var/run/docker.sock

@@ -1,0 +1,12 @@
+.git
+.github
+.pi-subagents
+.worktrees
+node_modules
+.svelte-kit
+build
+.env
+.env.*
+tests
+docs
+reference

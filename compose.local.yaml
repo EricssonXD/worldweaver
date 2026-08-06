@@ -1,0 +1,7 @@
+services:
+  worldweaver:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    image: worldweaver:local

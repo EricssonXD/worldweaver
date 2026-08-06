@@ -48,6 +48,12 @@ describe('resolveRoot', () => {
 		expect(() => resolveRoot('/')).toThrow(WorldweaverError);
 		expect(() => resolveRoot('/etc')).toThrow(WorldweaverError);
 		expect(() => resolveRoot('/var')).toThrow(WorldweaverError);
+		expect(() => resolveRoot('/home')).toThrow(WorldweaverError);
+	});
+
+	it('accepts a dedicated root below the current home directory', () => {
+		const homeRoot = join(process.env.HOME ?? '/home/user', `.worldweaver-test-${process.pid}`);
+		expect(resolveRoot(homeRoot)).toBe(homeRoot);
 	});
 
 	it('detects symlink root', () => {
