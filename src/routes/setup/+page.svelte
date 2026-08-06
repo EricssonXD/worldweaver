@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { page } from '$app/state';
 	import { enhance } from '$app/forms';
 	import * as Card from '$lib/components/ui/card';
 	import * as Field from '$lib/components/ui/field';
@@ -14,7 +15,7 @@
 		<Card.Header>
 			<Card.Title>Setup Worldweaver</Card.Title>
 			<Card.Description>
-				Create the owner account to get started. The setup token was printed to container logs on first boot.
+				Create the owner account to get started. The setup token is printed by <code>run.sh</code> when no owner account exists.
 			</Card.Description>
 		</Card.Header>
 		<Card.Content>
@@ -48,7 +49,7 @@
 				<Field.FieldGroup class="gap-4">
 					<Field.Field>
 						<Field.FieldLabel for="token">Setup Token</Field.FieldLabel>
-						<Input id="token" name="token" type="text" required />
+						<Input id="token" name="token" type="text" value={page.url.searchParams.get('token') ?? ''} required />
 					</Field.Field>
 					<Field.Field>
 						<Field.FieldLabel for="username">Username</Field.FieldLabel>
