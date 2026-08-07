@@ -50,7 +50,7 @@ export interface MinecraftDriverConfig {
 	displayName: string;
 	description: string;
 	/** The `TYPE` environment value consumed by the itzg/minecraft-server image. */
-	serverType: 'PAPER' | 'VANILLA' | 'AUTO_CURSEFORGE' | 'FTBA';
+	serverType: 'PAPER' | 'VANILLA' | 'FABRIC' | 'FORGE' | 'NEOFORGE' | 'QUILT' | 'AUTO_CURSEFORGE' | 'FTBA';
 }
 
 const GAME_PORT = 25565;

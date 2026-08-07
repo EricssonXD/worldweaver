@@ -13,6 +13,10 @@ describe('shard helpers', () => {
 	it('shardFamily maps minecraft drivers to minecraft', () => {
 		expect(shardFamily('minecraft.paper')).toBe('minecraft');
 		expect(shardFamily('minecraft.vanilla')).toBe('minecraft');
+		expect(shardFamily('minecraft.fabric')).toBe('minecraft');
+		expect(shardFamily('minecraft.forge')).toBe('minecraft');
+		expect(shardFamily('minecraft.neoforge')).toBe('minecraft');
+		expect(shardFamily('minecraft.quilt')).toBe('minecraft');
 		expect(shardFamily('minecraft.modrinth')).toBe('minecraft');
 	});
 
