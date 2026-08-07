@@ -19,7 +19,7 @@
 	<div class="max-w-5xl mx-auto px-4 h-12 flex items-center gap-6 text-sm">
 		<a href="/" class="font-semibold hover:text-primary">Worldweaver</a>
 		<a href="/shards" class="text-muted-foreground hover:text-foreground transition-colors">Shards</a>
-		<a href="/imports" class="text-muted-foreground hover:text-foreground transition-colors">Import</a>
+		<a href="/imports" class="text-muted-foreground hover:text-foreground transition-colors">Import Existing Server</a>
 		<a href="/settings" class="text-muted-foreground hover:text-foreground transition-colors">Settings</a>
 		<Button class="ml-auto" variant="ghost" size="icon" aria-label="Toggle theme" onclick={toggleMode}>
 			{#if mode.current === 'dark'}
