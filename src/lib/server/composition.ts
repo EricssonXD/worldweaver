@@ -14,10 +14,14 @@ import { createDeleteShardHandler } from './operations/handlers/delete-shard';
 import { createBackupShardHandler } from './operations/handlers/backup-shard';
 import { createRestoreShardHandler } from './operations/handlers/restore-shard';
 import { createUpdateShardHandler } from './operations/handlers/update-shard';
+import { createVerifyImportHandler } from './operations/handlers/verify-import';
+import { createImportShardHandler } from './operations/handlers/import-shard';
 import { ModrinthCatalog } from './adapters/catalogs/modrinth';
 import { CurseForgeCatalog } from './adapters/catalogs/curseforge';
 import { FtbCatalog } from './adapters/catalogs/ftb';
 import { ModpackIndexCatalog } from './adapters/catalogs/modpack-index';
+import { createMutationLockStore } from './adapters/persistence/mutation-lock-store';
+import type { MutationLockStore } from './contracts/mutation-lock';
 import { createModpackSearchService, type ModpackSearchService } from './use-cases/modpacks/search';
 import type { Catalog, CatalogPlatform } from './contracts/catalog';
 import type { Database } from 'bun:sqlite';
@@ -30,6 +34,7 @@ export interface AppServices {
 	catalog: Catalog;
 	catalogs: Record<CatalogPlatform, Catalog>;
 	modpackSearch: ModpackSearchService;
+	mutationLocks: MutationLockStore;
 }
 
 let services: AppServices | null = null;
@@ -57,12 +62,15 @@ export function createAppServices(db: Database, root: string): AppServices {
 	const catalog = catalogs.modrinth;
 	const modpackSearch = createModpackSearchService({ primary: new ModpackIndexCatalog(), fallbacks: catalogs });
 
+	const mutationLocks = createMutationLockStore(db);
 	const handlers = new Map<OperationKind, OperationHandler>();
-	handlers.set('CREATE_SHARD', createCreateShardHandler(root, driverRegistry, runtime));
-	handlers.set('DELETE_SHARD', createDeleteShardHandler(root, runtime));
-	handlers.set('BACKUP', createBackupShardHandler(root, driverRegistry, runtime));
-	handlers.set('RESTORE', createRestoreShardHandler(root, runtime));
-	handlers.set('UPDATE_SHARD', createUpdateShardHandler(root, driverRegistry, runtime, catalog));
+	handlers.set('CREATE_SHARD', createCreateShardHandler(root, driverRegistry, runtime, mutationLocks));
+	handlers.set('DELETE_SHARD', createDeleteShardHandler(root, runtime, mutationLocks));
+	handlers.set('BACKUP', createBackupShardHandler(root, driverRegistry, runtime, mutationLocks));
+	handlers.set('RESTORE', createRestoreShardHandler(root, runtime, mutationLocks));
+	handlers.set('UPDATE_SHARD', createUpdateShardHandler(root, driverRegistry, runtime, catalog, { mutationLocks }));
+	handlers.set('IMPORT_VERIFY', createVerifyImportHandler(root, catalog));
+	handlers.set('IMPORT_APPLY', createImportShardHandler(root, runtime, { locks: mutationLocks }));
 
 	const worker = createOperationWorker({ db, handlers });
 	worker.start();
@@ -72,7 +80,8 @@ export function createAppServices(db: Database, root: string): AppServices {
 		worker,
 		catalog,
 		catalogs,
-		modpackSearch
+		modpackSearch,
+		mutationLocks
 	};
 
 	return services;

@@ -6,11 +6,18 @@ import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
 import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
 import { uploadShardDataFile } from '$lib/server/use-cases/shards/files';
 import { WorldweaverError } from '$lib/server/core/errors';
+import { getAppServices } from '$lib/server/composition';
 
 export async function POST({ params, request }) {
 	const root = resolveRoot();
 	const entry = scanManifests(root).valid.find((item) => item.manifest.id === params.id);
 	if (!entry) return json({ message: 'Shard not found' }, { status: 404 });
+	try {
+		getAppServices().mutationLocks.assertAvailable(entry.manifest.id);
+	} catch (err) {
+		if (err instanceof WorldweaverError && err.code === 'SHARD_BUSY') return json({ code: 'SHARD_BUSY', message: 'Shard is busy while an import is being applied' }, { status: 409 });
+		throw err;
+	}
 
 	const body = request.headers.get('content-type')?.includes('application/json')
 		? await request.json() as { url?: string; path?: string }

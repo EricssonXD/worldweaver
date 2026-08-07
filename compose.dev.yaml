@@ -78,6 +78,7 @@ services:
       HOST: 0.0.0.0
       PORT: "5173"
       ORIGIN: "${WORLDWEAVER_ORIGIN:-http://localhost:25555}"
+      WORLDWEAVER_ORIGINS: "${WORLDWEAVER_ORIGINS:-http://localhost:25555}"
       TZ: "${TZ:-UTC}"
       WORLDWEAVER_ROOT: /srv/worldweaver
       WORLDWEAVER_UID: "${WORLDWEAVER_UID:-1000}"

@@ -8,6 +8,8 @@ import { getSession } from '$lib/server/adapters/persistence/session-store';
 import { resolveRoot } from '$lib/server/adapters/filesystem/root';
 import { scanManifests } from '$lib/server/adapters/filesystem/manifest-repo';
 import { runProcess } from '$lib/server/adapters/runtime/process-runner';
+import { getAppServices } from '$lib/server/composition';
+import { WorldweaverError } from '$lib/server/core/errors';
 
 const SOCKET_PATH = '/socket.io/';
 const HISTORY_LIMIT = 256_000;
@@ -257,6 +259,8 @@ async function getOrCreateSession(shardId: string, containerName: string, cols: 
 }
 
 export async function ensureTerminalSession(shardId: string, cols = 80, rows = 24): Promise<void> {
+	try { getAppServices().mutationLocks.assertAvailable(shardId); }
+	catch (error) { if (error instanceof WorldweaverError && error.code === 'SHARD_BUSY') throw new WorldweaverError('SHARD_BUSY', 'Shard is busy'); throw error; }
 	const entry = getShard(shardId);
 	await getOrCreateSession(shardId, entry.manifest.runtime.containerName, cols, rows);
 }
@@ -269,6 +273,8 @@ async function attachSocket(socket: Socket, payload: unknown): Promise<void> {
 	}
 
 	const entry = getShard(shardId);
+	try { getAppServices().mutationLocks.assertAvailable(shardId); }
+	catch (error) { if (error instanceof WorldweaverError && error.code === 'SHARD_BUSY') throw new WorldweaverError('SHARD_BUSY', 'Shard is busy'); throw error; }
 	const currentShardId = socket.data.terminalShardId as string | undefined;
 	if (currentShardId && currentShardId !== shardId) removeClient(currentShardId, socket);
 
@@ -339,7 +345,12 @@ io.on('connection', (socket) => {
 			? (payload as { data?: unknown }).data
 			: payload;
 		const session = shardId && sessions.get(shardId);
-		if (session && typeof data === 'string' && data.length <= 16_384) session.pty.write(data);
+		let allowed = true;
+		if (shardId) {
+			try { getAppServices().mutationLocks.assertAvailable(shardId); }
+			catch (error) { allowed = !(error instanceof WorldweaverError && error.code === 'SHARD_BUSY'); }
+		}
+		if (allowed && session && typeof data === 'string' && data.length <= 16_384) session.pty.write(data);
 	});
 
 	socket.on('terminal:resize', (payload) => {
@@ -385,6 +396,8 @@ export const terminalSocketWebsocket = {
 };
 
 export function sendTerminalInput(shardId: string, data: string): boolean {
+	try { getAppServices().mutationLocks.assertAvailable(shardId); }
+	catch (error) { if (error instanceof WorldweaverError && error.code === 'SHARD_BUSY') return false; throw error; }
 	const session = sessions.get(shardId);
 	if (!session || session.closed || !session.pty.isAlive()) {
 		if (session && sessions.get(shardId) === session) sessions.delete(shardId);

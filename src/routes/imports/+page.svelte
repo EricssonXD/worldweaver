@@ -1,0 +1,105 @@
+<script lang="ts">
+	import * as Card from '$lib/components/ui/card';
+	import { Button } from '$lib/components/ui/button';
+	import { uploadImportArchive } from '$lib/client/import-upload';
+	import { goto } from '$app/navigation';
+
+	let { data } = $props();
+	let removedSessionIds = $state<string[]>([]);
+	let sessions = $derived(data.sessions.filter((session) => !removedSessionIds.includes(session.id)));
+	let sourceName = $state('');
+	let sourceStopped = $state(false);
+	let busy = $state(false);
+	let errorMessage = $state<string | null>(null);
+	let progress = $state(0);
+	let fileInput: HTMLInputElement;
+
+	async function responseError(response: Response, fallback: string): Promise<Error> {
+		try { return new Error(((await response.json()) as { message?: string }).message ?? fallback); } catch { return new Error(fallback); }
+	}
+
+	async function importHostArchive(): Promise<void> {
+		busy = true; errorMessage = null;
+		try {
+			const response = await fetch('/imports', {
+				method: 'POST', headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ sourceName, sourceStopped })
+			});
+			if (!response.ok) throw await responseError(response, 'Could not stage archive');
+			const result = await response.json() as { session: { id: string } };
+			await goto(`/imports/${result.session.id}`);
+		} catch (error) { errorMessage = error instanceof Error ? error.message : 'Could not stage archive'; }
+		finally { busy = false; }
+	}
+
+	async function removeSession(id: string): Promise<void> {
+		try {
+			const response = await fetch(`/imports/${encodeURIComponent(id)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'delete' }) });
+			if (!response.ok) throw await responseError(response, 'Could not remove import session');
+			removedSessionIds = [...removedSessionIds, id];
+		} catch (error) { errorMessage = error instanceof Error ? error.message : 'Could not remove import session'; }
+	}
+
+	async function importLocalArchive(event: Event): Promise<void> {
+		const file = (event.currentTarget as HTMLInputElement).files?.[0];
+		if (!file) return;
+		busy = true; errorMessage = null; progress = 0;
+		try {
+			const result = await uploadImportArchive(file, { onProgress: (offset, total) => { progress = Math.round(offset / total * 100); } });
+			await goto(`/imports/${result.id}`);
+		} catch (error) { errorMessage = error instanceof Error ? error.message : 'Could not upload archive'; }
+		finally { busy = false; if (fileInput) fileInput.value = ''; }
+	}
+</script>
+
+<svelte:head><title>Import a world · Worldweaver</title></svelte:head>
+
+<main class="mx-auto max-w-3xl p-6">
+	<header class="mb-8">
+		<p class="text-sm font-medium text-muted-foreground">Worldweaver / migration</p>
+		<h1 class="mt-2 text-3xl font-bold tracking-tight">Import an existing world</h1>
+		<p class="mt-2 max-w-2xl text-muted-foreground">Start from a stopped and flushed Fabric server. Worldweaver copies only approved world data into a new compatible shard.</p>
+	</header>
+
+	{#if errorMessage}<p class="mb-4 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive" role="alert">{errorMessage}</p>{/if}
+
+	{#if sessions.length}
+		<section class="mb-6 grid gap-3" aria-labelledby="sessions-heading">
+			<div><h2 id="sessions-heading" class="text-lg font-semibold">Import sessions</h2><p class="text-sm text-muted-foreground">Open an active session to monitor it, cancel it, or start over.</p></div>
+			{#each sessions as session}
+				<Card.Root><Card.Content class="flex flex-wrap items-center justify-between gap-3 p-4">
+					<div class="min-w-0"><a class="font-medium hover:text-primary" href={`/imports/${session.id}`}>{session.sourceMode.replaceAll('_', ' ')}</a><p class="text-sm text-muted-foreground">{session.state.replaceAll('_', ' ')} · {session.receivedOffset}{session.expectedSize ? ` / ${session.expectedSize} bytes` : ''}</p></div>
+					<div class="flex items-center gap-2"><a class="rounded-md border px-3 py-2 text-sm hover:bg-muted" href={`/imports/${session.id}`}>Manage</a>{#if ['succeeded', 'applied_unverified', 'failed', 'cancelled', 'expired'].includes(session.state)}<Button variant="ghost" size="sm" onclick={() => removeSession(session.id)}>Remove</Button>{/if}</div>
+				</Card.Content></Card.Root>
+			{/each}
+		</section>
+	{/if}
+
+	<section aria-labelledby="source-heading" class="grid gap-4 md:grid-cols-2">
+		<Card.Root>
+			<Card.Header><Card.Title id="source-heading">On this host</Card.Title><Card.Description>Select a <code>.tar.zst</code>, <code>.tar</code>, or <code>.zip</code> from the service-owned imports folder.</Card.Description></Card.Header>
+			<Card.Content class="grid gap-4">
+				<label class="grid gap-2 text-sm font-medium" for="source">Archive
+					<select id="source" bind:value={sourceName} class="h-10 rounded-md border bg-background px-3" disabled={busy}>
+						<option value="">Choose an archive</option>
+						{#each data.sources as source}<option value={source.name}>{source.name} · {Math.ceil(source.size / 1024 / 1024)} MB</option>{/each}
+					</select>
+				</label>
+				<label class="flex items-start gap-2 text-sm" for="host-stopped"><input id="host-stopped" type="checkbox" bind:checked={sourceStopped} disabled={busy} /><span>I stopped the source server and ran <code>save-all flush</code>.</span></label>
+				<Button disabled={busy || !sourceName || !sourceStopped} onclick={importHostArchive}>{busy ? 'Staging…' : 'Inspect archive'}</Button>
+				{#if data.sources.length === 0}<p class="text-sm text-muted-foreground">No eligible archives found.</p>{/if}
+			</Card.Content>
+		</Card.Root>
+
+		<Card.Root>
+			<Card.Header><Card.Title>From this computer</Card.Title><Card.Description>Upload a prebuilt archive in resumable chunks. No server folder or URL is accepted.</Card.Description></Card.Header>
+			<Card.Content class="grid gap-4">
+				<label class="grid gap-2 text-sm font-medium" for="archive">Archive file
+					<input id="archive" bind:this={fileInput} type="file" accept=".tar.zst,.tar,.zip,application/zstd,application/x-tar,application/zip" onchange={importLocalArchive} disabled={busy} class="block w-full rounded-md border p-2 text-sm" />
+				</label>
+				{#if busy && progress > 0}<p class="text-sm text-muted-foreground" role="status" aria-live="polite">Uploading {progress}%</p>{/if}
+				<p class="text-sm text-muted-foreground">The source must already be stopped and flushed before archiving.</p>
+			</Card.Content>
+		</Card.Root>
+	</section>
+</main>

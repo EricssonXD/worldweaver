@@ -22,6 +22,21 @@ function findAbandonedTmpDirs(root: string, db: Database): string[] {
 	const abandoned: string[] = [];
 	for (const entry of readdirSync(tmpRoot, { withFileTypes: true })) {
 		if (!entry.isDirectory()) continue;
+		const workspace = join(tmpRoot, entry.name);
+		// Import sessions own their staging/recovery paths across restarts.
+		// Do not offer those directories to generic operation cleanup.
+		try {
+			const owned = db.query(`SELECT 1 FROM import_sessions s
+				LEFT JOIN import_recovery r ON r.session_id = s.id
+				WHERE s.staging_path = ? OR s.staging_path LIKE ?
+				OR r.previous_tree_path = ? OR r.previous_tree_path LIKE ?
+				OR r.staged_tree_path = ? OR r.staged_tree_path LIKE ? LIMIT 1`).get(
+				workspace, workspace + '/%', workspace, workspace + '/%', workspace, workspace + '/%'
+			);
+			if (owned) continue;
+		} catch {
+			// Older/test schemas may not have U2 tables yet.
+		}
 		const op = getOperation(db, entry.name);
 		if (!op || (op.status !== 'queued' && op.status !== 'running')) {
 			abandoned.push(join(tmpRoot, entry.name));

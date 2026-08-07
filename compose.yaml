@@ -94,6 +94,7 @@ services:
       HOST: 0.0.0.0
       PORT: "3000"
       ORIGIN: "${WORLDWEAVER_ORIGIN:-http://localhost:25555}"
+      WORLDWEAVER_ORIGINS: "${WORLDWEAVER_ORIGINS:-http://localhost:25555}"
       TZ: "${TZ:-UTC}"
       WORLDWEAVER_ROOT: *worldweaver-root
       WORLDWEAVER_HOST_ROOT: *worldweaver-root

@@ -2,6 +2,8 @@ import type { Database } from 'bun:sqlite';
 import type { OperationRecord } from '$lib/server/core/operation';
 import type { DriverRegistry } from '$lib/server/drivers/registry';
 import type { ContainerRuntime } from '$lib/server/contracts/container-runtime';
+import type { MutationLockStore } from '$lib/server/contracts/mutation-lock';
+import { WorldweaverError } from '$lib/server/core/errors';
 import { readManifest } from '$lib/server/adapters/filesystem/manifest-repo';
 import { updateOperationStage, completeOperation } from '$lib/server/adapters/persistence/operation-store';
 import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
@@ -16,11 +18,22 @@ import { join } from 'node:path';
  * consistency cannot be proven — RCON disabled/PTY mode) → archive
  * data/ → always re-enable saving in a finally path.
  */
-export function createBackupShardHandler(root: string, registry: DriverRegistry, runtime: ContainerRuntime) {
+export function createBackupShardHandler(root: string, registry: DriverRegistry, runtime: ContainerRuntime, mutationLocks?: MutationLockStore) {
 	return async (db: Database, op: OperationRecord): Promise<void> => {
 		if (!op.shardSlug || !op.shardType || !op.shardId) {
 			completeOperation(db, op.id, 'failed', 'Missing shard metadata in operation');
 			return;
+		}
+
+		if (mutationLocks) {
+			try { mutationLocks.assertAvailable(op.shardId); }
+			catch (error) {
+				if (error instanceof WorldweaverError && error.code === 'SHARD_BUSY') {
+					completeOperation(db, op.id, 'failed', 'Shard is busy', 'SHARD_BUSY');
+					return;
+				}
+				throw error;
+			}
 		}
 
 		try {

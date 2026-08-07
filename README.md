@@ -45,7 +45,16 @@ release tag such as `:v0.1.0`, then run `docker compose up -d`.
 
 The SQLite database, shard files, and backups remain in the selected data root.
 The default bind is `127.0.0.1`; exposing the UI beyond localhost is an explicit
-operator decision and should use appropriate HTTPS/authenticated access.
+operator decision and should use appropriate HTTPS/authenticated access. For
+multiple browser URLs, keep `WORLDWEAVER_ORIGIN` as the canonical URL and set
+`WORLDWEAVER_ORIGINS` to a comma-separated list of allowed origins, for example:
+
+```dotenv
+WORLDWEAVER_ORIGIN=https://worldweaver.example.com
+WORLDWEAVER_ORIGINS=https://worldweaver.example.com,https://worldweaver.internal
+```
+
+Requests from an origin outside that list receive a clear configuration error.
 
 ## Development
 
@@ -88,3 +97,7 @@ installer:
 
 The Docker socket and host data mount are privileged administrative boundaries,
 not isolation boundaries.
+
+## Import an existing Fabric world
+
+See [`docs/operations/importing-worlds.md`](docs/operations/importing-worlds.md) for source preparation, archive rules, resumable transfer, and recovery.

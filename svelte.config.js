@@ -4,12 +4,8 @@ import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
 const config = {
   preprocess: vitePreprocess(),
   kit: {
-    csrf: {
-      trustedOrigins:
-        process.env.NODE_ENV === "production"
-          ? [process.env.ORIGIN ?? "http://localhost:3000"]
-          : ["*"],
-    },
+    // Origin validation runs at request time so runtime-configured origin lists work.
+    csrf: { trustedOrigins: ["*"] },
     adapter: adapter({
       development: process.env.NODE_ENV !== "production",
     }),

@@ -2,7 +2,9 @@ import type { Database } from 'bun:sqlite';
 import { getDatabase } from '$lib/server/adapters/persistence/database';
 import { resolveRoot, ensureDirectories } from '$lib/server/adapters/filesystem/root';
 import { readCurseforgeApiKey, writeCurseforgeApiKey } from '$lib/server/adapters/filesystem/curseforge-secret';
+import { markWorldweaverUpdateReady } from '$lib/server/adapters/runtime/worldweaver-update';
 import { interruptRunningOperations } from '$lib/server/adapters/persistence/operation-store';
+import { classifyImportSessionsOnStartup, cleanupExpiredImportSessions } from '$lib/server/adapters/persistence/import-store';
 import { createAppServices } from '$lib/server/composition';
 
 let initialized = false;
@@ -13,9 +15,15 @@ export function initialize(): void {
 
 	const root = resolveRoot();
 	ensureDirectories(root);
+	markWorldweaverUpdateReady(root);
 
 	const db = getDatabase(root);
 	runEmbeddedMigrations(db, root);
+
+	// Import sessions own staging and recovery paths; classify them before generic
+	// operation interruption/temp cleanup can treat those paths as abandoned.
+	classifyImportSessionsOnStartup(db);
+	cleanupExpiredImportSessions(db, root);
 
 	// Operations left 'running' by a crash are stale; the worker only claims 'queued'.
 	interruptRunningOperations(db);
@@ -117,5 +125,89 @@ function runEmbeddedMigrations(db: Database, root: string): void {
 		}
 		db.run('ALTER TABLE settings DROP COLUMN curseforge_api_key');
 		db.run('INSERT INTO schema_migrations (version, applied_at) VALUES (3, ?)', [new Date().toISOString()]);
+	}
+
+	if (!applied.has(4)) {
+		db.run('BEGIN TRANSACTION');
+		try {
+			db.run(`CREATE TABLE import_sessions (
+				id TEXT PRIMARY KEY,
+				owner_id INTEGER NOT NULL REFERENCES owner(id) ON DELETE CASCADE,
+				actor_id TEXT,
+				target_shard_id TEXT,
+				source_mode TEXT NOT NULL CHECK (source_mode IN ('same_host', 'remote_cli', 'browser_upload')),
+				staging_path TEXT NOT NULL,
+				detected_inventory_json TEXT,
+				expected_size INTEGER,
+				expected_digest TEXT,
+				received_offset INTEGER NOT NULL DEFAULT 0 CHECK (received_offset >= 0),
+				expires_at TEXT NOT NULL,
+				verify_operation_id TEXT UNIQUE,
+				create_operation_id TEXT UNIQUE,
+				apply_operation_id TEXT UNIQUE,
+				reviewed_target_json TEXT,
+				auto_apply_after_create INTEGER NOT NULL DEFAULT 0 CHECK (auto_apply_after_create IN (0, 1)),
+				start_choice TEXT CHECK (start_choice IN ('start', 'stopped')),
+				reservation_id TEXT,
+				recovery_metadata_json TEXT,
+				state TEXT NOT NULL,
+				created_at TEXT NOT NULL,
+				updated_at TEXT NOT NULL
+			)`);
+			db.run('CREATE INDEX import_sessions_owner_idx ON import_sessions(owner_id, created_at)');
+			db.run('CREATE INDEX import_sessions_target_idx ON import_sessions(target_shard_id)');
+			db.run(`CREATE TABLE import_tokens (
+				token_hash TEXT PRIMARY KEY,
+				session_id TEXT NOT NULL REFERENCES import_sessions(id) ON DELETE CASCADE,
+				owner_id INTEGER NOT NULL REFERENCES owner(id) ON DELETE CASCADE,
+				expires_at TEXT NOT NULL,
+				max_bytes INTEGER NOT NULL,
+				allowed_methods TEXT NOT NULL,
+				consumed_at TEXT,
+				created_at TEXT NOT NULL
+			)`);
+			db.run('CREATE INDEX import_tokens_session_idx ON import_tokens(session_id)');
+			db.run(`CREATE TABLE import_chunks (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				session_id TEXT NOT NULL REFERENCES import_sessions(id) ON DELETE CASCADE,
+				offset INTEGER NOT NULL CHECK (offset >= 0),
+				length INTEGER NOT NULL CHECK (length > 0),
+				digest TEXT,
+				created_at TEXT NOT NULL,
+				UNIQUE(session_id, offset)
+			)`);
+			db.run(`CREATE TABLE import_reservations (
+				id TEXT PRIMARY KEY,
+				session_id TEXT NOT NULL UNIQUE REFERENCES import_sessions(id) ON DELETE CASCADE,
+				reserved_bytes INTEGER NOT NULL CHECK (reserved_bytes >= 0),
+				staged_bytes INTEGER NOT NULL DEFAULT 0,
+				expanded_bytes INTEGER NOT NULL DEFAULT 0,
+				recovery_bytes INTEGER NOT NULL DEFAULT 0,
+				state TEXT NOT NULL CHECK (state IN ('active', 'released')),
+				created_at TEXT NOT NULL,
+				released_at TEXT
+			)`);
+			db.run("CREATE UNIQUE INDEX import_one_active_reservation_idx ON import_reservations(state) WHERE state = 'active'");
+			db.run(`CREATE TABLE mutation_leases (
+				target_shard_id TEXT PRIMARY KEY,
+				session_id TEXT NOT NULL UNIQUE REFERENCES import_sessions(id) ON DELETE CASCADE,
+				owner_id INTEGER NOT NULL REFERENCES owner(id) ON DELETE CASCADE,
+				acquired_at TEXT NOT NULL,
+				expires_at TEXT,
+				released_at TEXT
+			)`);
+			db.run(`CREATE TABLE import_recovery (
+				session_id TEXT PRIMARY KEY REFERENCES import_sessions(id) ON DELETE CASCADE,
+				journal_json TEXT NOT NULL DEFAULT '{}',
+				previous_tree_path TEXT,
+				staged_tree_path TEXT,
+				updated_at TEXT NOT NULL
+			)`);
+			db.run('INSERT INTO schema_migrations (version, applied_at) VALUES (4, ?)', [new Date().toISOString()]);
+			db.run('COMMIT');
+		} catch (err) {
+			db.run('ROLLBACK');
+			throw err;
+		}
 	}
 }

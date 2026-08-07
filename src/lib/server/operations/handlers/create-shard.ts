@@ -3,6 +3,8 @@ import type { OperationRecord } from '$lib/server/core/operation';
 import type { DriverRegistry } from '$lib/server/drivers/registry';
 import type { ContainerRuntime } from '$lib/server/contracts/container-runtime';
 import type { ShardManifestV1 } from '$lib/server/core/shard';
+import type { MutationLockStore } from '$lib/server/contracts/mutation-lock';
+import { WorldweaverError } from '$lib/server/core/errors';
 
 import { readManifest, writeManifest } from '$lib/server/adapters/filesystem/manifest-repo';
 import { writeTextAtomic, moveAtomic } from '$lib/server/adapters/filesystem/atomic';
@@ -12,6 +14,7 @@ import { selectFreePort } from '$lib/server/adapters/runtime/port-selection';
 import { updateOperationStage, completeOperation } from '$lib/server/adapters/persistence/operation-store';
 import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
 import { getSettings } from '$lib/server/adapters/persistence/settings-store';
+import { continueImportAfterCreate, getImportSessionByCreateOperation } from '$lib/server/adapters/persistence/import-store';
 import { join } from 'node:path';
 import { existsSync, mkdirSync } from 'node:fs';
 
@@ -21,12 +24,25 @@ import { existsSync, mkdirSync } from 'node:fs';
 export function createCreateShardHandler(
 	root: string,
 	registry: DriverRegistry,
-	runtime: ContainerRuntime
+	runtime: ContainerRuntime,
+	mutationLocks?: MutationLockStore
 ) {
 	return async (db: Database, op: OperationRecord): Promise<void> => {
 		if (!op.shardSlug || !op.shardType || !op.shardId) {
 			completeOperation(db, op.id, 'failed', 'Missing shard metadata in operation');
 			return;
+		}
+
+		if (mutationLocks) {
+			const importSession = getImportSessionByCreateOperation(db, op.id);
+			try { mutationLocks.assertAvailable(op.shardId, importSession?.id); }
+			catch (error) {
+				if (error instanceof WorldweaverError && error.code === 'SHARD_BUSY') {
+					completeOperation(db, op.id, 'failed', 'Shard is busy', 'SHARD_BUSY');
+					return;
+				}
+				throw error;
+			}
 		}
 
 		try {
@@ -147,6 +163,10 @@ async function executeCreate(
 	// Stage: validate compose
 	updateOperationStage(db, op.id, 'validate-compose', 'Validating docker-compose configuration');
 	await runtime.validateCompose(join(shardRoot, 'compose.yaml'), updatedManifest.runtime.projectName);
+
+	// Persisted import continuation is intentionally limited to the session that
+	// owns this CREATE_SHARD operation. Ordinary shard creation is unchanged.
+	continueImportAfterCreate(db, op.id, updatedManifest.id, op.shardType!, updatedManifest.slug);
 
 	// Stage: complete — shards are started explicitly from the UI, never at create.
 	updateOperationStage(db, op.id, 'completed', 'Shard created');
