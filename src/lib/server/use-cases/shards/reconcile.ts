@@ -2,6 +2,7 @@ import type { Database } from 'bun:sqlite';
 import { readdirSync, existsSync, lstatSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { ContainerRuntime } from '$lib/server/contracts/container-runtime';
+import type { ContainerObservation } from '$lib/server/core/runtime-state';
 import { scanManifests, type InvalidManifestEntry } from '$lib/server/adapters/filesystem/manifest-repo';
 import { getOperation, hasRunningOperation } from '$lib/server/adapters/persistence/operation-store';
 import { correlate, type ShardReconciliation } from '$lib/server/core/reconcile';
@@ -9,6 +10,8 @@ import { assertInside } from '$lib/server/adapters/filesystem/path-guard';
 
 export interface ReconciliationReport {
 	shards: ShardReconciliation;
+	/** Managed containers captured during reconciliation for overview status/metrics. */
+	containers: ContainerObservation[];
 	invalidManifests: InvalidManifestEntry[];
 	/** `<root>/tmp/<operation-id>` workspaces whose operation is no longer active. */
 	abandonedTmpDirs: string[];
@@ -79,6 +82,7 @@ export async function reconcileShards(
 			scan.valid.map((e) => e.manifest),
 			containers
 		),
+		containers,
 		invalidManifests: scan.invalid,
 		abandonedTmpDirs: findAbandonedTmpDirs(root, db)
 	};
