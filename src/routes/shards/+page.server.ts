@@ -3,6 +3,8 @@ import { scanManifests, type ManifestScanEntry } from '$lib/server/adapters/file
 import { resolveRoot } from '$lib/server/adapters/filesystem/root';
 import { DockerCliRuntime } from '$lib/server/adapters/runtime/docker-cli';
 import { reconcileShards, removeAbandonedTmpDir, removeOrphanedContainer } from '$lib/server/use-cases/shards/reconcile';
+import { MANAGED_LABELS } from '$lib/server/core/reconcile';
+import type { CurrentStats } from '$lib/server/core/runtime-state';
 import { fail } from '@sveltejs/kit';
 import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
 
@@ -13,6 +15,9 @@ export interface ShardListItem {
 	driver: string;
 	createdAt: string;
 	port: number;
+	memoryMb: number;
+	runtimeState: 'running' | 'stopped' | 'inconsistent';
+	stats: CurrentStats | null;
 }
 
 export const actions = {
@@ -49,21 +54,45 @@ export async function load() {
 	const db = getDatabaseSync(root);
 	const scan = scanManifests(root);
 
-	const shards: ShardListItem[] = scan.valid.map((entry: ManifestScanEntry) => ({
+	const manifests = scan.valid.map((entry: ManifestScanEntry) => ({
 		id: entry.manifest.id,
 		slug: entry.manifest.slug,
 		displayName: entry.manifest.displayName,
 		driver: entry.manifest.driver,
 		createdAt: entry.manifest.createdAt,
-		port: entry.manifest.runtime.ports[0]?.hostPort ?? 0
+		port: entry.manifest.runtime.ports[0]?.hostPort ?? 0,
+		memoryMb: entry.manifest.runtime.resources.memoryMb
 	}));
 
 	// Deterministic view after restart or external Docker changes (WW-044).
 	// Read-only report; Docker unavailability yields an empty report, not an error.
-	const reconcile = await reconcileShards(root, db, new DockerCliRuntime());
+	const runtime = new DockerCliRuntime();
+	const reconcile = await reconcileShards(root, db, runtime);
+	const inconsistentIds = new Set(reconcile.shards.inconsistent.map((shard) => shard.shardId));
+	const containersByShardId = new Map(
+		reconcile.containers
+			.map((container) => [container.labels[MANAGED_LABELS.shardId], container] as const)
+			.filter(([shardId]) => shardId)
+	);
+	const statsByShardId = new Map<string, CurrentStats | null>();
 
-	return {
-		shards,
-		reconcile
-	};
+	await Promise.all(
+		manifests.map(async (shard) => {
+			const container = containersByShardId.get(shard.id);
+			if (inconsistentIds.has(shard.id) || container?.state !== 'running') return;
+			statsByShardId.set(shard.id, await runtime.currentStats(container.containerName).catch(() => null));
+		})
+	);
+
+	const shards: ShardListItem[] = manifests.map((shard) => ({
+		...shard,
+		runtimeState: inconsistentIds.has(shard.id)
+			? 'inconsistent'
+			: containersByShardId.get(shard.id)?.state === 'running'
+				? 'running'
+				: 'stopped',
+		stats: statsByShardId.get(shard.id) ?? null
+	}));
+
+	return { shards, reconcile };
 }
