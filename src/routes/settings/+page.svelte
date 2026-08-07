@@ -9,7 +9,9 @@
 	let { data, form } = $props();
 	let configured = $state(untrack(() => data.curseforgeApiKey.configured));
 	let preview = $state(untrack(() => data.curseforgeApiKey.preview));
+	let updateState = $state<string>(untrack(() => data.updateStatus.state));
 	let message = $state('');
+	let updateMessage = $state('');
 
 	const submit = () => {
 		message = '';
@@ -23,6 +25,20 @@
 				message = configured ? 'CurseForge API key saved.' : 'CurseForge API key cleared.';
 			}
 			await update({ reset: true, invalidateAll: true });
+		};
+	};
+
+	const submitUpdate = () => {
+		updateMessage = '';
+		return async ({ result, update }: { result: { type: string; data?: unknown }; update: (options: { reset: boolean; invalidateAll: boolean }) => Promise<void> }) => {
+			if (result.type === 'failure') {
+				updateMessage = (result.data as { message?: string })?.message ?? 'Could not start the update';
+			} else if (result.type === 'success') {
+				const status = (result.data as { updateStatus?: { state?: string; message?: string } })?.updateStatus;
+				updateState = status?.state ?? 'updating';
+				updateMessage = status?.message ?? 'Update started. Worldweaver will restart shortly.';
+			}
+			await update({ reset: false, invalidateAll: true });
 		};
 	};
 </script>
@@ -44,13 +60,32 @@
 		<Card.Content>
 			{#if message}<p class="mb-4 rounded-md border bg-muted/30 p-3 text-sm" role="status">{message}</p>{/if}
 			{#if form?.message}<p class="mb-4 rounded-md bg-destructive/10 p-3 text-sm text-destructive" role="alert">{form.message}</p>{/if}
-			<form method="post" use:enhance={submit} class="flex flex-col gap-4">
+			<form method="post" action="?/save" use:enhance={submit} class="flex flex-col gap-4">
 				<Field.Field>
 					<Field.FieldLabel for="curseforgeApiKey">API key</Field.FieldLabel>
 					<Input id="curseforgeApiKey" name="curseforgeApiKey" type="password" autocomplete="new-password" placeholder={configured ? 'Enter a new key to replace it' : 'Paste your CurseForge API key'} />
 					<Field.FieldDescription>{configured ? `Configured: ${preview}. Leave blank to clear it.` : 'Required for CurseForge modpack search and installation.'}</Field.FieldDescription>
 				</Field.Field>
 				<Button type="submit">Save API key</Button>
+			</form>
+		</Card.Content>
+	</Card.Root>
+
+	<Card.Root class="mt-6">
+		<Card.Header>
+			<Card.Title>Worldweaver updates</Card.Title>
+			<Card.Description>Pull the latest published image and restart Worldweaver without using the host shell.</Card.Description>
+		</Card.Header>
+		<Card.Content>
+			{#if updateMessage || updateState === 'complete' || updateState === 'failed'}
+				<p class="mb-4 rounded-md border bg-muted/30 p-3 text-sm" role="status">
+					{updateMessage || data.updateStatus.message}
+				</p>
+			{/if}
+			<form method="post" action="?/update" use:enhance={submitUpdate}>
+				<Button type="submit" disabled={updateState === 'updating' || updateState === 'restarting'}>
+					{updateState === 'updating' ? 'Downloading…' : updateState === 'restarting' ? 'Restarting…' : 'Update Worldweaver'}
+				</Button>
 			</form>
 		</Card.Content>
 	</Card.Root>

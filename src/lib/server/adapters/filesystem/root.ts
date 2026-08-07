@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, chmodSync } from 'node:fs';
 import { realpathSync } from 'node:fs';
 import { WORLDWEAVER_ROOT_DEFAULT } from '$lib/shared/constants';
 import { WorldweaverError } from '$lib/server/core/errors';
@@ -50,15 +50,15 @@ export function ensureDirectories(root: string): void {
 		`${root}/shards/minecraft`,
 		`${root}/shards/corekeeper`,
 		`${root}/tmp`,
+		`${root}/imports`,
 		`${root}/trash`,
 		`${root}/secrets`,
 		`${root}/migration-backups`
 	];
 
 	for (const dir of dirs) {
-		if (!existsSync(dir)) {
-			mkdirSync(dir, { recursive: true, mode: 0o700 });
-		}
+		if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
+		if (dir === `${root}/imports`) chmodSync(dir, 0o700);
 	}
 }
 

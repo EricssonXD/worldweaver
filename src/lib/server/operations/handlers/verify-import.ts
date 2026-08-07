@@ -1,0 +1,69 @@
+import type { Database } from 'bun:sqlite';
+import type { Catalog } from '$lib/server/contracts/catalog';
+import type { OperationRecord } from '$lib/server/core/operation';
+import { completeOperation, updateOperationStage } from '$lib/server/adapters/persistence/operation-store';
+import { getImportSessionByVerifyOperation, getImportReservation, setImportInventory } from '$lib/server/adapters/persistence/import-store';
+import { inspectImport } from '$lib/server/use-cases/imports/inspect';
+import { WorldweaverError } from '$lib/server/core/errors';
+import { relative, resolve } from 'node:path';
+import { lstatSync } from 'node:fs';
+
+function safeFailure(err: unknown): { code: string; message: string } {
+	if (err instanceof WorldweaverError) {
+		const messages: Record<string, string> = {
+			IMPORT_CHECKSUM_MISMATCH: 'Import archive verification failed',
+			IMPORT_ARCHIVE_INVALID: 'Import archive failed preflight',
+			IMPORT_ARCHIVE_PATH_FORBIDDEN: 'Import archive contains forbidden content',
+			IMPORT_DISK_SPACE: 'Insufficient disk space for import',
+			IMPORT_RESERVATION_CONFLICT: 'Import disk reservation is insufficient',
+			IMPORT_TARGET_INCOMPATIBLE: 'Selected import target is incompatible',
+			IMPORT_TARGET_UNSUPPORTED: 'Selected import target is unsupported',
+			IMPORT_LOADER_UNVERIFIED: 'Import target loader could not be verified'
+			};
+			return { code: err.code, message: messages[err.code] ?? 'Import verification failed' };
+	}
+	return { code: 'IMPORT_ARCHIVE_INVALID', message: 'Import verification failed' };
+}
+
+function isPrivateStaging(root: string, path: string): boolean {
+	const base = resolve(root, 'tmp');
+	const relativePath = relative(base, resolve(path));
+	return relativePath !== '' && relativePath !== '..' && !relativePath.startsWith('..') && !relativePath.startsWith('/');
+}
+
+export function createVerifyImportHandler(root: string, catalog?: Catalog) {
+	return async (db: Database, operation: OperationRecord): Promise<void> => {
+		const session = getImportSessionByVerifyOperation(db, operation.id);
+		if (!session || session.state !== 'verifying' || !isPrivateStaging(root, session.stagingPath) || !session.expectedDigest || session.expectedSize === null) {
+			if (session?.state === 'verifying') setImportFailure(db, session.id);
+			completeOperation(db, operation.id, 'failed', 'Import verification failed', 'IMPORT_ARCHIVE_INVALID');
+			return;
+		}
+		try {
+			const stagedStat = lstatSync(session.stagingPath);
+			if (!stagedStat.isFile() || stagedStat.isSymbolicLink()) throw new WorldweaverError('IMPORT_STAGING_FAILED', 'Staged import archive is unavailable');
+			updateOperationStage(db, operation.id, 'preflight', 'Verifying import archive');
+			const inspection = await inspectImport({
+				archivePath: session.stagingPath,
+				expectedSize: session.expectedSize,
+				expectedDigest: session.expectedDigest,
+				diskRoot: root,
+				reservedBytes: session.reservationId ? getImportReservation(db, session.reservationId)?.reserved_bytes : undefined,
+				metadata: {},
+				catalog
+			});
+			setImportInventory(db, session.id, inspection.inventory as unknown as Record<string, unknown>);
+			completeOperation(db, operation.id, 'succeeded', 'Import archive verified');
+		} catch (err) {
+			const failure = safeFailure(err);
+			try { setImportFailure(db, session.id); } catch { /* keep the operation terminal */ }
+			completeOperation(db, operation.id, 'failed', failure.message, failure.code);
+		}
+	};
+}
+
+function setImportFailure(db: Database, sessionId: string): void {
+	db.run("UPDATE import_sessions SET state = 'preflight_failed', updated_at = ? WHERE id = ? AND state = 'verifying'", [new Date().toISOString(), sessionId]);
+}
+
+export const createImportVerifyHandler = createVerifyImportHandler;

@@ -43,7 +43,7 @@ export interface SpawnProcessOptions {
  * Allowlist of executables that may be spawned through the guarded runner.
  * Only executables in this list can be run.
  */
-const ALLOWED_EXECUTABLES = new Set<string>(['docker', 'tar', 'zstd']);
+const ALLOWED_EXECUTABLES = new Set<string>(['docker', 'tar', 'unzip', 'zstd']);
 
 function assertAllowed(executable: string): void {
 	if (!ALLOWED_EXECUTABLES.has(executable)) {

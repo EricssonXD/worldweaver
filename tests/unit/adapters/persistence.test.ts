@@ -172,6 +172,17 @@ describe('audit store', () => {
 		const details = JSON.parse(events[0].details_json);
 		expect(details.nested.a).toBe(1);
 	});
+
+	it('redacts import paths and capability material', () => {
+		writeAuditEvent(db, 'shard.import.failed', '/srv/worldweaver/tmp/archive.tar.zst', {
+			operationId: 'op-1', token: 'secret-token', archivePath: '/srv/private', code: 'IMPORT_ARCHIVE_INVALID'
+		});
+		const event = getRecentAuditEvents(db)[0];
+		expect(event.target).toBeNull();
+		expect(event.details_json).not.toContain('secret-token');
+		expect(event.details_json).not.toContain('/srv/private');
+		expect(JSON.parse(event.details_json).operationId).toBe('op-1');
+	});
 });
 
 describe('settings store', () => {

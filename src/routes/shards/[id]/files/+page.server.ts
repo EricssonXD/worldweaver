@@ -18,6 +18,7 @@ import {
 	writeShardDataFile
 } from '$lib/server/use-cases/shards/files';
 import { WorldweaverError } from '$lib/server/core/errors';
+import { getAppServices } from '$lib/server/composition';
 
 function findShard(id: string) {
 	const root = resolveRoot();
@@ -30,6 +31,18 @@ function formValue(data: FormData, name: string): string {
 
 function audit(root: string, slug: string, operation: string, details: Record<string, unknown>) {
 	writeAuditEvent(getDatabaseSync(root), operation, slug, details);
+}
+
+function mutationBlocked(shardId: string): ReturnType<typeof fail> | null {
+	try {
+		getAppServices().mutationLocks.assertAvailable(shardId);
+		return null;
+	} catch (err) {
+		if (err instanceof WorldweaverError && err.code === 'SHARD_BUSY') {
+			return fail(409, { message: 'Shard is busy while an import is being applied' });
+		}
+		throw err;
+	}
 }
 
 export async function load({ params, url }) {
@@ -64,6 +77,8 @@ export const actions = {
 	rename: async ({ params, request }) => {
 		const { root, entry } = findShard(params.id);
 		if (!entry) return fail(404, { message: 'Shard not found' });
+		const blocked = mutationBlocked(entry.manifest.id);
+		if (blocked) return blocked;
 
 		const data = await request.formData();
 		const dirPath = String(data.get('path') ?? '');
@@ -99,6 +114,8 @@ async function mutateFile({
 }) {
 	const { root, entry } = findShard(params.id);
 	if (!entry) return fail(404, { message: 'Shard not found' });
+	const blocked = mutationBlocked(entry.manifest.id);
+	if (blocked) return blocked;
 	const data = await request.formData();
 	const submittedPaths = data.getAll('path').map(String).filter(Boolean);
 	const directory = formValue(data, 'directory');

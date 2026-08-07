@@ -1,0 +1,108 @@
+import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
+import { mkdirSync, existsSync, rmSync, writeFileSync } from 'node:fs';
+import { Database } from 'bun:sqlite';
+import { applyTestMigrations } from '../../helpers/migrate';
+import { createOwner } from '../../../src/lib/server/adapters/persistence/owner-store';
+import {
+	createImportSession, getImportSession, listImportSessions, deleteImportSession, updateImportOffset, finalizeImportSession,
+	setImportInventory, updateImportSessionReview, attachImportSession, cancelImportSession,
+	reserveImport, releaseImportReservation, getActiveImportReservation,
+	classifyImportSessionsOnStartup, cleanupExpiredImportSessions
+} from '../../../src/lib/server/adapters/persistence/import-store';
+
+let db: Database;
+const input = {
+	id: 'imp-1', ownerId: 1, actorId: 'actor-1', sourceMode: 'same_host' as const,
+	stagingPath: '/tmp/worldweaver/imports/imp-1/archive.tar.zst', expectedSize: 5,
+	expectedDigest: 'sha256:test', expiresAt: '2099-01-01T00:00:00.000Z'
+};
+
+beforeEach(() => { db = new Database(':memory:'); applyTestMigrations(db); createOwner(db, 'admin', 'hash'); });
+afterEach(() => db.close());
+
+describe('import store', () => {
+	it('persists owner, nullable target, inventory and reviewed values', () => {
+		createImportSession(db, input);
+		let session = getImportSession(db, 'imp-1', 1);
+		expect(session?.targetShardId).toBeNull();
+		expect(session?.actorId).toBe('actor-1');
+		session = updateImportOffset(db, 'imp-1', 0, 5);
+		expect(session.receivedOffset).toBe(5);
+		finalizeImportSession(db, 'imp-1', 'verify-1');
+		setImportInventory(db, 'imp-1', { worlds: ['world'] });
+		updateImportSessionReview(db, 'imp-1', { slug: 'new-world' }, true, 'stopped');
+		session = getImportSession(db, 'imp-1')!;
+		expect(session.state).toBe('creating_target');
+		expect(session.autoApplyAfterCreate).toBe(true);
+		expect(session.reviewedTargetValues?.slug).toBe('new-world');
+	});
+
+	it('rejects stale or oversized offsets and atomically hands off exactly once', () => {
+		createImportSession(db, input);
+		expect(() => updateImportOffset(db, 'imp-1', 0, 6)).toThrow();
+		updateImportOffset(db, 'imp-1', 0, 5);
+		expect(() => updateImportOffset(db, 'imp-1', 0, 5)).toThrow();
+		finalizeImportSession(db, 'imp-1', 'verify-1');
+		setImportInventory(db, 'imp-1', {});
+		updateImportSessionReview(db, 'imp-1', {}, true, 'start');
+		db.run("UPDATE import_sessions SET state = 'ready_to_attach' WHERE id = 'imp-1'");
+		const first = attachImportSession(db, 'imp-1', 1, 'shard-1', 'apply-1');
+		const second = attachImportSession(db, 'imp-1', 1, 'shard-1', 'apply-1');
+		expect(first.applyOperationId).toBe('apply-1');
+		expect(second.state).toBe('applying');
+		expect((db.query("SELECT COUNT(*) AS count FROM operations WHERE kind = 'IMPORT_APPLY'").get() as any).count).toBe(1);
+	});
+
+	it('lists owned sessions and removes only finished sessions', () => {
+		createImportSession(db, input);
+		createImportSession(db, { ...input, id: 'imp-2' });
+		expect(listImportSessions(db, 1)).toHaveLength(2);
+		expect(() => deleteImportSession(db, 'imp-1', 1)).toThrow();
+		db.run("UPDATE import_sessions SET state = 'cancelled' WHERE id = 'imp-1'");
+		deleteImportSession(db, 'imp-1', 1);
+		expect(getImportSession(db, 'imp-1')).toBeNull();
+	});
+
+	it('enforces one active reservation and releases it idempotently', () => {
+		createImportSession(db, input);
+		reserveImport(db, 'res-1', 'imp-1', 100);
+		expect(getActiveImportReservation(db)?.session_id).toBe('imp-1');
+		createImportSession(db, { ...input, id: 'imp-2' });
+		expect(() => reserveImport(db, 'res-2', 'imp-2', 100)).toThrow();
+		releaseImportReservation(db, 'res-1');
+		releaseImportReservation(db, 'res-1');
+		expect(getActiveImportReservation(db)).toBeNull();
+	});
+
+	it('supports idempotent cancellation before apply and rejects it after apply begins', () => {
+		createImportSession(db, input);
+		const cancelled = cancelImportSession(db, 'imp-1');
+		expect(cancelled.state).toBe('cancelled');
+		expect(cancelImportSession(db, 'imp-1').state).toBe('cancelled');
+		createImportSession(db, { ...input, id: 'imp-2' });
+		db.run("UPDATE import_sessions SET state = 'applying' WHERE id = 'imp-2'");
+		expect(() => cancelImportSession(db, 'imp-2')).toThrow();
+	});
+
+	it('classifies active transfer/apply work on restart without deleting sessions', () => {
+		createImportSession(db, input);
+		db.run("UPDATE import_sessions SET state = 'transferring' WHERE id = 'imp-1'");
+		classifyImportSessionsOnStartup(db);
+		expect(getImportSession(db, 'imp-1')?.state).toBe('transfer_interrupted');
+	});
+
+	it('cleans only expired private staging and releases its reservation', () => {
+		const root = `/tmp/worldweaver-import-cleanup-${process.pid}`;
+		const staging = `${root}/tmp/imports/imp-1/archive.tar.zst`;
+		mkdirSync(`${root}/tmp/imports/imp-1`, { recursive: true });
+		writeFileSync(staging, 'partial');
+		createImportSession(db, { ...input, stagingPath: staging, reservationId: 'res-1', expiresAt: '2020-01-01T00:00:00.000Z' });
+		reserveImport(db, 'res-1', 'imp-1', 100);
+		db.run("UPDATE import_sessions SET state = 'expired' WHERE id = 'imp-1'");
+		expect(cleanupExpiredImportSessions(db, root)).toBe(1);
+		expect(existsSync(`${root}/tmp/imports/imp-1`)).toBe(false);
+		expect(getImportSession(db, 'imp-1')).toBeNull();
+		expect(getActiveImportReservation(db)).toBeNull();
+		rmSync(root, { recursive: true, force: true });
+	});
+});

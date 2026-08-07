@@ -1,11 +1,19 @@
 import { error } from '@sveltejs/kit';
 import { startupProgressMap } from '$lib/server/startup-state';
+import { getAppServices } from '$lib/server/composition';
+import { WorldweaverError } from '$lib/server/core/errors';
 
 /**
  * Stream pull-and-startup progress via SSE.
  * Reads from the shared in-memory progress buffer that `runStart` writes to.
  */
 export async function GET({ params }) {
+	try {
+		getAppServices().mutationLocks.assertAvailable(params.id);
+	} catch (err) {
+		if (err instanceof WorldweaverError && err.code === 'SHARD_BUSY') return new Response(JSON.stringify({ code: 'SHARD_BUSY', message: 'Shard is busy while an import is being applied' }), { status: 409, headers: { 'Content-Type': 'application/json' } });
+		throw err;
+	}
 	const progress = startupProgressMap.get(params.id);
 	if (!progress) {
 		return new Response('event: error\ndata: no_active_startup\n\n', {

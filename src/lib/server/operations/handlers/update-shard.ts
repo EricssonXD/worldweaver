@@ -2,6 +2,7 @@ import type { Database } from 'bun:sqlite';
 import type { OperationRecord } from '$lib/server/core/operation';
 import type { DriverRegistry } from '$lib/server/drivers/registry';
 import type { ContainerRuntime } from '$lib/server/contracts/container-runtime';
+import type { MutationLockStore } from '$lib/server/contracts/mutation-lock';
 import type { Catalog } from '$lib/server/contracts/catalog';
 import { readManifest, writeManifest } from '$lib/server/adapters/filesystem/manifest-repo';
 import { writeTextAtomic } from '$lib/server/adapters/filesystem/atomic';
@@ -28,12 +29,23 @@ export function createUpdateShardHandler(
 	registry: DriverRegistry,
 	runtime: ContainerRuntime,
 	catalog: Catalog,
-	options?: { readinessTimeoutMs?: number }
+	options?: { readinessTimeoutMs?: number; mutationLocks?: MutationLockStore }
 ) {
 	return async (db: Database, op: OperationRecord): Promise<void> => {
 		if (!op.shardSlug || !op.shardType || !op.shardId) {
 			completeOperation(db, op.id, 'failed', 'Missing shard metadata in operation');
 			return;
+		}
+
+		if (options?.mutationLocks) {
+			try { options.mutationLocks.assertAvailable(op.shardId); }
+			catch (error) {
+				if (error instanceof WorldweaverError && error.code === 'SHARD_BUSY') {
+					completeOperation(db, op.id, 'failed', 'Shard is busy', 'SHARD_BUSY');
+					return;
+				}
+				throw error;
+			}
 		}
 
 		try {

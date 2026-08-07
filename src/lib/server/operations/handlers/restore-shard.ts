@@ -1,13 +1,14 @@
 import type { Database } from 'bun:sqlite';
 import type { OperationRecord } from '$lib/server/core/operation';
 import type { ContainerRuntime } from '$lib/server/contracts/container-runtime';
+import type { MutationLockStore } from '$lib/server/contracts/mutation-lock';
+import { WorldweaverError } from '$lib/server/core/errors';
 import { readManifest } from '$lib/server/adapters/filesystem/manifest-repo';
 import { updateOperationStage, completeOperation } from '$lib/server/adapters/persistence/operation-store';
 import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
 import { readBackupManifest } from '$lib/server/adapters/backup/archive';
 import { preflightBackupArchive } from '$lib/server/adapters/backup/preflight';
 import { runProcess } from '$lib/server/adapters/runtime/process-runner';
-import { WorldweaverError } from '$lib/server/core/errors';
 import { join } from 'node:path';
 import { existsSync, mkdirSync, renameSync, readdirSync, lstatSync } from 'node:fs';
 
@@ -18,11 +19,22 @@ import { existsSync, mkdirSync, renameSync, readdirSync, lstatSync } from 'node:
  * start → verify readiness. On failure everything is retained and nothing
  * is rolled back automatically.
  */
-export function createRestoreShardHandler(root: string, runtime: ContainerRuntime) {
+export function createRestoreShardHandler(root: string, runtime: ContainerRuntime, mutationLocks?: MutationLockStore) {
 	return async (db: Database, op: OperationRecord): Promise<void> => {
 		if (!op.shardSlug || !op.shardType || !op.shardId) {
 			completeOperation(db, op.id, 'failed', 'Missing shard metadata in operation');
 			return;
+		}
+
+		if (mutationLocks) {
+			try { mutationLocks.assertAvailable(op.shardId); }
+			catch (error) {
+				if (error instanceof WorldweaverError && error.code === 'SHARD_BUSY') {
+					completeOperation(db, op.id, 'failed', 'Shard is busy', 'SHARD_BUSY');
+					return;
+				}
+				throw error;
+			}
 		}
 
 		try {

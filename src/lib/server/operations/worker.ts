@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import type { OperationKind, OperationRecord } from '$lib/server/core/operation';
+import { WorldweaverError } from '$lib/server/core/errors';
 
 /**
  * A handler function for one operation kind.
@@ -94,11 +95,13 @@ export function createOperationWorker(options: OperationWorkerOptions): Operatio
 		// Execute handler (fire and forget — errors are caught inside)
 		handler(db, claimed).catch((err) => {
 			const failTime = new Date().toISOString();
-			const message = err instanceof Error ? err.message : String(err);
+			const importOperation = claimed.kind === 'IMPORT_VERIFY' || claimed.kind === 'IMPORT_APPLY';
+			const code = err instanceof WorldweaverError ? err.code : 'INTERNAL_ERROR';
+			const message = importOperation ? 'Import operation failed' : err instanceof WorldweaverError ? err.message : 'Operation failed';
 			db.run(
 				`UPDATE operations SET status = 'failed', stage = 'completed', message = ?, finished_at = ?, error_code = ?
          WHERE id = ?`,
-				[message, failTime, 'INTERNAL_ERROR', claimed.id]
+				[message, failTime, code, claimed.id]
 			);
 		});
 	}

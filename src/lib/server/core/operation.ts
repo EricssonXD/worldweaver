@@ -6,7 +6,9 @@ export type OperationKind =
 	| 'DELETE_SHARD'
 	| 'BACKUP'
 	| 'RESTORE'
-	| 'UPDATE_SHARD';
+	| 'UPDATE_SHARD'
+	| 'IMPORT_VERIFY'
+	| 'IMPORT_APPLY';
 
 export type OperationStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'interrupted';
 

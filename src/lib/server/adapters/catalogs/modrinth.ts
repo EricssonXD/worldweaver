@@ -131,14 +131,14 @@ export class ModrinthCatalog implements Catalog {
 		return data.filter(isModrinthVersion).map((version) => toCatalogVersion(version, projectId));
 	}
 
-	async getVersion(versionId: string): Promise<CatalogVersion> {
+	async getVersion(versionId: string, projectId?: string): Promise<CatalogVersion> {
 		if (!versionId) throw new WorldweaverError('VALIDATION_FAILED', 'Version ID is required');
 		const data = await fetchCatalogJson<unknown>({
 			url: `${BASE_URL}/version/${encodeURIComponent(versionId)}`,
 			provider: 'Modrinth'
 		});
 		if (!isModrinthVersion(data)) throw new WorldweaverError('CATALOG_RESPONSE_INVALID', 'Modrinth version response is malformed');
-		return toCatalogVersion(data);
+		return toCatalogVersion(data, projectId);
 	}
 
 	async getGameVersions(): Promise<string[]> {

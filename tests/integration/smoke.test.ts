@@ -298,12 +298,29 @@ describe('smoke tests', () => {
 		const session = login.headers.get('set-cookie')?.match(/session=([^;]+)/)?.[1];
 		const key = 'cf-secret-key-123456';
 		const headers = { Cookie: `session=${session}`, Origin: baseUrl, 'Content-Type': 'application/x-www-form-urlencoded' };
-		const save = await fetch(`${baseUrl}/settings`, { method: 'POST', headers, body: new URLSearchParams({ curseforgeApiKey: key }) });
+		const save = await fetch(`${baseUrl}/settings?/save`, { method: 'POST', headers, body: new URLSearchParams({ curseforgeApiKey: key }) });
 		expect(save.status).toBe(200);
 		const html = await save.text();
 		expect(html).toContain('cf-s••••3456');
 		expect(html).not.toContain(key);
 		expect(readFileSync(`${TEST_ROOT}/secrets/curseforge-api-key`, 'utf8').trim()).toBe(key);
+	});
+
+	it('starts the Worldweaver update from Settings', async () => {
+		writeFileSync(`${TEST_ROOT}/compose.yaml`, 'name: worldweaver\nservices:\n  worldweaver:\n    container_name: worldweaver\n');
+		const login = await loginPost('username=admin&password=admin');
+		const session = login.headers.get('set-cookie')?.match(/session=([^;]+)/)?.[1];
+		const response = await fetch(`${baseUrl}/settings?/update`, {
+			method: 'POST',
+			headers: { Cookie: `session=${session}`, Origin: baseUrl, 'Content-Type': 'application/x-www-form-urlencoded' }
+		});
+		expect(response.status).toBe(200);
+		for (let attempt = 0; attempt < 30; attempt++) {
+			const status = JSON.parse(readFileSync(`${TEST_ROOT}/state/worldweaver-update.json`, 'utf8'));
+			if (status.state === 'complete') return;
+			await Bun.sleep(50);
+		}
+		throw new Error('Worldweaver update did not complete');
 	});
 
 	it('dashboard redirects to login when unauthenticated', async () => {

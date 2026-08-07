@@ -16,6 +16,7 @@ import { ensureTerminalSession, releaseTerminalSession, sendTerminalInput } from
 import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
 import { reconcileShards } from '$lib/server/use-cases/shards/reconcile';
 import type { InconsistencyReason } from '$lib/server/core/reconcile';
+import { WorldweaverError } from '$lib/server/core/errors';
 import { minecraftImage, validateInitMemoryMb, validateJavaVersion, validateMemoryMb } from '$lib/server/core/policies/validation';
 import { readBackupManifest } from '$lib/server/adapters/backup/archive';
 import { shardFamily } from '$lib/server/core/shard';
@@ -201,6 +202,8 @@ export const actions = {
 		const scan = scanManifests(root);
 		const entry = scan.valid.find(e => e.manifest.id === params.id);
 		if (!entry) return fail(404, { message: 'Shard not found' });
+		const inconsistent = await mutationBlocked(entry.manifest);
+		if (inconsistent) return inconsistent;
 
 		const db = getDatabaseSync(root);
 		const operation = getLatestOperation(db, entry.manifest.id);
@@ -592,6 +595,8 @@ export const actions = {
 		const scan = scanManifests(root);
 		const entry = scan.valid.find(e => e.manifest.id === params.id);
 		if (!entry) return fail(404, { message: 'Shard not found' });
+		const inconsistent = await mutationBlocked(entry.manifest);
+		if (inconsistent) return inconsistent;
 
 		try {
 			if (isPtyTerminalEnabled()) await ensureTerminalSession(entry.manifest.id);
@@ -670,6 +675,14 @@ export const actions = {
  * response when blocked, null when safe to proceed.
  */
 async function mutationBlocked(manifest: ShardManifestV1): Promise<ReturnType<typeof fail> | null> {
+	try {
+		getAppServices().mutationLocks.assertAvailable(manifest.id);
+	} catch (err) {
+		if (err instanceof WorldweaverError && err.code === 'SHARD_BUSY') {
+			return fail(409, { message: 'Shard is busy while an import is being applied' });
+		}
+		throw err;
+	}
 	const root = resolveRoot();
 	const report = await reconcileShards(root, getDatabaseSync(root), new DockerCliRuntime());
 	const inconsistency = report.shards.inconsistent.find((i) => i.shardId === manifest.id);
