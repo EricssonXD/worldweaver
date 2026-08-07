@@ -4,6 +4,7 @@ import { resolveRoot } from '$lib/server/adapters/filesystem/root';
 import { getAppServices } from '$lib/server/composition';
 import { createShardUseCase } from '$lib/server/use-cases/shards/create-shard';
 import { WorldweaverError } from '$lib/server/core/errors';
+import { DEFAULT_INIT_MEMORY_MB, DEFAULT_MEMORY_MB, DEFAULT_MODDED_INIT_MEMORY_MB, DEFAULT_MODDED_MEMORY_MB, MODDED_MINECRAFT_DRIVER_IDS } from '$lib/shared/constants';
 
 const modpackDriverIds = new Set(['minecraft.modrinth', 'minecraft.curseforge', 'minecraft.ftb']);
 
@@ -13,6 +14,9 @@ function driverForPlatform(platform: string): string | null {
 
 export async function load({ url }) {
 	const services = getAppServices();
+	const requestedDriver = url.searchParams.get('driver') ?? '';
+	const selectedDriver = (url.searchParams.get('modpackVersionId') || modpackDriverIds.has(requestedDriver)) ? 'minecraft.modpack' : requestedDriver;
+	const isModded = selectedDriver === 'minecraft.modpack' || MODDED_MINECRAFT_DRIVER_IDS.includes(selectedDriver);
 	return {
 		drivers: [
 			...services.drivers.getAll().filter((driver) => !modpackDriverIds.has(driver.id)).map((driver) => ({ id: driver.id, displayName: driver.displayName })),
@@ -29,7 +33,19 @@ export async function load({ url }) {
 					versionNumber: url.searchParams.get('modpackVersionNumber') ?? ''
 				}
 			: null,
-		selectedDriver: (url.searchParams.get('modpackVersionId') || modpackDriverIds.has(url.searchParams.get('driver') ?? '')) ? 'minecraft.modpack' : url.searchParams.get('driver') ?? ''
+		selectedDriver,
+		draft: {
+			displayName: url.searchParams.get('displayName') ?? '',
+			slug: url.searchParams.get('slug') ?? '',
+			minecraftVersion: url.searchParams.get('minecraftVersion') ?? 'LATEST',
+			javaVersion: url.searchParams.get('javaVersion') ?? 'auto',
+			memoryMb: url.searchParams.get('memoryMb') ?? String(isModded ? DEFAULT_MODDED_MEMORY_MB : DEFAULT_MEMORY_MB),
+			initMemoryMb: url.searchParams.get('initMemoryMb') ?? String(isModded ? DEFAULT_MODDED_INIT_MEMORY_MB : DEFAULT_INIT_MEMORY_MB),
+			cpuLimit: url.searchParams.get('cpuLimit') ?? '2',
+			port: url.searchParams.get('port') ?? '0',
+			onlineMode: url.searchParams.get('onlineMode') !== 'off',
+			whitelistEnabled: url.searchParams.get('whitelistEnabled') === 'on'
+		}
 	};
 }
 

@@ -1,6 +1,10 @@
 import { DriverRegistry } from './drivers/registry';
 import { PaperDriver } from './drivers/minecraft-paper';
 import { VanillaDriver } from './drivers/minecraft-vanilla';
+import { FabricDriver } from './drivers/minecraft-fabric';
+import { ForgeDriver } from './drivers/minecraft-forge';
+import { NeoForgeDriver } from './drivers/minecraft-neoforge';
+import { QuiltDriver } from './drivers/minecraft-quilt';
 import { ModrinthDriver } from './drivers/minecraft-modrinth';
 import { CurseForgeDriver, FtbDriver } from './drivers/minecraft-mod-platform';
 import { DockerCliRuntime } from './adapters/runtime/docker-cli';
@@ -36,6 +40,10 @@ export function createAppServices(db: Database, root: string): AppServices {
 	const driverRegistry = new DriverRegistry();
 	driverRegistry.register(PaperDriver);
 	driverRegistry.register(VanillaDriver);
+	driverRegistry.register(FabricDriver);
+	driverRegistry.register(ForgeDriver);
+	driverRegistry.register(NeoForgeDriver);
+	driverRegistry.register(QuiltDriver);
 	driverRegistry.register(ModrinthDriver);
 	driverRegistry.register(CurseForgeDriver);
 	driverRegistry.register(FtbDriver);

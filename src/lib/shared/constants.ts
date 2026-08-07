@@ -11,6 +11,15 @@ export const DEFAULT_MEMORY_MB = 4096;
 export const DEFAULT_MODDED_MEMORY_MB = 8192;
 export const DEFAULT_INIT_MEMORY_MB = 2048;
 export const DEFAULT_MODDED_INIT_MEMORY_MB = 4096;
+export const MODDED_MINECRAFT_DRIVER_IDS: readonly string[] = [
+	'minecraft.modrinth',
+	'minecraft.curseforge',
+	'minecraft.ftb',
+	'minecraft.fabric',
+	'minecraft.forge',
+	'minecraft.neoforge',
+	'minecraft.quilt'
+];
 export const JAVA_VERSION_OPTIONS = ['auto', '8', '11', '16', '17', '21', '25'] as const;
 export type JavaVersion = (typeof JAVA_VERSION_OPTIONS)[number];
 export const CPU_LIMIT_MIN = 1;

@@ -5,6 +5,10 @@ export type ShardId = string;
 export type DriverId =
 	| 'minecraft.paper'
 	| 'minecraft.vanilla'
+	| 'minecraft.fabric'
+	| 'minecraft.forge'
+	| 'minecraft.neoforge'
+	| 'minecraft.quilt'
 	| 'minecraft.modrinth'
 	| 'minecraft.curseforge'
 	| 'minecraft.ftb'
@@ -75,6 +79,10 @@ export function shardFamily(driver: DriverId): string {
 	switch (driver) {
 		case 'minecraft.paper':
 		case 'minecraft.vanilla':
+		case 'minecraft.fabric':
+		case 'minecraft.forge':
+		case 'minecraft.neoforge':
+		case 'minecraft.quilt':
 		case 'minecraft.modrinth':
 		case 'minecraft.curseforge':
 		case 'minecraft.ftb':

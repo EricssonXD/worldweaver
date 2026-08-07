@@ -327,7 +327,31 @@ describe('smoke tests', () => {
 		expect(createPage.status).toBe(200);
 		const createHtml = await createPage.text();
 		expect(createHtml).toContain('Minecraft Modpack');
-		expect(createHtml).toContain('Supports Modrinth, CurseForge, and FTB');
+		expect(createHtml).toContain('Minecraft Fabric');
+		expect(createHtml).toContain('Minecraft NeoForge');
+		expect(createHtml).toContain('Search modpacks');
+		expect(createHtml).toContain('Use a project URL');
+
+		const draft = new URLSearchParams({
+			driver: 'minecraft.modpack',
+			displayName: 'Saved World',
+			slug: 'saved-world',
+			memoryMb: '12288',
+			initMemoryMb: '6144',
+			cpuLimit: '4',
+			port: '25580',
+			onlineMode: 'off',
+			whitelistEnabled: 'on'
+		});
+		const draftPage = await fetch(`${baseUrl}/shards/new?${draft}`, { headers });
+		expect(draftPage.status).toBe(200);
+		const draftHtml = await draftPage.text();
+		expect(draftHtml).toContain('value="Saved World"');
+		expect(draftHtml).toContain('value="saved-world"');
+		expect(draftHtml).toContain('value="12288"');
+		expect(draftHtml).toContain('value="6144"');
+		expect(draftHtml).toContain('value="25580"');
+		expect(draftHtml).toContain('displayName=Saved+World');
 
 		const picker = await fetch(`${baseUrl}/shards/new/modpacks?platform=all`, { headers });
 		expect(picker.status).toBe(200);

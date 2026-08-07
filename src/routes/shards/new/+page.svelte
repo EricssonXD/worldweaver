@@ -7,8 +7,8 @@
 	import * as Select from '$lib/components/ui/select';
 	import { Separator } from '$lib/components/ui/separator';
 	import { untrack } from 'svelte';
-	import { Package } from '@lucide/svelte';
-	import { DEFAULT_INIT_MEMORY_MB, DEFAULT_MODDED_INIT_MEMORY_MB, JAVA_VERSION_OPTIONS } from '$lib/shared/constants';
+	import { Link as LinkIcon, Package, Search as SearchIcon } from '@lucide/svelte';
+	import { DEFAULT_INIT_MEMORY_MB, DEFAULT_MODDED_INIT_MEMORY_MB, DEFAULT_MEMORY_MB, DEFAULT_MODDED_MEMORY_MB, JAVA_VERSION_OPTIONS, MODDED_MINECRAFT_DRIVER_IDS } from '$lib/shared/constants';
 
 	type SelectedModpack = {
 	platform: string;
@@ -21,8 +21,16 @@
 };
 	let { data, form } = $props();
 	let driver = $state(untrack(() => data.selectedDriver || data.drivers[0]?.id || 'minecraft.paper'));
-	let minecraftVersion = $state('LATEST');
-	let javaVersion = $state('auto');
+	let displayName = $state(untrack(() => data.draft.displayName));
+	let slug = $state(untrack(() => data.draft.slug));
+	let minecraftVersion = $state(untrack(() => data.draft.minecraftVersion));
+	let javaVersion = $state(untrack(() => data.draft.javaVersion));
+	let memoryMb = $state(untrack(() => data.draft.memoryMb));
+	let initMemoryMb = $state(untrack(() => data.draft.initMemoryMb));
+	let cpuLimit = $state(untrack(() => data.draft.cpuLimit));
+	let port = $state(untrack(() => data.draft.port));
+	let onlineMode = $state(untrack(() => data.draft.onlineMode));
+	let whitelistEnabled = $state(untrack(() => data.draft.whitelistEnabled));
 	let selected = $state<SelectedModpack | null>(untrack(() => data.selectedModpack));
 	let modpackUrl = $state('');
 	let modpackUrlError = $state<string | null>(null);
@@ -30,12 +38,25 @@
 	let gameVersionsError = $state<string | null>(null);
 	let isModpack = $derived(driver === 'minecraft.modpack');
 	let isMinecraftDriver = $derived(driver.startsWith('minecraft.'));
-	let defaultMemoryMb = $derived(isModpack ? 8192 : 4096);
-	let defaultInitMemoryMb = $derived(isModpack ? DEFAULT_MODDED_INIT_MEMORY_MB : DEFAULT_INIT_MEMORY_MB);
-	let isModded = $derived(isModpack);
+	let isModded = $derived(isModpack || MODDED_MINECRAFT_DRIVER_IDS.includes(driver));
+	let defaultMemoryMb = $derived(isModded ? DEFAULT_MODDED_MEMORY_MB : DEFAULT_MEMORY_MB);
+	let defaultInitMemoryMb = $derived(isModded ? DEFAULT_MODDED_INIT_MEMORY_MB : DEFAULT_INIT_MEMORY_MB);
 
 	function pickerHref(): string {
-		return '/shards/new/modpacks';
+		const params = new URLSearchParams({
+			driver: 'minecraft.modpack',
+			displayName,
+			slug,
+			minecraftVersion,
+			javaVersion,
+			memoryMb,
+			initMemoryMb,
+			cpuLimit,
+			port,
+			onlineMode: onlineMode ? 'on' : 'off',
+			whitelistEnabled: whitelistEnabled ? 'on' : 'off'
+		});
+		return `/shards/new/modpacks?${params}`;
 	}
 
 	async function useModpackUrl() {
@@ -45,7 +66,9 @@
 			return;
 		}
 		modpackUrlError = null;
-		await goto(`${pickerHref()}?url=${encodeURIComponent(value)}`);
+		const params = new URLSearchParams(pickerHref().split('?')[1]);
+		params.set('url', value);
+		await goto(`/shards/new/modpacks?${params}`);
 	}
 
 	async function loadGameVersions() {
@@ -105,12 +128,27 @@
 								<a href={pickerHref()} class="text-sm text-muted-foreground hover:underline">Change</a>
 							</div>
 						{:else}
-							<div class="flex flex-col gap-2 sm:flex-row">
-								<Input id="modpack-url" bind:value={modpackUrl} aria-describedby="modpack-url-help" placeholder="https://modrinth.com/modpack/..." autocomplete="url" />
-								<Button type="button" disabled={!modpackUrl.trim()} onclick={() => void useModpackUrl()}>Use URL</Button>
+							<div class="grid gap-3 sm:grid-cols-2">
+								<div class="rounded-lg border p-4">
+									<div class="flex items-start gap-3">
+										<div class="flex size-9 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"><SearchIcon size={17} /></div>
+										<div><h3 class="font-medium">Search modpacks</h3><p class="mt-1 text-sm text-muted-foreground">Browse Modrinth, CurseForge, and FTB packs.</p></div>
+									</div>
+									<Button href={pickerHref()} variant="outline" class="mt-4 w-full">Browse modpacks</Button>
+								</div>
+								<div class="rounded-lg border p-4">
+									<div class="flex items-start gap-3">
+										<div class="flex size-9 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"><LinkIcon size={17} /></div>
+										<div><h3 class="font-medium">Use a project URL</h3><p class="mt-1 text-sm text-muted-foreground">Paste a Modrinth, CurseForge, or FTB project page.</p></div>
+									</div>
+									<div class="mt-4 flex flex-col gap-2 sm:flex-row">
+										<Input id="modpack-url" bind:value={modpackUrl} aria-describedby="modpack-url-help" placeholder="https://modrinth.com/modpack/..." autocomplete="url" />
+										<Button type="button" disabled={!modpackUrl.trim()} onclick={() => void useModpackUrl()}>Continue</Button>
+									</div>
+									{#if modpackUrlError}<p class="mt-2 text-sm text-destructive" role="alert">{modpackUrlError}</p>{/if}
+									<Field.FieldDescription id="modpack-url-help">CurseForge requires an API key in Settings.</Field.FieldDescription>
+								</div>
 							</div>
-							{#if modpackUrlError}<p class="text-sm text-destructive" role="alert">{modpackUrlError}</p>{/if}
-							<Field.FieldDescription id="modpack-url-help">Supports Modrinth, CurseForge, and FTB project pages. Examples: modrinth.com/modpack/pack, curseforge.com/minecraft/modpacks/pack, or feed-the-beast.com/modpacks/127_pack. CurseForge requires an API key configured in Settings. Or <a href={pickerHref()} class="underline">search modpacks</a>.</Field.FieldDescription>
 						{/if}
 					</Field.Field>
 				{:else}
@@ -140,19 +178,19 @@
 				{/if}
 
 				<Field.FieldGroup class="gap-4">
-					<Field.Field><Field.FieldLabel for="displayName">Display Name</Field.FieldLabel><Input id="displayName" name="displayName" required placeholder="My Survival World" /></Field.Field>
-					<Field.Field><Field.FieldLabel for="slug">Folder Slug</Field.FieldLabel><Input id="slug" name="slug" required placeholder="my-survival-world" /><Field.FieldDescription>Lowercase letters, numbers, and hyphens</Field.FieldDescription></Field.Field>
+					<Field.Field><Field.FieldLabel for="displayName">Display Name</Field.FieldLabel><Input id="displayName" name="displayName" bind:value={displayName} required placeholder="My Survival World" /></Field.Field>
+					<Field.Field><Field.FieldLabel for="slug">Folder Slug</Field.FieldLabel><Input id="slug" name="slug" bind:value={slug} required placeholder="my-survival-world" /><Field.FieldDescription>Lowercase letters, numbers, and hyphens</Field.FieldDescription></Field.Field>
 				</Field.FieldGroup>
 				{#if isModded}<input type="hidden" name="minecraftVersion" value="LATEST" />{/if}
 				<Separator />
 				<Field.FieldGroup class="gap-4">
-					<Field.Field><Field.FieldLabel for="memoryMb">Maximum memory (MB)</Field.FieldLabel><Field.FieldDescription>{defaultMemoryMb / 1024} GB maximum default; adjust as needed.</Field.FieldDescription><Input id="memoryMb" name="memoryMb" type="number" value={defaultMemoryMb} min="256" max="65536" /></Field.Field>
-					<Field.Field><Field.FieldLabel for="initMemoryMb">Initial memory (MB)</Field.FieldLabel><Field.FieldDescription>{defaultInitMemoryMb / 1024} GB initial default; must be below maximum.</Field.FieldDescription><Input id="initMemoryMb" name="initMemoryMb" type="number" value={defaultInitMemoryMb} min="256" max="65536" /></Field.Field>
-					<Field.Field><Field.FieldLabel for="cpuLimit">CPU Cores</Field.FieldLabel><Input id="cpuLimit" name="cpuLimit" type="number" value="2" min="1" max="64" /></Field.Field>
-					<Field.Field><Field.FieldLabel for="port">Port (0 = auto)</Field.FieldLabel><Input id="port" name="port" type="number" value="0" min="0" max="65535" /></Field.Field>
+					<Field.Field><Field.FieldLabel for="memoryMb">Maximum memory (MB)</Field.FieldLabel><Field.FieldDescription>{defaultMemoryMb / 1024} GB maximum default; adjust as needed.</Field.FieldDescription><Input id="memoryMb" name="memoryMb" type="number" bind:value={memoryMb} min="256" max="65536" /></Field.Field>
+					<Field.Field><Field.FieldLabel for="initMemoryMb">Initial memory (MB)</Field.FieldLabel><Field.FieldDescription>{defaultInitMemoryMb / 1024} GB initial default; must be below maximum.</Field.FieldDescription><Input id="initMemoryMb" name="initMemoryMb" type="number" bind:value={initMemoryMb} min="256" max="65536" /></Field.Field>
+					<Field.Field><Field.FieldLabel for="cpuLimit">CPU Cores</Field.FieldLabel><Input id="cpuLimit" name="cpuLimit" type="number" bind:value={cpuLimit} min="1" max="64" /></Field.Field>
+					<Field.Field><Field.FieldLabel for="port">Port (0 = auto)</Field.FieldLabel><Input id="port" name="port" type="number" bind:value={port} min="0" max="65535" /></Field.Field>
 				</Field.FieldGroup>
 				<Separator />
-				<Field.FieldGroup class="gap-4"><label class="flex items-center gap-2"><input type="checkbox" name="onlineMode" checked /><span class="text-sm">Online Mode</span></label><label class="flex items-center gap-2"><input type="checkbox" name="whitelistEnabled" /><span class="text-sm">Enable Whitelist</span></label></Field.FieldGroup>
+				<Field.FieldGroup class="gap-4"><label class="flex items-center gap-2"><input type="checkbox" name="onlineMode" bind:checked={onlineMode} /><span class="text-sm">Online Mode</span></label><label class="flex items-center gap-2"><input type="checkbox" name="whitelistEnabled" bind:checked={whitelistEnabled} /><span class="text-sm">Enable Whitelist</span></label></Field.FieldGroup>
 				<div class="pt-4"><Button type="submit">Create Shard</Button></div>
 			</form>
 		</Card.Content>

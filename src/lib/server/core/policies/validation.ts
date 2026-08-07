@@ -14,7 +14,8 @@ import {
 	PIDS_LIMIT_DEFAULT,
 	PORT_RANGE_DEFAULT_MIN,
 	PORT_RANGE_DEFAULT_MAX,
-	JAVA_VERSION_OPTIONS
+	JAVA_VERSION_OPTIONS,
+	MODDED_MINECRAFT_DRIVER_IDS
 } from '$lib/shared/constants';
 import type { DriverId, PortMapping, Protocol } from '../shard';
 import type { JavaVersion } from '$lib/shared/constants';
@@ -22,6 +23,10 @@ import type { JavaVersion } from '$lib/shared/constants';
 const VALID_DRIVERS: DriverId[] = [
 	'minecraft.paper',
 	'minecraft.vanilla',
+	'minecraft.fabric',
+	'minecraft.forge',
+	'minecraft.neoforge',
+	'minecraft.quilt',
 	'minecraft.modrinth',
 	'minecraft.curseforge',
 	'minecraft.ftb',
@@ -29,13 +34,13 @@ const VALID_DRIVERS: DriverId[] = [
 ];
 
 export function defaultMemoryMb(driver: unknown): number {
-	return ['minecraft.modrinth', 'minecraft.curseforge', 'minecraft.ftb'].includes(String(driver))
+	return MODDED_MINECRAFT_DRIVER_IDS.includes(String(driver))
 		? DEFAULT_MODDED_MEMORY_MB
 		: DEFAULT_MEMORY_MB;
 }
 
 export function defaultInitMemoryMb(driver: unknown, maxMemoryMb?: number): number {
-	const value = ['minecraft.modrinth', 'minecraft.curseforge', 'minecraft.ftb'].includes(String(driver))
+	const value = MODDED_MINECRAFT_DRIVER_IDS.includes(String(driver))
 		? DEFAULT_MODDED_INIT_MEMORY_MB
 		: DEFAULT_INIT_MEMORY_MB;
 	return maxMemoryMb === undefined ? value : Math.min(value, Math.max(MEMORY_MB_MIN, maxMemoryMb - 1));

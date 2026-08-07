@@ -1,0 +1,41 @@
+import { afterEach, describe, expect, it } from 'bun:test';
+import { FabricDriver } from '../../../src/lib/server/drivers/minecraft-fabric';
+import { ForgeDriver } from '../../../src/lib/server/drivers/minecraft-forge';
+import { NeoForgeDriver } from '../../../src/lib/server/drivers/minecraft-neoforge';
+import { QuiltDriver } from '../../../src/lib/server/drivers/minecraft-quilt';
+
+const context = { shardRoot: '/tmp/worldweaver-test-minecraft-types' };
+const drivers = [
+	{ driver: FabricDriver, id: 'minecraft.fabric', type: 'FABRIC' },
+	{ driver: ForgeDriver, id: 'minecraft.forge', type: 'FORGE' },
+	{ driver: NeoForgeDriver, id: 'minecraft.neoforge', type: 'NEOFORGE' },
+	{ driver: QuiltDriver, id: 'minecraft.quilt', type: 'QUILT' }
+] as const;
+const originalTransport = process.env.WORLDWEAVER_TERMINAL_TRANSPORT;
+
+afterEach(() => {
+	if (originalTransport === undefined) delete process.env.WORLDWEAVER_TERMINAL_TRANSPORT;
+	else process.env.WORLDWEAVER_TERMINAL_TRANSPORT = originalTransport;
+});
+
+describe('modded Minecraft server drivers', () => {
+	for (const { driver, id, type } of drivers) {
+		it(`${id} creates a ${type} deployment`, () => {
+			process.env.WORLDWEAVER_TERMINAL_TRANSPORT = 'legacy';
+			const input = driver.parseCreateInput({
+				displayName: 'Modded World',
+				slug: id.replaceAll('.', '-'),
+				minecraftVersion: '1.21.1'
+			});
+			const manifest = driver.createManifest(input, context);
+			const spec = driver.createDeployment(manifest, { rconPassword: 'secret' });
+
+			expect(driver.id).toBe(id);
+			expect(manifest.driver).toBe(id);
+			expect(spec.environment.TYPE).toBe(type);
+			expect(spec.environment.INIT_MEMORY).toBe('4096M');
+			expect(spec.environment.MAX_MEMORY).toBe('8192M');
+			expect(spec.environment.VERSION).toBe('1.21.1');
+		});
+	}
+});

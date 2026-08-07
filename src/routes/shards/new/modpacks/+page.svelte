@@ -17,6 +17,7 @@
 	type Version = { versionId: string; versionNumber: string; releaseDate: string; gameVersions: string[]; loader: string | null };
 
 	const labels: Record<Platform, string> = { all: 'All platforms', modrinth: 'Modrinth', curseforge: 'CurseForge', ftb: 'FTB' };
+	const draftKeys = ['displayName', 'slug', 'minecraftVersion', 'javaVersion', 'memoryMb', 'initMemoryMb', 'cpuLimit', 'port', 'onlineMode', 'whitelistEnabled'];
 	let platform = $state<Platform>((page.url.searchParams.get('platform') as Platform) || 'all');
 	let query = $state(page.url.searchParams.get('q') ?? '');
 	let urlInput = $state(page.url.searchParams.get('url')?.trim() ?? '');
@@ -46,6 +47,18 @@
 
 	function sourceName(source: InstallSource): string {
 		return labels[source.platform];
+	}
+
+	function withDraft(params: URLSearchParams): URLSearchParams {
+		for (const key of draftKeys) {
+			const value = page.url.searchParams.get(key);
+			if (value !== null) params.set(key, value);
+		}
+		return params;
+	}
+
+	function createPageHref(): string {
+		return `/shards/new?${withDraft(new URLSearchParams({ driver: 'minecraft.modpack' }))}`;
 	}
 
 	function sourceKey(source: InstallSource): string {
@@ -110,7 +123,7 @@
 		discoverySource = 'modpack-index';
 		clearSelection();
 		try {
-			const params = new URLSearchParams({ platform, q: query.trim(), offset: String(nextOffset), limit: '12' });
+			const params = withDraft(new URLSearchParams({ platform, q: query.trim(), offset: String(nextOffset), limit: '12' }));
 			await goto(`/shards/new/modpacks?${params}`, { replaceState: true, keepFocus: true, noScroll: true });
 			const response = await fetch(`/shards/new/modrinth/search?${params}`, { signal: searchController.signal });
 			const body = await response.json();
@@ -203,6 +216,7 @@
 			params.set('ftbModpackId', source.projectId);
 			params.set('ftbVersionId', version.versionId);
 		}
+		withDraft(params);
 		releaseDialogOpen = false;
 		await goto(`/shards/new?${params}`);
 	}
@@ -222,7 +236,7 @@
 <svelte:head><title>Choose Modpack · Worldweaver</title></svelte:head>
 
 <div class="mx-auto max-w-5xl p-6">
-	<a href="/shards/new" class="mb-4 inline-block text-sm text-muted-foreground hover:underline">&larr; Back to shard creation</a>
+	<a href={createPageHref()} class="mb-4 inline-block text-sm text-muted-foreground hover:underline">&larr; Back to shard creation</a>
 	<div class="mb-6">
 		<p class="text-sm font-medium text-primary">Create Minecraft Shard</p>
 		<h1 class="text-3xl font-bold tracking-tight">Choose a modpack</h1>
