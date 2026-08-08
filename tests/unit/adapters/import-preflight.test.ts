@@ -119,6 +119,47 @@ it('uses one valid launcher as fallback without copying or executing it', async 
 	}
 });
 
+it('prioritizes one server.properties root over launcher roots', async () => {
+	const root = mkdtempSync(join(tmpdir(), 'worldweaver-import-precedence-'));
+	try {
+		for (const name of ['properties', 'launcher']) {
+			mkdirSync(join(root, name, 'worlds'), { recursive: true });
+			writeFileSync(join(root, name, 'worlds', 'level.dat'), name);
+			writeFileSync(join(root, name, 'start.sh'), 'never execute');
+		}
+		writeFileSync(join(root, 'properties', 'server.properties'), 'level-name=world');
+		const archive = join(root, 'precedence.zip');
+		execFileSync('zip', ['-qr', archive, 'properties', 'launcher'], { cwd: root });
+		const result = await preflightImportArchive({ archivePath: archive, diskRoot: root });
+		expect(result.ok).toBe(true);
+		if (result.ok) expect(result.layout).toMatchObject({ rootPath: 'properties', worldsPath: 'properties/worlds' });
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+it('requires selection when multiple launcher roots are the only markers', async () => {
+	const root = mkdtempSync(join(tmpdir(), 'worldweaver-import-launcher-ambiguous-'));
+	try {
+		for (const name of ['one', 'two']) {
+			mkdirSync(join(root, name, 'worlds'), { recursive: true });
+			writeFileSync(join(root, name, 'worlds', 'level.dat'), name);
+			writeFileSync(join(root, name, 'start.sh'), 'never execute');
+		}
+		const archive = join(root, 'launcher-ambiguous.zip');
+		execFileSync('zip', ['-qr', archive, 'one', 'two'], { cwd: root });
+		const result = await preflightImportArchive({ archivePath: archive, diskRoot: root });
+		expect(result.ok).toBe(false);
+		if (!result.ok) {
+			expect(result.status).toBe('selection_required');
+			expect(result.candidates).toHaveLength(2);
+			expect(result.candidates.every((candidate) => candidate.evidence[0] === 'launcher')).toBe(true);
+		}
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
 it('does not treat a directory named level.dat as world data', async () => {
 	const root = mkdtempSync(join(tmpdir(), 'worldweaver-import-directory-marker-'));
 	try {
