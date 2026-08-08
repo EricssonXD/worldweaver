@@ -54,6 +54,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.dev
+      network: host
     image: worldweaver:dev
     container_name: worldweaver-dev
     user: "${WORLDWEAVER_UID:-1000}:${WORLDWEAVER_GID:-1000}"
