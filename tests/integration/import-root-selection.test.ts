@@ -90,7 +90,7 @@ describe('production import root selection flow', () => {
 		expect(session.rootDetection.candidates).toHaveLength(2);
 		expect(session).not.toHaveProperty('stagingPath');
 		expect(session).not.toHaveProperty('recoveryMetadata');
-		const chooserPage = await fetch(`${baseUrl}/imports/${id}`, { headers: { Cookie: `session=${cookie}`, Origin: baseUrl } });
+		const chooserPage = await fetch(`${baseUrl}/imports/${id}`, { headers: { Cookie: `session=${cookie}`, Origin: baseUrl, Accept: 'text/html' } });
 		const chooserHtml = await chooserPage.text();
 		expect(chooserPage.status).toBe(200);
 		expect(chooserHtml).toContain('Choose the archive root');
@@ -110,7 +110,7 @@ describe('production import root selection flow', () => {
 		}
 		expect(session.state).toBe('ready_to_create');
 		expect(session.detectedInventory.worldRoots).toEqual(['world']);
-		const reviewPage = await fetch(`${baseUrl}/imports/${id}`, { headers: { Cookie: `session=${cookie}`, Origin: baseUrl } });
+		const reviewPage = await fetch(`${baseUrl}/imports/${id}`, { headers: { Cookie: `session=${cookie}`, Origin: baseUrl, Accept: 'text/html' } });
 		expect(await reviewPage.text()).toContain('Review before creating');
 	}, 30000);
 });
