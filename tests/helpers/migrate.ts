@@ -34,7 +34,9 @@ export function applyTestMigrations(db: Database): void {
 		expires_at TEXT NOT NULL, verify_operation_id TEXT UNIQUE, create_operation_id TEXT UNIQUE,
 		apply_operation_id TEXT UNIQUE, reviewed_target_json TEXT,
 		auto_apply_after_create INTEGER NOT NULL DEFAULT 0, start_choice TEXT, reservation_id TEXT,
-		recovery_metadata_json TEXT, state TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+		recovery_metadata_json TEXT, root_detection_json TEXT, selected_layout_json TEXT,
+		verification_error_json TEXT, revision INTEGER NOT NULL DEFAULT 0,
+		state TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 	)`);
 	db.run(`CREATE TABLE IF NOT EXISTS import_tokens (
 		token_hash TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES import_sessions(id) ON DELETE CASCADE,
@@ -61,4 +63,6 @@ export function applyTestMigrations(db: Database): void {
 		journal_json TEXT NOT NULL DEFAULT '{}', previous_tree_path TEXT, staged_tree_path TEXT, updated_at TEXT NOT NULL
 	)`);
 	db.run("CREATE UNIQUE INDEX IF NOT EXISTS import_one_active_reservation_idx ON import_reservations(state) WHERE state = 'active'");
+	db.run("INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (4, datetime('now'))");
+	db.run("INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (5, datetime('now'))");
 }

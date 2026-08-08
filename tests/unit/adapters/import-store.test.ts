@@ -7,7 +7,7 @@ import {
 	createImportSession, getImportSession, listImportSessions, deleteImportSession, updateImportOffset, finalizeImportSession,
 	setImportInventory, updateImportSessionReview, attachImportSession, cancelImportSession,
 	reserveImport, releaseImportReservation, getActiveImportReservation,
-	classifyImportSessionsOnStartup, cleanupExpiredImportSessions
+	classifyImportSessionsOnStartup, cleanupExpiredImportSessions, setImportDetection, selectImportRoot
 } from '../../../src/lib/server/adapters/persistence/import-store';
 
 let db: Database;
@@ -72,6 +72,34 @@ describe('import store', () => {
 		releaseImportReservation(db, 'res-1');
 		releaseImportReservation(db, 'res-1');
 		expect(getActiveImportReservation(db)).toBeNull();
+	});
+
+	it('persists detection and fences root selection to one verification generation', () => {
+		createImportSession(db, { ...input, expectedDigest: 'a'.repeat(64) });
+		updateImportOffset(db, 'imp-1', 0, 5);
+		const finalized = finalizeImportSession(db, 'imp-1', 'verify-1');
+		const detected = setImportDetection(db, 'imp-1', { status: 'selection_required', candidates: [{ rootPath: 'server', layout: { kind: 'worlds', rootPath: 'server', worldsPath: 'server/worlds' } }] }, null, { revision: finalized.revision, digest: finalized.expectedDigest, verifyOperationId: 'verify-1' });
+		expect(detected.state).toBe('root_selection_required');
+		const candidateId = (detected.rootDetection?.candidates as Array<{ id: string }>)[0].id;
+		const selected = selectImportRoot(db, 'imp-1', candidateId, detected.revision, 'a'.repeat(64), 'verify-2');
+		expect(selected.state).toBe('verifying');
+		expect(selectImportRoot(db, 'imp-1', candidateId, selected.revision, 'a'.repeat(64), 'verify-3').verifyOperationId).toBe('verify-2');
+		expect(() => selectImportRoot(db, 'imp-1', 'other', detected.revision, 'a'.repeat(64), 'verify-4')).toThrow();
+		expect((db.query("SELECT COUNT(*) AS count FROM operations WHERE kind = 'IMPORT_VERIFY'").get() as any).count).toBe(2);
+	});
+
+	it('requeues a stale running verification once and preserves selection state', () => {
+		createImportSession(db, { ...input, expectedDigest: 'b'.repeat(64) });
+		updateImportOffset(db, 'imp-1', 0, 5);
+		finalizeImportSession(db, 'imp-1', 'verify-1');
+		db.run("UPDATE operations SET status = 'running' WHERE id = 'verify-1'");
+		classifyImportSessionsOnStartup(db);
+		const recovered = getImportSession(db, 'imp-1')!;
+		expect(recovered.state).toBe('verifying');
+		expect(recovered.verifyOperationId).not.toBe('verify-1');
+		expect((db.query("SELECT COUNT(*) AS count FROM operations WHERE kind = 'IMPORT_VERIFY'").get() as any).count).toBe(2);
+		classifyImportSessionsOnStartup(db);
+		expect((db.query("SELECT COUNT(*) AS count FROM operations WHERE kind = 'IMPORT_VERIFY'").get() as any).count).toBe(2);
 	});
 
 	it('supports idempotent cancellation before apply and rejects it after apply begins', () => {

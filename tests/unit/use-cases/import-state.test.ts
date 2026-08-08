@@ -3,7 +3,7 @@ import { transitionImportSession, canTransitionImportSession, type ImportSession
 
 const session: ImportSession = {
 	id: 'imp-1', ownerId: 1, actorId: null, targetShardId: null, sourceMode: 'same_host',
-	stagingPath: '/tmp/import', detectedInventory: null, expectedSize: null, expectedDigest: null,
+	stagingPath: '/tmp/import', detectedInventory: null, rootDetection: null, selectedLayout: null, verificationError: null, revision: 0, expectedSize: null, expectedDigest: null,
 	receivedOffset: 0, expiry: '2099-01-01T00:00:00.000Z', expiresAt: '2099-01-01T00:00:00.000Z', verifyOperationId: null,
 	createOperationId: null, applyOperationId: null, reviewedTargetValues: null,
 	autoApplyAfterCreate: false, startChoice: null, reservationId: null, recoveryMetadata: null,
@@ -15,6 +15,13 @@ describe('import session state', () => {
 		expect(canTransitionImportSession('ready_to_create', 'creating_target')).toBe(true);
 		expect(canTransitionImportSession('ready_to_create', 'applying')).toBe(false);
 		expect(transitionImportSession(session, 'creating_target').state).toBe('creating_target');
+	});
+
+	it('allows root selection recovery but not bypassing verification', () => {
+		expect(canTransitionImportSession('verifying', 'root_selection_required')).toBe(true);
+		expect(canTransitionImportSession('root_selection_required', 'verifying')).toBe(true);
+		expect(canTransitionImportSession('root_selection_required', 'cancelled')).toBe(true);
+		expect(canTransitionImportSession('root_selection_required', 'ready_to_create')).toBe(false);
 	});
 
 	it('allows ready_to_attach before apply operation exists', () => {

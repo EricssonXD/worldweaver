@@ -2,7 +2,7 @@ import type { Database } from 'bun:sqlite';
 import type { Catalog } from '$lib/server/contracts/catalog';
 import type { OperationRecord } from '$lib/server/core/operation';
 import { completeOperation, updateOperationStage } from '$lib/server/adapters/persistence/operation-store';
-import { getImportSessionByVerifyOperation, getImportReservation, setImportInventory } from '$lib/server/adapters/persistence/import-store';
+import { getImportSessionByVerifyOperation, getImportReservation, setImportDetection, setImportFailure, setImportInventory, type ImportVerificationFence } from '$lib/server/adapters/persistence/import-store';
 import { inspectImport } from '$lib/server/use-cases/imports/inspect';
 import { WorldweaverError } from '$lib/server/core/errors';
 import { relative, resolve } from 'node:path';
@@ -35,10 +35,11 @@ export function createVerifyImportHandler(root: string, catalog?: Catalog) {
 	return async (db: Database, operation: OperationRecord): Promise<void> => {
 		const session = getImportSessionByVerifyOperation(db, operation.id);
 		if (!session || session.state !== 'verifying' || !isPrivateStaging(root, session.stagingPath) || !session.expectedDigest || session.expectedSize === null) {
-			if (session?.state === 'verifying') setImportFailure(db, session.id);
+			if (session?.state === 'verifying') setImportFailure(db, session.id, { code: 'IMPORT_ARCHIVE_INVALID', message: 'Import verification failed' }, { revision: session.revision, digest: session.expectedDigest, verifyOperationId: operation.id });
 			completeOperation(db, operation.id, 'failed', 'Import verification failed', 'IMPORT_ARCHIVE_INVALID');
 			return;
 		}
+		const fence: ImportVerificationFence = { revision: session.revision, digest: session.expectedDigest, verifyOperationId: operation.id };
 		try {
 			const stagedStat = lstatSync(session.stagingPath);
 			if (!stagedStat.isFile() || stagedStat.isSymbolicLink()) throw new WorldweaverError('IMPORT_STAGING_FAILED', 'Staged import archive is unavailable');
@@ -52,18 +53,25 @@ export function createVerifyImportHandler(root: string, catalog?: Catalog) {
 				metadata: {},
 				catalog
 			});
-			setImportInventory(db, session.id, inspection.inventory as unknown as Record<string, unknown>);
+			const detection = inspection.preflight.status === 'selection_required'
+				? { status: inspection.preflight.status, method: 'manual', digest: session.expectedDigest, candidates: inspection.preflight.candidates }
+				: { status: 'ready', method: 'automatic', digest: session.expectedDigest, candidates: [] };
+			const detected = setImportDetection(db, session.id, detection, inspection.preflight.status === 'ready' ? inspection.preflight.layout : null, fence);
+			if (inspection.preflight.status === 'selection_required') {
+				completeOperation(db, operation.id, 'succeeded', 'Import root selection is required');
+				return;
+			}
+			setImportInventory(db, session.id, inspection.inventory as unknown as Record<string, unknown>, {
+				revision: detected.revision, digest: session.expectedDigest, verifyOperationId: operation.id
+			});
 			completeOperation(db, operation.id, 'succeeded', 'Import archive verified');
 		} catch (err) {
 			const failure = safeFailure(err);
-			try { setImportFailure(db, session.id); } catch { /* keep the operation terminal */ }
+			try { setImportFailure(db, session.id, failure, fence); } catch { /* keep the operation terminal */ }
 			completeOperation(db, operation.id, 'failed', failure.message, failure.code);
 		}
 	};
 }
 
-function setImportFailure(db: Database, sessionId: string): void {
-	db.run("UPDATE import_sessions SET state = 'preflight_failed', updated_at = ? WHERE id = ? AND state = 'verifying'", [new Date().toISOString(), sessionId]);
-}
 
 export const createImportVerifyHandler = createVerifyImportHandler;

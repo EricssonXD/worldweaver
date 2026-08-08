@@ -11,6 +11,7 @@ import { WorldweaverError } from '$lib/server/core/errors';
 import { createOperation } from './operation-store';
 import { rmSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
+import { createHash } from 'node:crypto';
 
 type ImportRow = Record<string, unknown> & {
 	id: string; owner_id: number; actor_id: string | null; target_shard_id: string | null;
@@ -19,7 +20,8 @@ type ImportRow = Record<string, unknown> & {
 	expires_at: string; verify_operation_id: string | null; create_operation_id: string | null;
 	apply_operation_id: string | null; reviewed_target_json: string | null;
 	auto_apply_after_create: number; start_choice: ImportStartChoice | null; reservation_id: string | null;
-	recovery_metadata_json: string | null; state: ImportSessionState; created_at: string; updated_at: string;
+	recovery_metadata_json: string | null; root_detection_json: string | null; selected_layout_json: string | null;
+	verification_error_json: string | null; revision: number; state: ImportSessionState; created_at: string; updated_at: string;
 };
 
 function json(value: string | null): Record<string, unknown> | null {
@@ -33,6 +35,8 @@ function toSession(row: ImportRow | null): ImportSession | null {
 	return {
 		id: row.id, ownerId: row.owner_id, sourceStopped: metadata?.sourceStopped === true, actorId: row.actor_id, targetShardId: row.target_shard_id,
 		sourceMode: row.source_mode, stagingPath: row.staging_path, detectedInventory: json(row.detected_inventory_json),
+		rootDetection: json(row.root_detection_json), selectedLayout: json(row.selected_layout_json),
+		verificationError: json(row.verification_error_json), revision: Number.isSafeInteger(row.revision) ? row.revision : 0,
 		expectedSize: row.expected_size, expectedDigest: row.expected_digest, receivedOffset: row.received_offset,
 		expiry: row.expires_at, expiresAt: row.expires_at, verifyOperationId: row.verify_operation_id, createOperationId: row.create_operation_id, applyOperationId: row.apply_operation_id,
 		reviewedTargetValues: json(row.reviewed_target_json), autoApplyAfterCreate: row.auto_apply_after_create === 1,
@@ -84,7 +88,8 @@ export function transitionImportSessionInStore(db: Database, id: string, to: Imp
 		throw new WorldweaverError('IMPORT_STATE_INVALID', `Cannot transition import from ${current.state} to ${to}`);
 	}
 	const now = new Date().toISOString();
-	db.run('UPDATE import_sessions SET state = ?, updated_at = ? WHERE id = ? AND state = ?', [to, now, id, current.state]);
+	const result = db.run('UPDATE import_sessions SET state = ?, revision = revision + 1, updated_at = ? WHERE id = ? AND state = ? AND revision = ?', [to, now, id, current.state, current.revision]);
+	if (result.changes !== 1) throw new WorldweaverError('IMPORT_STATE_INVALID', 'Import changed while the transition was being applied');
 	return getImportSession(db, id)!;
 }
 
@@ -138,7 +143,7 @@ export function finalizeImportSession(db: Database, id: string, verifyOperationI
 		if (row.state === 'verifying') { db.run('COMMIT'); return row; }
 		if (!['transferring', 'paused'].includes(row.state)) throw new WorldweaverError('IMPORT_STATE_INVALID', 'Import cannot be finalized');
 		if (row.expectedSize === null || row.receivedOffset !== row.expectedSize) throw new WorldweaverError('VALIDATION_FAILED', 'Import size is incomplete');
-		const updated = db.run("UPDATE import_sessions SET expected_digest = COALESCE(?, expected_digest), received_offset = expected_size, state = 'verifying', verify_operation_id = ?, updated_at = ? WHERE id = ? AND state IN ('transferring', 'paused') AND received_offset = expected_size", [digest ?? null, verifyOperationId, now, id]);
+		const updated = db.run("UPDATE import_sessions SET expected_digest = COALESCE(?, expected_digest), received_offset = expected_size, state = 'verifying', verify_operation_id = ?, detected_inventory_json = NULL, root_detection_json = NULL, selected_layout_json = NULL, verification_error_json = NULL, revision = revision + 1, updated_at = ? WHERE id = ? AND state IN ('transferring', 'paused') AND received_offset = expected_size", [digest ?? null, verifyOperationId, now, id]);
 		if (updated.changes !== 1) throw new WorldweaverError('IMPORT_STATE_INVALID', 'Import changed while it was being finalized');
 		createOperation(db, verifyOperationId, 'IMPORT_VERIFY', null, null, null);
 		db.run('COMMIT');
@@ -230,14 +235,95 @@ export function attachImportSession(
 	return getImportSession(db, id)!;
 }
 
-export function setImportInventory(db: Database, id: string, inventory: Record<string, unknown>): ImportSession {
+export interface ImportVerificationFence {
+	revision: number;
+	digest: string | null;
+	verifyOperationId: string | null;
+}
+
+function fenceWhere(fence?: ImportVerificationFence): { sql: string; values: unknown[] } {
+	if (!fence) return { sql: '', values: [] };
+	return { sql: ' AND revision = ? AND expected_digest IS ? AND verify_operation_id IS ?', values: [fence.revision, fence.digest, fence.verifyOperationId] };
+}
+
+function candidateId(digest: string | null, candidate: Record<string, unknown>): string {
+	return createHash('sha256').update(`${digest ?? ''}\\0${JSON.stringify(candidate)}`).digest('hex').slice(0, 32);
+}
+
+/** Persist bounded discovery evidence, fencing the verification generation. */
+export function setImportDetection(
+	db: Database, id: string, detection: Record<string, unknown>, selectedLayout: Record<string, unknown> | null,
+	fence?: ImportVerificationFence
+): ImportSession {
+	const row = getImportSession(db, id);
+	if (!row) throw new WorldweaverError('IMPORT_NOT_FOUND', 'Import session not found');
+	const bounded = { ...detection };
+	if (Array.isArray(bounded.candidates)) {
+		bounded.candidates = bounded.candidates.map((candidate) => ({ ...(candidate as Record<string, unknown>), id: (candidate as Record<string, unknown>).id ?? candidateId(row.expectedDigest, candidate as Record<string, unknown>) }));
+	}
+	const selectedId = selectedLayout ? String(bounded.selectedId ?? candidateId(row.expectedDigest, selectedLayout)) : null;
+	if (selectedLayout) bounded.selectedId = selectedId;
+	const where = fenceWhere(fence);
+	const now = new Date().toISOString();
+	const nextState = selectedLayout ? 'verifying' : 'root_selection_required';
+	const result = db.run(`UPDATE import_sessions SET root_detection_json = ?, selected_layout_json = ?, state = ?, revision = revision + 1, updated_at = ? WHERE id = ? AND state = 'verifying'${where.sql}`,
+		[JSON.stringify(bounded), selectedLayout ? JSON.stringify({ ...selectedLayout, candidateId: selectedId, digest: row.expectedDigest }) : null, nextState, now, id, ...where.values] as never);
+	if (result.changes !== 1) {
+		const current = getImportSession(db, id);
+		if (current && current.rootDetection && JSON.stringify(current.rootDetection) === JSON.stringify(bounded)) return current;
+		throw new WorldweaverError('IMPORT_STATE_INVALID', 'Verification generation is stale');
+	}
+	return getImportSession(db, id)!;
+}
+
+/** Publish inventory only for the exact verification generation that produced it. */
+export function setImportInventory(db: Database, id: string, inventory: Record<string, unknown>, fence?: ImportVerificationFence): ImportSession {
 	const row = getImportSession(db, id);
 	if (!row) throw new WorldweaverError('IMPORT_NOT_FOUND', 'Import session not found');
 	if (row.state === 'ready_to_create') return row;
 	if (row.state !== 'verifying') throw new WorldweaverError('IMPORT_STATE_INVALID', 'Import is not being verified');
+	const where = fenceWhere(fence);
 	const now = new Date().toISOString();
-	db.run("UPDATE import_sessions SET detected_inventory_json = ?, state = 'ready_to_create', updated_at = ? WHERE id = ? AND state = 'verifying'",
-		[JSON.stringify(inventory), now, id]);
+	const result = db.run(`UPDATE import_sessions SET detected_inventory_json = ?, state = 'ready_to_create', verification_error_json = NULL, revision = revision + 1, updated_at = ? WHERE id = ? AND state = 'verifying'${where.sql}`,
+		[JSON.stringify(inventory), now, id, ...where.values] as never);
+	if (result.changes !== 1) return getImportSession(db, id)!;
+	return getImportSession(db, id)!;
+}
+
+/** Publish a safe failure only for the exact verification generation that produced it. */
+export function setImportFailure(db: Database, id: string, failure: Record<string, unknown> = {}, fence?: ImportVerificationFence): ImportSession {
+	const row = getImportSession(db, id);
+	if (!row) throw new WorldweaverError('IMPORT_NOT_FOUND', 'Import session not found');
+	if (row.state === 'preflight_failed') return row;
+	if (row.state !== 'verifying') throw new WorldweaverError('IMPORT_STATE_INVALID', 'Import is not being verified');
+	const where = fenceWhere(fence);
+	const now = new Date().toISOString();
+	db.run(`UPDATE import_sessions SET state = 'preflight_failed', verification_error_json = ?, revision = revision + 1, updated_at = ? WHERE id = ? AND state = 'verifying'${where.sql}`,
+		[JSON.stringify(failure), now, id, ...where.values] as never);
+	return getImportSession(db, id)!;
+}
+
+/** Select a server-known candidate and create exactly one new verification operation. */
+export function selectImportRoot(
+	db: Database, id: string, candidate: string, expectedRevision: number, stagedDigest: string, verifyOperationId = crypto.randomUUID()
+): ImportSession {
+	const row = getImportSession(db, id);
+	if (!row) throw new WorldweaverError('IMPORT_NOT_FOUND', 'Import session not found');
+	if (row.state === 'verifying' && row.selectedLayout?.candidateId === candidate && row.selectedLayout?.digest === stagedDigest) return row;
+	if (row.state !== 'root_selection_required') throw new WorldweaverError('IMPORT_STATE_INVALID', 'Import root selection is not required');
+	if (row.revision !== expectedRevision || row.expectedDigest !== stagedDigest) throw new WorldweaverError('IMPORT_STATE_INVALID', 'Import selection is stale');
+	const detection = row.rootDetection;
+	const candidates = Array.isArray(detection?.candidates) ? detection.candidates as Array<Record<string, unknown>> : [];
+	const selected = candidates.find((item) => item.id === candidate || item.rootPath === candidate || item.worldsPath === candidate);
+	if (!selected || !selected.layout || typeof selected.layout !== 'object') throw new WorldweaverError('IMPORT_STATE_INVALID', 'Import root candidate is invalid');
+	const now = new Date().toISOString();
+	db.run('BEGIN TRANSACTION');
+	try {
+		const updated = db.run("UPDATE import_sessions SET state = 'verifying', selected_layout_json = ?, detected_inventory_json = NULL, verification_error_json = NULL, verify_operation_id = ?, revision = revision + 1, updated_at = ? WHERE id = ? AND state = 'root_selection_required' AND revision = ? AND expected_digest = ? AND verify_operation_id IS ?", [JSON.stringify({ ...(selected.layout as Record<string, unknown>), candidateId: selected.id ?? candidate, digest: stagedDigest }), verifyOperationId, now, id, expectedRevision, stagedDigest, row.verifyOperationId]);
+		if (updated.changes !== 1) throw new WorldweaverError('IMPORT_STATE_INVALID', 'Import selection is stale');
+		createOperation(db, verifyOperationId, 'IMPORT_VERIFY', null, null, null);
+		db.run('COMMIT');
+	} catch (err) { try { db.run('ROLLBACK'); } catch { /* transaction closed */ } throw err; }
 	return getImportSession(db, id)!;
 }
 
@@ -250,14 +336,26 @@ export function deleteImportSession(db: Database, id: string, ownerId: number): 
 	db.run('DELETE FROM import_sessions WHERE id = ? AND owner_id = ?', [id, ownerId]);
 }
 
-export function cancelImportSession(db: Database, id: string): ImportSession {
+export function cancelImportSession(db: Database, id: string, expectedRevision?: number, verifyOperationId?: string | null): ImportSession {
 	const row = getImportSession(db, id);
 	if (!row) throw new WorldweaverError('IMPORT_NOT_FOUND', 'Import session not found');
 	if (row.state === 'cancelled') return row;
 	if (row.state === 'applying' || row.state === 'rolling_back' || row.state === 'apply_interrupted' || row.state === 'rollback_interrupted') {
 		throw new WorldweaverError('IMPORT_STATE_INVALID', 'Import cannot be cancelled after apply begins');
 	}
-	return transitionImportSessionInStore(db, id, 'cancelled');
+	const now = new Date().toISOString();
+	const revision = expectedRevision ?? row.revision;
+	const op = verifyOperationId === undefined ? row.verifyOperationId : verifyOperationId;
+	const result = db.run("UPDATE import_sessions SET state = 'cancelled', revision = revision + 1, updated_at = ? WHERE id = ? AND state NOT IN ('applying', 'rolling_back', 'apply_interrupted', 'rollback_interrupted', 'succeeded', 'failed', 'expired') AND revision = ? AND verify_operation_id IS ?", [now, id, revision, op]);
+	if (result.changes !== 1) throw new WorldweaverError('IMPORT_STATE_INVALID', 'Import changed while cancellation was being applied');
+	return getImportSession(db, id)!;
+}
+
+/** Expire one session only if the caller still owns its revision and generation. */
+export function expireImportSession(db: Database, id: string, expectedRevision: number, verifyOperationId?: string | null): ImportSession | null {
+	const now = new Date().toISOString();
+	const result = db.run("UPDATE import_sessions SET state = 'expired', revision = revision + 1, updated_at = ? WHERE id = ? AND state NOT IN ('succeeded', 'applied_unverified', 'failed', 'cancelled', 'expired') AND revision = ? AND verify_operation_id IS ?", [now, id, expectedRevision, verifyOperationId ?? null]);
+	return result.changes === 1 ? getImportSession(db, id) : null;
 }
 
 export interface ImportTokenRecord {
@@ -331,15 +429,36 @@ export function saveImportRecovery(db: Database, sessionId: string, journal: Rec
 export function classifyImportSessionsOnStartup(db: Database): void {
 	const now = new Date().toISOString();
 	// Keep recovery paths and target leases; only classify work that was active at crash.
-	db.run("UPDATE import_sessions SET state = 'transfer_interrupted', updated_at = ? WHERE state IN ('transferring', 'paused')", [now]);
-	db.run("UPDATE import_sessions SET state = 'apply_interrupted', updated_at = ? WHERE state = 'applying'", [now]);
-	db.run("UPDATE import_sessions SET state = 'rollback_interrupted', updated_at = ? WHERE state = 'rolling_back'", [now]);
-	db.run("UPDATE import_sessions SET state = 'expired', updated_at = ? WHERE expires_at <= ? AND state IN ('queued', 'transferring', 'paused', 'transfer_interrupted')", [now, now]);
+	db.run("UPDATE import_sessions SET state = 'transfer_interrupted', revision = revision + 1, updated_at = ? WHERE state IN ('transferring', 'paused')", [now]);
+	db.run("UPDATE import_sessions SET state = 'apply_interrupted', revision = revision + 1, updated_at = ? WHERE state = 'applying'", [now]);
+	db.run("UPDATE import_sessions SET state = 'rollback_interrupted', revision = revision + 1, updated_at = ? WHERE state = 'rolling_back'", [now]);
+
+	// A queued/running verification operation is already the single recovery lease.
+	// Interrupted/missing generations get one replacement; a malformed identity is
+	// terminal rather than an endless restart loop.
+	const verifying = db.query("SELECT id, revision, expected_size, expected_digest, staging_path, verify_operation_id FROM import_sessions WHERE state = 'verifying'").all() as Array<{ id: string; revision: number; expected_size: number | null; expected_digest: string | null; staging_path: string; verify_operation_id: string | null }>;
+	for (const row of verifying) {
+		const operation = row.verify_operation_id ? db.query('SELECT status FROM operations WHERE id = ?').get(row.verify_operation_id) as { status: string } | null : null;
+		if (operation?.status === 'queued') continue;
+		if (operation?.status === 'running') {
+			db.run("UPDATE operations SET status = 'interrupted', stage = 'interrupted', message = 'Worldweaver restarted', finished_at = ? WHERE id = ? AND status = 'running'", [now, row.verify_operation_id]);
+		}
+		const completeIdentity = Boolean(row.staging_path) && Number.isSafeInteger(row.expected_size) && (row.expected_size ?? -1) >= 0 && /^[0-9a-f]{64}$/.test(row.expected_digest ?? '');
+		if (!completeIdentity) {
+			db.run("UPDATE import_sessions SET state = 'preflight_failed', verification_error_json = ?, revision = revision + 1, updated_at = ? WHERE id = ? AND state = 'verifying' AND revision = ?", [JSON.stringify({ code: 'IMPORT_STAGING_FAILED', message: 'Import verification could not be resumed safely' }), now, row.id, row.revision]);
+			continue;
+		}
+		const nextOperation = crypto.randomUUID();
+		const result = db.run("UPDATE import_sessions SET verify_operation_id = ?, revision = revision + 1, updated_at = ? WHERE id = ? AND state = 'verifying' AND revision = ?", [nextOperation, now, row.id, row.revision]);
+		if (result.changes === 1) createOperation(db, nextOperation, 'IMPORT_VERIFY', null, null, null);
+	}
+	// Selection-required sessions retain all detection metadata until expiry/cancel.
+	db.run("UPDATE import_sessions SET state = 'expired', revision = revision + 1, updated_at = ? WHERE expires_at <= ? AND state IN ('queued', 'transferring', 'paused', 'transfer_interrupted', 'verifying', 'root_selection_required')", [now, now]);
 }
 
 /** Remove only expired transfer staging; retained recovery trees are never inferred or deleted here. */
 export function cleanupExpiredImportSessions(db: Database, root: string, limit = 25): number {
-	const rows = db.query("SELECT id, staging_path, reservation_id FROM import_sessions WHERE state = 'expired' ORDER BY updated_at ASC LIMIT ?").all(limit) as Array<{ id: string; staging_path: string; reservation_id: string | null }>;
+	const rows = db.query("SELECT id, staging_path, reservation_id, revision FROM import_sessions WHERE state = 'expired' ORDER BY updated_at ASC LIMIT ?").all(limit) as Array<{ id: string; staging_path: string; reservation_id: string | null; revision: number }>;
 	let removed = 0;
 	const base = resolve(root, 'tmp', 'imports');
 	for (const row of rows) {
@@ -347,10 +466,15 @@ export function cleanupExpiredImportSessions(db: Database, root: string, limit =
 		const rel = relative(base, staging);
 		const parts = rel.split('/');
 		if (parts.length !== 2 || parts[0] !== row.id || parts[1] !== 'archive.tar.zst') continue;
-		try { rmSync(dirname(staging), { recursive: true, force: true }); } catch { continue; }
-		if (row.reservation_id) releaseImportReservation(db, row.reservation_id);
-		db.run('DELETE FROM import_sessions WHERE id = ? AND state = \'expired\'', [row.id]);
-		removed++;
+		db.run('BEGIN TRANSACTION');
+		try {
+			const current = db.query("SELECT revision, staging_path, reservation_id FROM import_sessions WHERE id = ? AND state = 'expired'").get(row.id) as { revision: number; staging_path: string; reservation_id: string | null } | null;
+			if (!current || current.revision !== row.revision || resolve(current.staging_path) !== staging) { db.run('ROLLBACK'); continue; }
+			try { rmSync(dirname(staging), { recursive: true, force: true }); } catch { db.run('ROLLBACK'); continue; }
+			if (current.reservation_id) db.run("UPDATE import_reservations SET state = 'released', released_at = ? WHERE id = ? AND state = 'active'", [new Date().toISOString(), current.reservation_id]);
+			const deleted = db.run("DELETE FROM import_sessions WHERE id = ? AND state = 'expired' AND revision = ?", [row.id, row.revision]);
+			if (deleted.changes === 1) { db.run('COMMIT'); removed++; } else db.run('ROLLBACK');
+		} catch (err) { try { db.run('ROLLBACK'); } catch { /* transaction closed */ } throw err; }
 	}
 	return removed;
 }

@@ -210,4 +210,19 @@ function runEmbeddedMigrations(db: Database, root: string): void {
 			throw err;
 		}
 	}
+
+	if (!applied.has(5)) {
+		db.run('BEGIN TRANSACTION');
+	try {
+		db.run('ALTER TABLE import_sessions ADD COLUMN root_detection_json TEXT');
+		db.run('ALTER TABLE import_sessions ADD COLUMN selected_layout_json TEXT');
+		db.run('ALTER TABLE import_sessions ADD COLUMN verification_error_json TEXT');
+		db.run('ALTER TABLE import_sessions ADD COLUMN revision INTEGER NOT NULL DEFAULT 0');
+		db.run('INSERT INTO schema_migrations (version, applied_at) VALUES (5, ?)', [new Date().toISOString()]);
+		db.run('COMMIT');
+	} catch (err) {
+		db.run('ROLLBACK');
+		throw err;
+	}
+	}
 }
