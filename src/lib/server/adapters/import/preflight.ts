@@ -3,7 +3,7 @@ import { open, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { runProcess } from '$lib/server/adapters/runtime/process-runner';
 import { WorldweaverError } from '$lib/server/core/errors';
-import { validateImportArchive, type ImportArchiveEntry } from '$lib/server/use-cases/imports/contract';
+import { normalizeImportArchivePath, validateImportArchive, type ImportArchiveEntry } from '$lib/server/use-cases/imports/contract';
 
 export const IMPORT_PREFLIGHT_LIMITS = {
 	maxFiles: 10_000,
@@ -258,6 +258,29 @@ const MAX_IMPORT_CANDIDATE_DEPTH = 32;
 type LegacyLayout = { kind: 'worlds'; rootPath: string; worldsPath: string; mode: 'direct' | 'named'; source: 'container' | 'root' };
 export type ImportArchiveLayout = { kind: 'data'; rootPath: 'data' } | LegacyLayout;
 
+/** Validate persisted layout data before it can reach archive or host joins. */
+export function validateImportLayout(value: unknown): ImportArchiveLayout {
+	if (!value || typeof value !== 'object') invalid('Import archive layout is invalid');
+	const input = value as Record<string, unknown>;
+	if (input.kind === 'data') {
+		if (input.rootPath !== 'data') invalid('Import archive layout is invalid');
+		return { kind: 'data', rootPath: 'data' };
+	}
+	if (input.kind !== 'worlds' || (input.mode !== 'direct' && input.mode !== 'named') || (input.source !== 'container' && input.source !== 'root')) {
+		invalid('Import archive layout is invalid');
+	}
+	if (typeof input.rootPath !== 'string' || typeof input.worldsPath !== 'string') invalid('Import archive layout is invalid');
+	const rootPath = input.rootPath;
+	const worldsPath = input.worldsPath;
+	if (rootPath.length > MAX_IMPORT_CANDIDATE_DEPTH * 1024 || worldsPath.length > MAX_IMPORT_CANDIDATE_DEPTH * 1024) invalid('Import archive layout is invalid');
+	if (rootPath) normalizeImportArchivePath(rootPath);
+	if (worldsPath) normalizeImportArchivePath(worldsPath);
+	else if (input.source !== 'root' || rootPath) invalid('Import archive layout is invalid');
+	if (input.source === 'container' && worldsPath !== (rootPath ? `${rootPath}/worlds` : 'worlds')) invalid('Import archive layout is invalid');
+	if (input.source === 'root' && worldsPath !== rootPath) invalid('Import archive layout is invalid');
+	return { kind: 'worlds', rootPath, worldsPath, mode: input.mode, source: input.source };
+}
+
 export interface ImportRootCandidate {
 	rootPath: string;
 	worldsPath: string;
@@ -424,11 +447,30 @@ function checkDisk(root: string, required: number, reservation?: number): void {
 	}
 }
 
+function selectedLayoutHasWorldData(entries: ImportPreflightEntry[], layout: ImportArchiveLayout): boolean {
+	if (layout.kind === 'data') return entries.some((entry) => entry.path === 'data' && entry.kind === 'directory');
+	const prefix = layout.source === 'root' ? layout.rootPath : layout.worldsPath;
+	const descendants = entries.filter((entry) => prefix ? isBelow(entry.path, prefix) && entry.path !== prefix : true)
+		.map((entry) => prefix ? entry.path.slice(`${prefix}/`.length) : entry.path);
+	if (layout.mode === 'direct') return descendants.some((path) => !path.includes('/') && LEGACY_DIRECT_MARKERS.has(path));
+	return descendants.some((path) => LEGACY_WORLD_ROOTS.has(path.split('/')[0]));
+}
+
+function normalizeSelectedEntries(entries: ImportPreflightEntry[], value: unknown): { layout: ImportArchiveLayout; entries: ImportPreflightEntry[] } {
+	const layout = validateImportLayout(value);
+	if (!selectedLayoutHasWorldData(entries, layout)) invalid('Selected import root is not present in the archive');
+	const normalized = normalizeImportEntries(entries, layout);
+	validateImportArchive(normalized);
+	return { layout, entries: normalized };
+}
+
 export interface PreflightInput {
 	archivePath: string;
 	diskRoot?: string;
 	reservedBytes?: number;
 	limits?: Partial<typeof IMPORT_PREFLIGHT_LIMITS>;
+	/** Exact server-persisted layout; when set, root discovery is bypassed. */
+	selectedLayout?: ImportArchiveLayout | Record<string, unknown>;
 }
 
 /**
@@ -468,6 +510,13 @@ export async function preflightImportArchive(input: PreflightInput): Promise<Imp
 		const requiredBytes = archiveSize + parsed.expandedBytes + limits.rollbackMarginBytes;
 		checkDisk(input.diskRoot ?? rawPath, requiredBytes, input.reservedBytes);
 		const canonical = parsed.entries.some((entry) => entry.path === 'data' && entry.kind === 'directory');
+		if (input.selectedLayout !== undefined) {
+			const candidates = discoverCandidates(parsed.entries);
+			if (canonical && candidates.length) throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Archive mixes canonical data/ and legacy world roots');
+			const selected = normalizeSelectedEntries(parsed.entries, input.selectedLayout);
+			if (canonical !== (selected.layout.kind === 'data')) throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Selected import layout does not match the archive');
+			return { ok: true, status: 'ready', layout: selected.layout, entries: selected.entries, fileCount: selected.entries.filter((entry) => entry.kind === 'file').length, expandedBytes: parsed.expandedBytes, compressedBytes: archiveSize, requiredBytes };
+		}
 		const candidates = discoverCandidates(parsed.entries);
 		if (canonical && candidates.length) throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Archive mixes canonical data/ and legacy world roots');
 		if (canonical) {
@@ -559,7 +608,7 @@ export async function extractImportArchive(
 	layoutOrTimeout: ImportArchiveLayout | number = IMPORT_PREFLIGHT_LIMITS.maxDurationMs,
 	timeoutArg = IMPORT_PREFLIGHT_LIMITS.maxDurationMs
 ): Promise<void> {
-	const layout = typeof layoutOrTimeout === 'number' ? undefined : layoutOrTimeout;
+	const layout = typeof layoutOrTimeout === 'number' ? undefined : validateImportLayout(layoutOrTimeout);
 	const timeoutMs = typeof layoutOrTimeout === 'number' ? layoutOrTimeout : timeoutArg;
 	mkdirSync(destination, { recursive: true, mode: 0o700 });
 	const format = await detectArchiveFormat(archivePath);

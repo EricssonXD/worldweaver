@@ -148,6 +148,39 @@ it('keeps markerless archives with no safe world candidate as hard failures', as
 	}
 });
 
+it('extracts the explicitly selected root from an ambiguous archive', async () => {
+	const root = mkdtempSync(join(tmpdir(), 'worldweaver-import-selected-'));
+	try {
+		for (const name of ['one', 'two']) {
+			mkdirSync(join(root, name, 'worlds'), { recursive: true });
+			writeFileSync(join(root, name, 'worlds', 'level.dat'), name);
+		}
+		const archive = join(root, 'selected.zip');
+		execFileSync('zip', ['-qr', archive, 'one', 'two'], { cwd: root });
+		const layout = { kind: 'worlds' as const, rootPath: 'two', worldsPath: 'two/worlds', mode: 'direct' as const, source: 'container' as const };
+		const result = await preflightImportArchive({ archivePath: archive, diskRoot: root, selectedLayout: layout });
+		expect(result.status).toBe('ready');
+		const destination = join(root, 'out');
+		await extractImportArchive(archive, destination, layout);
+		expect(readFileSync(join(destination, 'data', 'world', 'level.dat'), 'utf8')).toBe('two');
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+it('rejects archive-relative layout fields that are unsafe', async () => {
+	const root = mkdtempSync(join(tmpdir(), 'worldweaver-import-layout-invalid-'));
+	try {
+		mkdirSync(join(root, 'worlds'), { recursive: true });
+		writeFileSync(join(root, 'worlds', 'level.dat'), 'world');
+		const archive = join(root, 'invalid-layout.zip');
+		execFileSync('zip', ['-qr', archive, 'worlds'], { cwd: root });
+		await expect(preflightImportArchive({ archivePath: archive, diskRoot: root, selectedLayout: { kind: 'worlds', rootPath: '../outside', worldsPath: '../outside/worlds', mode: 'direct', source: 'container' } })).rejects.toThrow();
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
 it('rejects canonical and legacy roots mixed in one archive', async () => {
 	const root = mkdtempSync(join(tmpdir(), 'worldweaver-import-mixed-'));
 	try {

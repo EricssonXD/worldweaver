@@ -7,7 +7,7 @@ import { getImportSessionByApplyOperation, getImportReservation, saveImportRecov
 import { completeOperation, updateOperationStage } from '$lib/server/adapters/persistence/operation-store';
 import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
 import { readManifest } from '$lib/server/adapters/filesystem/manifest-repo';
-import { extractImportArchive, preflightImportArchive } from '$lib/server/adapters/import/preflight';
+import { extractImportArchive, preflightImportArchive, validateImportLayout, type ImportArchiveLayout } from '$lib/server/adapters/import/preflight';
 import { hashFile } from '$lib/server/adapters/backup/archive';
 import { probePublishedPort, type HostTcpConnect } from '$lib/server/adapters/runtime/readiness';
 import { WorldweaverError } from '$lib/server/core/errors';
@@ -75,7 +75,7 @@ export function createImportShardHandler(root: string, runtime: ContainerRuntime
 	return async (db: Database, operation: OperationRecord): Promise<void> => {
 		const session = getImportSessionByApplyOperation(db, operation.id);
 		const mutationLocks = options.locks ?? options.mutationLocks ?? createMutationLockStore(db);
-		if (!session || session.state !== 'applying' || !session.targetShardId || !session.startChoice || !session.expectedDigest || session.expectedSize === null || !session.detectedInventory || !isPrivateStaging(root, session.stagingPath)) {
+		if (!session || session.state !== 'applying' || !session.targetShardId || !session.startChoice || !session.expectedDigest || session.expectedSize === null || !session.detectedInventory || !session.selectedLayout || !isPrivateStaging(root, session.stagingPath)) {
 			completeOperation(db, operation.id, 'failed', 'Import could not be applied', 'IMPORT_APPLY_FAILED');
 			if (session?.state === 'applying') {
 				markFailed(db, session.id);
@@ -100,6 +100,9 @@ export function createImportShardHandler(root: string, runtime: ContainerRuntime
 		let currentData = '';
 		let manifestForRecovery: ShardManifestV1 | null = null;
 		try {
+			const persistedLayout = session.selectedLayout as Record<string, unknown>;
+			const selectedLayout = validateImportLayout(persistedLayout) as ImportArchiveLayout;
+			if (persistedLayout.digest !== session.expectedDigest) throw new WorldweaverError('IMPORT_CHECKSUM_MISMATCH', 'Selected import layout does not match the staged archive');
 			const staged = lstatSync(session.stagingPath);
 			if (!staged.isFile() || staged.isSymbolicLink()) throw new WorldweaverError('IMPORT_STAGING_FAILED', 'Staged import archive is unavailable');
 			if (staged.size !== session.expectedSize || !/^[0-9a-f]{64}$/.test(session.expectedDigest) || await hashFile(session.stagingPath) !== session.expectedDigest) {
@@ -107,7 +110,8 @@ export function createImportShardHandler(root: string, runtime: ContainerRuntime
 			}
 
 			updateOperationStage(db, operation.id, 'preflight', 'Verifying import archive');
-			await preflightImportArchive({ archivePath: session.stagingPath, diskRoot: root, reservedBytes: session.reservationId ? getImportReservation(db, session.reservationId)?.reserved_bytes : undefined });
+			const preflight = await preflightImportArchive({ archivePath: session.stagingPath, diskRoot: root, reservedBytes: session.reservationId ? getImportReservation(db, session.reservationId)?.reserved_bytes : undefined, selectedLayout });
+			if (preflight.status !== 'ready') throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Selected import layout could not be verified');
 
 			if (!operation.shardType || !operation.shardSlug || !operation.shardId) throw new WorldweaverError('IMPORT_APPLY_FAILED', 'Import target is unavailable');
 			const shardRoot = join(root, 'shards', operation.shardType, operation.shardSlug);
@@ -127,7 +131,7 @@ export function createImportShardHandler(root: string, runtime: ContainerRuntime
 			const restoredRoot = join(opTmp, 'restored-data');
 			mkdirSync(restoredRoot, { recursive: true, mode: 0o700 });
 			updateOperationStage(db, operation.id, 'extract', 'Extracting import data');
-			await extractImportArchive(session.stagingPath, restoredRoot);
+			await extractImportArchive(session.stagingPath, restoredRoot, selectedLayout);
 			const restoredData = join(restoredRoot, 'data');
 			if (!existsSync(restoredData)) throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Import archive has no data directory');
 			walkSafe(restoredRoot);

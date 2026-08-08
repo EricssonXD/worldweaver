@@ -46,7 +46,7 @@ function setupSession(archive: string, size: number, digest: string, state = 'ap
 	applyTestMigrations(db); createOwner(db, 'admin', 'hash');
 	createImportSession(db, { id: 'session-1', ownerId: 1, sourceMode: 'same_host', stagingPath: archive, expectedSize: size, expectedDigest: digest, expiresAt: '2099-01-01T00:00:00.000Z', reservationId: 'res-1' });
 	db.run("INSERT INTO import_reservations (id, session_id, reserved_bytes, state, created_at) VALUES ('res-1', 'session-1', 1024 * 1024 * 1024, 'active', ?)", [new Date().toISOString()]);
-	db.run(`UPDATE import_sessions SET target_shard_id = ?, apply_operation_id = 'apply-1', detected_inventory_json = '{}', start_choice = 'stopped', state = ? WHERE id = 'session-1'`, [shardId, state]);
+	db.run(`UPDATE import_sessions SET target_shard_id = ?, apply_operation_id = 'apply-1', detected_inventory_json = '{}', selected_layout_json = ?, start_choice = 'stopped', state = ? WHERE id = 'session-1'`, [shardId, JSON.stringify({ kind: 'data', rootPath: 'data', digest }), state]);
 	createOperation(db, 'apply-1', 'IMPORT_APPLY', shardId, 'minecraft', 'imported');
 	db.run('INSERT INTO mutation_leases (target_shard_id, session_id, owner_id, acquired_at) VALUES (?, ?, 1, ?)', [shardId, 'session-1', new Date().toISOString()]);
 }

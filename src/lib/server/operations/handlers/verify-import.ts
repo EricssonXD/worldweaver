@@ -7,6 +7,7 @@ import { inspectImport } from '$lib/server/use-cases/imports/inspect';
 import { WorldweaverError } from '$lib/server/core/errors';
 import { relative, resolve } from 'node:path';
 import { lstatSync } from 'node:fs';
+import type { ImportArchiveLayout } from '$lib/server/adapters/import/preflight';
 
 function safeFailure(err: unknown): { code: string; message: string } {
 	if (err instanceof WorldweaverError) {
@@ -44,6 +45,7 @@ export function createVerifyImportHandler(root: string, catalog?: Catalog) {
 			const stagedStat = lstatSync(session.stagingPath);
 			if (!stagedStat.isFile() || stagedStat.isSymbolicLink()) throw new WorldweaverError('IMPORT_STAGING_FAILED', 'Staged import archive is unavailable');
 			updateOperationStage(db, operation.id, 'preflight', 'Verifying import archive');
+			const persistedLayout = session.selectedLayout as (ImportArchiveLayout & Record<string, unknown>) | null;
 			const inspection = await inspectImport({
 				archivePath: session.stagingPath,
 				expectedSize: session.expectedSize,
@@ -51,12 +53,13 @@ export function createVerifyImportHandler(root: string, catalog?: Catalog) {
 				diskRoot: root,
 				reservedBytes: session.reservationId ? getImportReservation(db, session.reservationId)?.reserved_bytes : undefined,
 				metadata: {},
-				catalog
+				catalog,
+				selectedLayout: persistedLayout ?? undefined
 			});
 			const detection = inspection.preflight.status === 'selection_required'
 				? { status: inspection.preflight.status, method: 'manual', digest: session.expectedDigest, candidates: inspection.preflight.candidates }
-				: { status: 'ready', method: 'automatic', digest: session.expectedDigest, candidates: [] };
-			const detected = setImportDetection(db, session.id, detection, inspection.preflight.status === 'ready' ? inspection.preflight.layout : null, fence);
+				: { status: 'ready', method: persistedLayout ? 'selected' : 'automatic', digest: session.expectedDigest, candidates: [], ...(persistedLayout?.candidateId ? { selectedId: persistedLayout.candidateId } : {}) };
+			const detected = setImportDetection(db, session.id, detection, inspection.preflight.status === 'ready' ? (persistedLayout ?? inspection.preflight.layout) : null, fence);
 			if (inspection.preflight.status === 'selection_required') {
 				completeOperation(db, operation.id, 'succeeded', 'Import root selection is required');
 				return;

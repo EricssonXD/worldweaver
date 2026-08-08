@@ -2,9 +2,9 @@ import { stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import type { Catalog } from '$lib/server/contracts/catalog';
 import { WorldweaverError } from '$lib/server/core/errors';
-import { inspectImportInventory, type ImportSourceMetadata, type ImportSourceInventory } from './contract';
+import { IMPORT_ARCHIVE_SCHEMA_VERSION, inspectImportInventory, type ImportSourceMetadata, type ImportSourceInventory } from './contract';
 import { validateImportCompatibility, type ImportCompatibilityResult } from './compatibility';
-import { preflightImportArchive, type ImportPreflightResult, IMPORT_PREFLIGHT_LIMITS } from '$lib/server/adapters/import/preflight';
+import { preflightImportArchive, type ImportPreflightResult, type ImportArchiveLayout, IMPORT_PREFLIGHT_LIMITS, validateImportLayout } from '$lib/server/adapters/import/preflight';
 
 export interface InspectImportInput {
 	archivePath: string;
@@ -17,6 +17,8 @@ export interface InspectImportInput {
 	target?: unknown;
 	catalog?: Catalog;
 	limits?: Partial<typeof IMPORT_PREFLIGHT_LIMITS>;
+	/** Exact persisted archive-relative layout for re-verification. */
+	selectedLayout?: ImportArchiveLayout | Record<string, unknown>;
 }
 
 export interface ImportInspection {
@@ -47,13 +49,34 @@ export async function inspectImport(input: InspectImportInput): Promise<ImportIn
 		if (!/^[0-9a-f]{64}$/.test(input.expectedDigest)) throw new WorldweaverError('IMPORT_CHECKSUM_MISMATCH', 'Import archive checksum is invalid');
 		if (await digestFile(input.archivePath) !== input.expectedDigest) throw new WorldweaverError('IMPORT_CHECKSUM_MISMATCH', 'Import archive checksum does not match');
 	}
+	let selectedLayout: ImportArchiveLayout | undefined;
+	if (input.selectedLayout !== undefined) {
+		selectedLayout = validateImportLayout(input.selectedLayout);
+		const persistedDigest = (input.selectedLayout as Record<string, unknown>).digest;
+		if (persistedDigest !== undefined && persistedDigest !== input.expectedDigest) {
+			throw new WorldweaverError('IMPORT_CHECKSUM_MISMATCH', 'Selected import layout does not match the staged archive');
+		}
+	}
 	const preflight = await preflightImportArchive({
 		archivePath: input.archivePath,
 		diskRoot: input.diskRoot,
 		reservedBytes: input.reservedBytes,
-		limits: input.limits
+		limits: input.limits,
+		selectedLayout
 	});
-	const inventory = inspectImportInventory(preflight.entries, input.metadata);
+	const inventory: ImportSourceInventory = preflight.status === 'selection_required'
+		? {
+			schemaVersion: IMPORT_ARCHIVE_SCHEMA_VERSION,
+			bounded: true,
+			entriesScanned: 0,
+			totalBytes: 0,
+			worldRoots: [],
+			optionalPaths: [],
+			dimensions: { overworld: false, nether: false, theEnd: false },
+			suggestions: {},
+			warnings: ['Choose an archive root before inspecting world data.']
+		}
+		: inspectImportInventory(preflight.entries, input.metadata);
 	const compatibility = input.target === undefined
 		? undefined
 		: await validateImportCompatibility({ target: input.target, catalog: input.catalog });

@@ -27,6 +27,7 @@ describe('import archive contract', () => {
 	});
 
 	it('rejects missing data root, traversal, absolute, and malformed paths', () => {
+		expect(() => inspectImportInventory([])).toThrow(WorldweaverError);
 		for (const entries of [
 			['world/level.dat'],
 			['data'],
