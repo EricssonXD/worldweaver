@@ -495,15 +495,20 @@ function isCanonicalDataRoot(entries: ImportPreflightEntry[]): boolean {
 	});
 }
 
-function checkDisk(root: string, required: number, reservation?: number): void {
+function checkDisk(root: string, required: number, reservation?: number, phase = 'preflight'): void {
 	if (reservation !== undefined && (!Number.isSafeInteger(reservation) || reservation < required)) {
 		throw new WorldweaverError('IMPORT_RESERVATION_CONFLICT', 'Import disk reservation is insufficient');
 	}
 	try {
 		const fs = statfsSync(root);
-		if (fs.bavail * fs.bsize < required) throw new WorldweaverError('IMPORT_DISK_SPACE', 'Insufficient disk space for import');
+		const available = fs.bavail * fs.bsize;
+		if (available < required) {
+			console.warn('[import] disk-space-check-failed', { phase, availableBytes: available, requiredBytes: required, reservedBytes: reservation ?? null });
+			throw new WorldweaverError('IMPORT_DISK_SPACE', 'Insufficient disk space for import');
+		}
 	} catch (err) {
 		if (err instanceof WorldweaverError) throw err;
+		console.warn('[import] disk-space-check-unavailable', { phase, requiredBytes: required, reservedBytes: reservation ?? null });
 		throw new WorldweaverError('IMPORT_DISK_SPACE', 'Unable to verify import disk space');
 	}
 }
@@ -549,7 +554,14 @@ export async function preflightImportArchive(input: PreflightInput): Promise<Imp
 	const rawPath = `${input.archivePath}.preflight.${process.pid}.${Date.now()}.tar`;
 	try {
 		const format = await detectArchiveFormat(input.archivePath);
-		checkDisk(input.diskRoot ?? input.archivePath, archiveSize + Math.min(limits.maxExpandedBytes, archiveSize * limits.maxCompressionRatio) + limits.rollbackMarginBytes, input.reservedBytes);
+		if (format !== 'zip') {
+			checkDisk(
+				input.diskRoot ?? input.archivePath,
+				archiveSize + Math.min(limits.maxExpandedBytes, archiveSize * limits.maxCompressionRatio) + limits.rollbackMarginBytes,
+				input.reservedBytes,
+				'decompression-ceiling'
+			);
+		}
 		let parsed: { entries: ImportPreflightEntry[]; expandedBytes: number };
 		if (format === 'zip') {
 			parsed = await parseZip(input.archivePath, limits, deadline);
@@ -571,7 +583,7 @@ export async function preflightImportArchive(input: PreflightInput): Promise<Imp
 		}
 		if (Date.now() > deadline || parsed.expandedBytes > archiveSize * limits.maxCompressionRatio) invalid();
 		const requiredBytes = archiveSize + parsed.expandedBytes + limits.rollbackMarginBytes;
-		checkDisk(input.diskRoot ?? rawPath, requiredBytes, input.reservedBytes);
+		checkDisk(input.diskRoot ?? rawPath, requiredBytes, input.reservedBytes, 'verified-expanded-size');
 		const canonical = isCanonicalDataRoot(parsed.entries);
 		if (input.selectedLayout !== undefined) {
 			const candidates = discoverCandidates(parsed.entries);

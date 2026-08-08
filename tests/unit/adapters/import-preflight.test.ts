@@ -218,6 +218,25 @@ it('requires selection when multiple launcher roots are the only markers', async
 	}
 });
 
+it('uses verified ZIP expansion instead of the worst-case ratio for disk checks', async () => {
+	const root = mkdtempSync(join(tmpdir(), 'worldweaver-import-zip-space-'));
+	try {
+		mkdirSync(join(root, 'data', 'world'), { recursive: true });
+		writeFileSync(join(root, 'data', 'world', 'level.dat'), 'world');
+		const archive = join(root, 'space.zip');
+		execFileSync('zip', ['-qr', archive, 'data'], { cwd: root });
+		const result = await preflightImportArchive({
+			archivePath: archive,
+			diskRoot: root,
+			limits: { maxCompressionRatio: 1_000_000_000_000, maxExpandedBytes: 1_000_000_000_000_000 }
+		});
+		expect(result.ok).toBe(true);
+		if (result.ok) expect(result.requiredBytes).toBeLessThan(100 * 1024 ** 2);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
 it('bounds ZIP output even when central-directory sizes are forged', async () => {
 	const root = mkdtempSync(join(tmpdir(), 'worldweaver-import-zip-quota-'));
 	try {
