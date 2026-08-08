@@ -528,7 +528,7 @@ export async function preflightImportArchive(input: PreflightInput): Promise<Imp
 		const launchers = candidates.filter((candidate) => candidate.evidence.includes('launcher'));
 		const selected = properties.length === 1 ? properties[0] : properties.length === 0 && launchers.length === 1 ? launchers[0] : undefined;
 		if (!selected) {
-			if (!candidates.length) throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Import archive contains no supported world root');
+			if (!candidates.length) throw new WorldweaverError('IMPORT_ROOT_NOT_FOUND', 'Import archive contains no supported world root');
 			return { ok: false, status: 'selection_required', candidates, entries: [], fileCount: 0, expandedBytes: parsed.expandedBytes, compressedBytes: archiveSize, requiredBytes };
 		}
 		const entries = normalizeImportEntries(parsed.entries, selected.layout);

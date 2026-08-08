@@ -29,6 +29,7 @@ function safeFailure(error: unknown): { code: string; message: string } {
 		const messages: Record<string, string> = {
 			IMPORT_CHECKSUM_MISMATCH: 'Import archive verification failed',
 			IMPORT_ARCHIVE_INVALID: 'Import archive failed preflight',
+			IMPORT_ROOT_NOT_FOUND: 'No supported world folder was found',
 			IMPORT_ARCHIVE_PATH_FORBIDDEN: 'Import archive contains forbidden content',
 			IMPORT_DISK_SPACE: 'Insufficient disk space for import',
 			IMPORT_RESERVATION_CONFLICT: 'Import disk reservation is insufficient',

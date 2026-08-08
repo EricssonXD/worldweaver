@@ -142,7 +142,7 @@ it('keeps markerless archives with no safe world candidate as hard failures', as
 		writeFileSync(join(root, 'README.txt'), 'not a world');
 		const archive = join(root, 'empty.zip');
 		execFileSync('zip', ['-q', archive, 'README.txt'], { cwd: root });
-		await expect(preflightImportArchive({ archivePath: archive, diskRoot: root })).rejects.toThrow('no supported world root');
+		await expect(preflightImportArchive({ archivePath: archive, diskRoot: root })).rejects.toMatchObject({ code: 'IMPORT_ROOT_NOT_FOUND' });
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}

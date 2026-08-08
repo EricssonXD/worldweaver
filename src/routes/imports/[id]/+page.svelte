@@ -5,7 +5,24 @@
 	import { onMount } from 'svelte';
 
 	let { data } = $props();
-	let sessionOverride = $state<typeof data.session | null>(null);
+	type Session = typeof data.session;
+	type ImportInventory = {
+		entriesScanned?: number;
+		totalBytes?: number;
+		worldRoots?: string[];
+		optionalPaths?: string[];
+		warnings?: string[];
+		suggestions?: Record<string, { value?: unknown }>;
+	};
+	type RootCandidate = {
+		id: string;
+		rootPath?: string;
+		worldsPath?: string;
+		evidence?: string[];
+		worldRoots?: string[];
+	};
+
+	let sessionOverride = $state<Session | null>(null);
 	let session = $derived(sessionOverride ?? data.session);
 	let errorMessage = $state<string | null>(null);
 	let busy = $state(false);
@@ -13,13 +30,68 @@
 	let confirmInclude = $state(false);
 	let startChoice = $state<'start' | 'stopped'>('stopped');
 	let target = $state<Record<string, unknown>>({});
+	let selectedCandidateId = $state<string | null>(null);
 	let initialized = false;
-	type ImportInventory = { entriesScanned?: number; totalBytes?: number; worldRoots?: string[]; optionalPaths?: string[]; warnings?: string[]; suggestions?: Record<string, { value?: unknown }> };
+
 	function inventory(): ImportInventory { return (session.detectedInventory ?? {}) as ImportInventory; }
+	function candidates(): RootCandidate[] {
+		const detection = session.rootDetection as { candidates?: unknown[] } | null | undefined;
+		if (!Array.isArray(detection?.candidates)) return [];
+		return detection.candidates.filter((candidate): candidate is RootCandidate =>
+			typeof candidate === 'object' && candidate !== null && typeof (candidate as RootCandidate).id === 'string'
+		);
+	}
 	function suggestion(key: string): unknown { return inventory().suggestions?.[key]?.value; }
 	function slugify(value: unknown): string {
 		return String(value ?? 'imported-world').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'imported-world';
 	}
+	function candidateLabel(candidate: RootCandidate): string {
+		const root = candidate.rootPath || '.';
+		return candidate.worldsPath && candidate.worldsPath !== root ? `${root} · ${candidate.worldsPath}` : root;
+	}
+	function evidenceLabel(candidate: RootCandidate): string {
+		if (candidate.evidence?.includes('server.properties')) return 'server.properties marker';
+		if (candidate.evidence?.includes('launcher')) return 'launcher marker';
+		return 'world data markers';
+	}
+	function includePaths(): string[] {
+		return [...new Set([...(inventory().worldRoots ?? []), ...(inventory().optionalPaths ?? []).map((path) => path.replace(/^data\//, ''))])].sort();
+	}
+	function isTerminal(): boolean {
+		return ['succeeded', 'applied_unverified', 'failed', 'cancelled', 'expired', 'manual_recovery_required'].includes(session.state);
+	}
+	function canCancel(): boolean {
+		return !['applying', 'rolling_back', 'apply_interrupted', 'rollback_interrupted', 'succeeded', 'applied_unverified', 'manual_recovery_required'].includes(session.state);
+	}
+	function isPollable(): boolean {
+		return ['queued', 'transferring', 'paused', 'verifying', 'ready_to_create', 'creating_target', 'target_create_failed', 'ready_to_attach', 'applying'].includes(session.state);
+	}
+	function verificationError(): { code?: string; message?: string } {
+		return (session.verificationError ?? {}) as { code?: string; message?: string };
+	}
+	function stateMessage(): string {
+		switch (session.state) {
+			case 'queued': return 'Preparing the private staging area.';
+			case 'transferring': return 'Receiving the archive.';
+			case 'paused': return 'The transfer is paused.';
+			case 'verifying': return 'Checking the archive and locating its world data.';
+			case 'creating_target': return 'Creating the target shard before applying the import.';
+			case 'ready_to_attach': return 'The target shard is ready for the import.';
+			case 'applying': return 'Applying the selected archive data to the target shard.';
+			case 'target_create_failed': return 'Target creation failed. Review the target values and try again.';
+			case 'transfer_interrupted': return 'The transfer was interrupted. Return to imports to resume or choose another archive.';
+			case 'apply_interrupted': return 'The import was interrupted while applying. Recovery is required before trying again.';
+			case 'rollback_interrupted': return 'Rollback was interrupted. Do not retry until recovery is complete.';
+			case 'manual_recovery_required': return 'Manual recovery is required before this shard can be used again.';
+			case 'succeeded': return 'The import completed and the server is ready.';
+			case 'applied_unverified': return 'The import was applied while the server remains stopped.';
+			case 'failed': return 'The import could not be completed.';
+			case 'cancelled': return 'This import was cancelled.';
+			case 'expired': return 'This import session expired.';
+			default: return 'Import status updated.';
+		}
+	}
+
 	$effect(() => {
 		if (initialized) return;
 		target = {
@@ -36,29 +108,43 @@
 		initialized = true;
 	});
 
+	$effect(() => {
+		const ids = candidates().map((candidate) => candidate.id);
+		if (selectedCandidateId && !ids.includes(selectedCandidateId)) selectedCandidateId = null;
+	});
+
+	async function refresh(): Promise<void> {
+		const response = await fetch(`/imports/${encodeURIComponent(session.id)}`);
+		if (response.ok) sessionOverride = (await response.json() as { session: Session }).session;
+	}
+
 	onMount(() => {
 		const timer = setInterval(async () => {
-			if (['succeeded', 'applied_unverified', 'failed', 'cancelled', 'manual_recovery_required'].includes(session.state)) return;
-			try {
-				const response = await fetch(`/imports/${encodeURIComponent(session.id)}`);
-				if (response.ok) sessionOverride = (await response.json() as { session: typeof data.session }).session;
-			} catch { /* keep the current state during a transient refresh failure */ }
+			if (!isPollable()) return;
+			try { await refresh(); } catch { /* keep the current state during a transient refresh failure */ }
 		}, 1500);
 		return () => clearInterval(timer);
 	});
 
-	function includePaths(): string[] {
-		return [...new Set([...(inventory().worldRoots ?? []), ...(inventory().optionalPaths ?? []).map((path) => path.replace(/^data\//, ''))])].sort();
-	}
 	async function post(body: Record<string, unknown>): Promise<void> {
-		busy = true; errorMessage = null;
+		busy = true;
+		errorMessage = null;
 		try {
 			const response = await fetch(`/imports/${encodeURIComponent(session.id)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-			const result = await response.json() as { session?: typeof session; message?: string };
+			const result = await response.json() as { session?: Session; message?: string };
 			if (!response.ok || !result.session) throw new Error(result.message ?? 'Import action failed');
 			sessionOverride = result.session;
-		} catch (error) { errorMessage = error instanceof Error ? error.message : 'Import action failed'; }
-		finally { busy = false; }
+		} catch (error) {
+			errorMessage = error instanceof Error ? error.message : 'Import action failed';
+			try { await refresh(); } catch { /* preserve the actionable error */ }
+		} finally { busy = false; }
+	}
+	async function selectRoot(): Promise<void> {
+		if (!selectedCandidateId) {
+			errorMessage = 'Choose one archive root before continuing.';
+			return;
+		}
+		await post({ action: 'select_root', candidateId: selectedCandidateId, expectedRevision: session.revision, stagedDigest: session.expectedDigest });
 	}
 	async function review(): Promise<void> {
 		await post({ action: 'review', reviewedTarget: target });
@@ -72,6 +158,13 @@
 		await post({ action: 'cancel' });
 		if (!errorMessage) await goto('/imports');
 	}
+	async function chooseAnotherArchive(): Promise<void> {
+		if (canCancel()) {
+			await post({ action: 'cancel' });
+			if (errorMessage) return;
+		}
+		await goto('/imports');
+	}
 </script>
 
 <svelte:head><title>Import review · Worldweaver</title></svelte:head>
@@ -79,13 +172,43 @@
 <main class="mx-auto max-w-4xl p-6">
 	<header class="mb-6 flex items-start justify-between gap-4">
 		<div><p class="text-sm font-medium text-muted-foreground">Worldweaver / import review</p><h1 class="mt-2 text-3xl font-bold tracking-tight">Review before creating</h1><p class="mt-2 text-muted-foreground">Detected values are suggestions only. Nothing is created until the final confirmation.</p></div>
-		<Button variant="outline" onclick={cancel} disabled={busy || ['applying', 'succeeded', 'applied_unverified'].includes(session.state)}>Cancel</Button>
+		<Button variant="outline" onclick={cancel} disabled={busy || !canCancel()}>Cancel</Button>
 	</header>
 
 	<p class="mb-4 rounded-md border bg-muted/30 p-3 text-sm" role="status" aria-live="polite"><strong>{session.state.replaceAll('_', ' ')}</strong>{session.receivedOffset && session.expectedSize ? ` · ${session.receivedOffset} / ${session.expectedSize} bytes` : ''}</p>
 	{#if errorMessage}<p class="mb-4 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive" role="alert">{errorMessage}</p>{/if}
 
-	{#if session.detectedInventory}
+	{#if session.state === 'root_selection_required'}
+		<Card.Root>
+			<Card.Header><Card.Title id="root-selection-title">Choose the archive root</Card.Title><Card.Description>More than one safe world folder was found. Choose the folder to import; no files are executed.</Card.Description></Card.Header>
+			<Card.Content class="grid gap-5">
+				<fieldset aria-describedby="root-selection-help" class="grid gap-3">
+					<legend class="sr-only">Available archive roots</legend>
+					<p id="root-selection-help" class="text-sm text-muted-foreground">The choices are archive-relative paths. Runtime files, scripts, secrets, mods, logs, and JARs stay excluded.</p>
+					{#each candidates() as candidate (candidate.id)}
+						<label class="flex cursor-pointer items-start gap-3 rounded-md border p-4 transition-colors hover:bg-muted/40 has-[:checked]:border-primary has-[:checked]:bg-muted/30">
+							<input class="mt-1" type="radio" name="import-root" value={candidate.id} bind:group={selectedCandidateId} aria-label={`Import ${candidateLabel(candidate)}`} />
+							<span class="grid gap-1"><span class="font-medium">{candidateLabel(candidate)}</span><span class="text-sm text-muted-foreground">{evidenceLabel(candidate)}{candidate.worldRoots?.length ? ` · ${candidate.worldRoots.join(', ')}` : ''}</span></span>
+						</label>
+					{/each}
+					{#if candidates().length === 0}<p class="text-sm text-muted-foreground">No selectable archive roots remain. Choose another archive.</p>{/if}
+				</fieldset>
+				<div class="flex flex-wrap gap-2">
+					<Button onclick={selectRoot} disabled={busy || !selectedCandidateId || candidates().length === 0}>Use this root</Button>
+					<Button variant="outline" onclick={chooseAnotherArchive} disabled={busy}>Choose another archive</Button>
+				</div>
+			</Card.Content>
+		</Card.Root>
+	{:else if session.state === 'preflight_failed'}
+		<Card.Root>
+			<Card.Header><Card.Title>Archive could not be verified</Card.Title><Card.Description>The staged archive was not changed or applied.</Card.Description></Card.Header>
+			<Card.Content class="grid gap-5">
+				<p class="text-sm" role="alert">{verificationError().message ?? 'Import archive failed preflight.'}</p>
+				{#if verificationError().code === 'IMPORT_ROOT_NOT_FOUND'}<p class="text-sm text-muted-foreground">No safe world root was found. Select a supported archive and try again.</p>{/if}
+				<div class="flex flex-wrap gap-2"><Button onclick={chooseAnotherArchive} disabled={busy}>Choose another archive</Button>{#if canCancel()}<Button variant="outline" onclick={cancel} disabled={busy}>Cancel import</Button>{/if}</div>
+			</Card.Content>
+		</Card.Root>
+	{:else if session.detectedInventory}
 		<section class="grid gap-4 lg:grid-cols-[1fr_1.2fr]" aria-label="Import details">
 			<Card.Root>
 				<Card.Header><Card.Title>Source inventory</Card.Title><Card.Description>Every detected value remains unverified until you review it.</Card.Description></Card.Header>
@@ -124,7 +247,11 @@
 				</Card.Content>
 			</Card.Root>
 		{/if}
+	{:else if session.state === 'verifying'}
+		<Card.Root><Card.Content class="grid gap-2 py-10 text-center"><p class="font-medium">Verifying archive</p><p class="text-sm text-muted-foreground">{stateMessage()}</p></Card.Content></Card.Root>
+	{:else if ['transfer_interrupted', 'apply_interrupted', 'rollback_interrupted', 'manual_recovery_required', 'failed', 'cancelled', 'expired', 'succeeded', 'applied_unverified'].includes(session.state)}
+		<Card.Root><Card.Content class="grid gap-4 py-10 text-center"><p class="font-medium">{stateMessage()}</p><p class="text-sm text-muted-foreground">This page will not continue polling.</p>{#if ['transfer_interrupted', 'failed', 'cancelled', 'expired'].includes(session.state)}<Button variant="outline" onclick={chooseAnotherArchive}>Return to imports</Button>{/if}</Card.Content></Card.Root>
 	{:else}
-		<Card.Root><Card.Content class="py-10 text-center"><p class="text-muted-foreground">Waiting for archive verification…</p></Card.Content></Card.Root>
+		<Card.Root><Card.Content class="grid gap-2 py-10 text-center"><p class="font-medium">{stateMessage()}</p><p class="text-sm text-muted-foreground">This page will refresh while the import is in progress.</p></Card.Content></Card.Root>
 	{/if}
 </main>
