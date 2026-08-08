@@ -31,6 +31,8 @@
 	let startChoice = $state<'start' | 'stopped'>('stopped');
 	let target = $state<Record<string, unknown>>({});
 	let selectedCandidateId = $state<string | null>(null);
+	let selectionFieldset = $state<HTMLElement | null>(null);
+	let previousState: string | null = null;
 	let initialized = false;
 
 	function inventory(): ImportInventory { return (session.detectedInventory ?? {}) as ImportInventory; }
@@ -111,6 +113,10 @@
 	$effect(() => {
 		const ids = candidates().map((candidate) => candidate.id);
 		if (selectedCandidateId && !ids.includes(selectedCandidateId)) selectedCandidateId = null;
+		if (session.state === 'root_selection_required' && previousState !== 'root_selection_required') {
+			queueMicrotask(() => selectionFieldset?.focus());
+		}
+		previousState = session.state;
 	});
 
 	async function refresh(): Promise<void> {
@@ -165,6 +171,16 @@
 		}
 		await goto('/imports');
 	}
+	async function removeSession(): Promise<void> {
+		busy = true;
+		errorMessage = null;
+		try {
+			const response = await fetch(`/imports/${encodeURIComponent(session.id)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'delete' }) });
+			if (!response.ok) throw new Error(((await response.json()) as { message?: string }).message ?? 'Could not remove import session');
+			await goto('/imports');
+		} catch (error) { errorMessage = error instanceof Error ? error.message : 'Could not remove import session'; }
+		finally { busy = false; }
+	}
 </script>
 
 <svelte:head><title>Import review · Worldweaver</title></svelte:head>
@@ -182,7 +198,7 @@
 		<Card.Root>
 			<Card.Header><Card.Title id="root-selection-title">Choose the archive root</Card.Title><Card.Description>More than one safe world folder was found. Choose the folder to import; no files are executed.</Card.Description></Card.Header>
 			<Card.Content class="grid gap-5">
-				<fieldset aria-describedby="root-selection-help" class="grid gap-3">
+				<fieldset bind:this={selectionFieldset} tabindex="-1" aria-describedby="root-selection-help" class="grid gap-3">
 					<legend class="sr-only">Available archive roots</legend>
 					<p id="root-selection-help" class="text-sm text-muted-foreground">The choices are archive-relative paths. Runtime files, scripts, secrets, mods, logs, and JARs stay excluded.</p>
 					{#each candidates() as candidate (candidate.id)}
@@ -250,7 +266,7 @@
 	{:else if session.state === 'verifying'}
 		<Card.Root><Card.Content class="grid gap-2 py-10 text-center"><p class="font-medium">Verifying archive</p><p class="text-sm text-muted-foreground">{stateMessage()}</p></Card.Content></Card.Root>
 	{:else if ['transfer_interrupted', 'apply_interrupted', 'rollback_interrupted', 'manual_recovery_required', 'failed', 'cancelled', 'expired', 'succeeded', 'applied_unverified'].includes(session.state)}
-		<Card.Root><Card.Content class="grid gap-4 py-10 text-center"><p class="font-medium">{stateMessage()}</p><p class="text-sm text-muted-foreground">This page will not continue polling.</p>{#if ['transfer_interrupted', 'failed', 'cancelled', 'expired'].includes(session.state)}<Button variant="outline" onclick={chooseAnotherArchive}>Return to imports</Button>{/if}</Card.Content></Card.Root>
+		<Card.Root><Card.Content class="grid gap-4 py-10 text-center"><p class="font-medium">{stateMessage()}</p><p class="text-sm text-muted-foreground">This page will not continue polling.</p>{#if ['transfer_interrupted', 'failed', 'cancelled', 'expired'].includes(session.state)}<div class="flex flex-wrap justify-center gap-2"><Button variant="outline" onclick={chooseAnotherArchive}>Return to imports</Button>{#if ['failed', 'cancelled', 'expired'].includes(session.state)}<Button variant="ghost" onclick={removeSession} disabled={busy}>Remove session</Button>{/if}</div>{/if}</Card.Content></Card.Root>
 	{:else}
 		<Card.Root><Card.Content class="grid gap-2 py-10 text-center"><p class="font-medium">{stateMessage()}</p><p class="text-sm text-muted-foreground">This page will refresh while the import is in progress.</p></Card.Content></Card.Root>
 	{/if}
