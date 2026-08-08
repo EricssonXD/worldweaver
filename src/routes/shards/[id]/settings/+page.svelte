@@ -187,9 +187,13 @@
 							<Select.Root type="single" name="targetVersionId" items={updateVersions.map((version) => ({ value: version.versionId, label: `${version.versionNumber} · ${version.loader ?? 'auto'} · MC ${version.gameVersions?.[0] ?? '?'}` }))} bind:value={targetVersionId} required>
 								<Select.Trigger id="updateVersion" class="w-full" aria-label="Target version"><Select.Value placeholder="Select a version..." /></Select.Trigger>
 								<Select.Content>
-									{#each updateVersions as version}
-										<Select.Item value={version.versionId} label={`${version.versionNumber} · ${version.loader ?? 'auto'} · MC ${version.gameVersions?.[0] ?? '?'}`}>{version.versionNumber} · {version.loader ?? 'auto'} · MC {version.gameVersions?.[0] ?? '?'}</Select.Item>
-									{/each}
+									{#if updateVersions.length === 0}
+										<Select.Empty>No newer versions are available.</Select.Empty>
+									{:else}
+										{#each updateVersions as version}
+											<Select.Item value={version.versionId} label={`${version.versionNumber} · ${version.loader ?? 'auto'} · MC ${version.gameVersions?.[0] ?? '?'}`}>{version.versionNumber} · {version.loader ?? 'auto'} · MC {version.gameVersions?.[0] ?? '?'}</Select.Item>
+										{/each}
+									{/if}
 								</Select.Content>
 							</Select.Root>
 						</div>
