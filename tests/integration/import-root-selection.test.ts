@@ -100,7 +100,9 @@ describe('production import root selection flow', () => {
 		const candidate = session.rootDetection.candidates[0];
 		const selected = await fetch(`${baseUrl}/imports/${id}`, { method: 'POST', headers, body: JSON.stringify({ action: 'select_root', candidateId: candidate.id, expectedRevision: session.revision, stagedDigest: session.expectedDigest }) });
 		expect(selected.status).toBe(202);
-		expect((await selected.json()).session.state).toBe('verifying');
+		const selectedSession = (await selected.json()).session;
+		expect(selectedSession.state).toBe('verifying');
+		expect(selectedSession.selectedLayout.rootPath).toBe(candidate.rootPath);
 
 		for (let attempt = 0; attempt < 100; attempt++) {
 			const response = await detail();
@@ -109,6 +111,7 @@ describe('production import root selection flow', () => {
 			await Bun.sleep(150);
 		}
 		expect(session.state).toBe('ready_to_create');
+		expect(session.selectedLayout.rootPath).toBe(candidate.rootPath);
 		expect(session.detectedInventory.worldRoots).toEqual(['world']);
 		const reviewPage = await fetch(`${baseUrl}/imports/${id}`, { headers: { Cookie: `session=${cookie}`, Origin: baseUrl, Accept: 'text/html' } });
 		expect(await reviewPage.text()).toContain('Review before creating');

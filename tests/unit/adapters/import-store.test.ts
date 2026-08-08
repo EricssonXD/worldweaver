@@ -96,7 +96,9 @@ describe('import store', () => {
 		const detected = setImportDetection(db, 'imp-1', { status: 'ready', candidates: [] }, { kind: 'data', rootPath: 'data' }, { revision: finalized.revision, digest, verifyOperationId: 'verify-1' });
 		const stale = { revision: finalized.revision, digest, verifyOperationId: 'verify-1' };
 		expect(setImportInventory(db, 'imp-1', { stale: true }, stale).state).toBe('verifying');
+		expect(getImportSession(db, 'imp-1')?.detectedInventory).toBeNull();
 		expect(setImportFailure(db, 'imp-1', { code: 'stale' }, stale).state).toBe('verifying');
+		expect(getImportSession(db, 'imp-1')?.verificationError).toBeNull();
 		expect(expireImportSession(db, 'imp-1', finalized.revision, 'verify-1')).toBeNull();
 		expect(() => cancelImportSession(db, 'imp-1', finalized.revision, 'verify-1')).toThrow();
 		expect(detected.detectedInventory).toBeNull();
@@ -115,15 +117,34 @@ describe('import store', () => {
 	it('requeues a stale running verification once and preserves selection state', () => {
 		createImportSession(db, { ...input, expectedDigest: 'b'.repeat(64) });
 		updateImportOffset(db, 'imp-1', 0, 5);
-		finalizeImportSession(db, 'imp-1', 'verify-1');
-		db.run("UPDATE operations SET status = 'running' WHERE id = 'verify-1'");
+		const finalized = finalizeImportSession(db, 'imp-1', 'verify-1');
+		const detected = setImportDetection(db, 'imp-1', { status: 'selection_required', candidates: [{ layout: { kind: 'worlds', rootPath: 'server', worldsPath: 'server/worlds', mode: 'direct', source: 'container' } }] }, null, { revision: finalized.revision, digest: 'b'.repeat(64), verifyOperationId: 'verify-1' });
+		const candidateId = (detected.rootDetection?.candidates as Array<{ id: string }>)[0].id;
+		selectImportRoot(db, 'imp-1', candidateId, detected.revision, 'b'.repeat(64), 'verify-2');
+		db.run("UPDATE operations SET status = 'running' WHERE id = 'verify-2'");
 		classifyImportSessionsOnStartup(db);
 		const recovered = getImportSession(db, 'imp-1')!;
 		expect(recovered.state).toBe('verifying');
-		expect(recovered.verifyOperationId).not.toBe('verify-1');
-		expect((db.query("SELECT COUNT(*) AS count FROM operations WHERE kind = 'IMPORT_VERIFY'").get() as any).count).toBe(2);
+		expect(recovered.verifyOperationId).not.toBe('verify-2');
+		expect(recovered.rootDetection?.candidates).toBeTruthy();
+		expect(recovered.selectedLayout?.candidateId).toBe(candidateId);
+		expect((db.query("SELECT COUNT(*) AS count FROM operations WHERE kind = 'IMPORT_VERIFY'").get() as any).count).toBe(3);
 		classifyImportSessionsOnStartup(db);
-		expect((db.query("SELECT COUNT(*) AS count FROM operations WHERE kind = 'IMPORT_VERIFY'").get() as any).count).toBe(2);
+		expect((db.query("SELECT COUNT(*) AS count FROM operations WHERE kind = 'IMPORT_VERIFY'").get() as any).count).toBe(3);
+	});
+
+	it('expires post-verification states and protects manual recovery', () => {
+		createImportSession(db, { ...input, expiresAt: '2000-01-01T00:00:00.000Z' });
+		db.run("UPDATE import_sessions SET state = 'ready_to_attach' WHERE id = 'imp-1'");
+		classifyImportSessionsOnStartup(db);
+		expect(getImportSession(db, 'imp-1')?.state).toBe('expired');
+		createImportSession(db, { ...input, id: 'imp-2', expiresAt: '2000-01-01T00:00:00.000Z' });
+		db.run("UPDATE import_sessions SET state = 'preflight_failed' WHERE id = 'imp-2'");
+		createImportSession(db, { ...input, id: 'imp-3' });
+		db.run("UPDATE import_sessions SET state = 'manual_recovery_required' WHERE id = 'imp-3'");
+		classifyImportSessionsOnStartup(db);
+		expect(getImportSession(db, 'imp-2')?.state).toBe('expired');
+		expect(() => cancelImportSession(db, 'imp-3')).toThrow();
 	});
 
 	it('supports idempotent cancellation before apply and rejects it after apply begins', () => {

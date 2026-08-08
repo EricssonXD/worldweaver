@@ -14,7 +14,7 @@ import { selectFreePort } from '$lib/server/adapters/runtime/port-selection';
 import { updateOperationStage, completeOperation } from '$lib/server/adapters/persistence/operation-store';
 import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
 import { getSettings } from '$lib/server/adapters/persistence/settings-store';
-import { continueImportAfterCreate, getImportSessionByCreateOperation } from '$lib/server/adapters/persistence/import-store';
+import { continueImportAfterCreate, getImportSessionByCreateOperation, markImportTargetCreateFailed } from '$lib/server/adapters/persistence/import-store';
 import { join } from 'node:path';
 import { existsSync, mkdirSync } from 'node:fs';
 
@@ -49,6 +49,10 @@ export function createCreateShardHandler(
 			await executeCreate(db, op, root, registry, runtime);
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
+			const importSession = getImportSessionByCreateOperation(db, op.id);
+			if (importSession?.state === 'creating_target') {
+				try { markImportTargetCreateFailed(db, importSession.id); } catch { /* preserve the operation failure */ }
+			}
 			completeOperation(db, op.id, 'failed', message, 'INTERNAL_ERROR');
 		}
 	};

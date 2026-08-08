@@ -100,6 +100,7 @@ export function createImportShardHandler(root: string, runtime: ContainerRuntime
 		let previousDir = join(root, 'tmp', operation.id, 'previous-data');
 		let currentData = '';
 		let manifestForRecovery: ShardManifestV1 | null = null;
+		let targetWasRunning = false;
 		try {
 			const persistedLayout = session.selectedLayout as Record<string, unknown>;
 			const selectedLayout = validateImportLayout(persistedLayout) as ImportArchiveLayout;
@@ -121,8 +122,8 @@ export function createImportShardHandler(root: string, runtime: ContainerRuntime
 			manifestForRecovery = manifest;
 			currentData = join(shardRoot, 'data');
 			if (!targetDataIsEmpty(currentData)) throw new WorldweaverError('IMPORT_APPLY_FAILED', 'Import target data is not empty');
-			const wasRunning = (await runtime.inspect(manifest.runtime.containerName))?.state === 'running';
-			if (wasRunning) {
+			targetWasRunning = (await runtime.inspect(manifest.runtime.containerName))?.state === 'running';
+			if (targetWasRunning) {
 				updateOperationStage(db, operation.id, 'stop', 'Stopping server');
 				await runtime.stop(join(shardRoot, 'compose.yaml'), manifest.runtime.projectName, 30);
 			}
@@ -132,7 +133,7 @@ export function createImportShardHandler(root: string, runtime: ContainerRuntime
 			const restoredRoot = join(opTmp, 'restored-data');
 			mkdirSync(restoredRoot, { recursive: true, mode: 0o700 });
 			updateOperationStage(db, operation.id, 'extract', 'Extracting import data');
-			await extractImportArchive(session.stagingPath, restoredRoot, selectedLayout);
+			await extractImportArchive(session.stagingPath, restoredRoot, selectedLayout, undefined, preflight.archiveEntries);
 			const restoredData = join(restoredRoot, 'data');
 			if (!existsSync(restoredData)) throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Import archive has no data directory');
 			walkSafe(restoredRoot);
@@ -184,7 +185,15 @@ export function createImportShardHandler(root: string, runtime: ContainerRuntime
 					return;
 				}
 			} else {
+				if (targetWasRunning && manifestForRecovery && !rolledBack) {
+					try { await runtime.up(join(root, 'shards', operation.shardType!, operation.shardSlug!, 'compose.yaml'), manifestForRecovery.runtime.projectName); }
+					catch { /* preserve the original failure; the operation remains actionable */ }
+				}
 				try { markSession(db, session.id, 'failed'); } catch { /* preserve operation result */ }
+			}
+			if (targetWasRunning && manifestForRecovery && rolledBack) {
+				try { await runtime.up(join(root, 'shards', operation.shardType!, operation.shardSlug!, 'compose.yaml'), manifestForRecovery.runtime.projectName); }
+				catch { /* preserve manual-recovery handling for rollback failures */ }
 			}
 			completeOperation(db, operation.id, 'failed', failure.message, failure.code);
 			mutationLocks.release(session.targetShardId!, session.id);

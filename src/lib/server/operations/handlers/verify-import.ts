@@ -2,7 +2,7 @@ import type { Database } from 'bun:sqlite';
 import type { Catalog } from '$lib/server/contracts/catalog';
 import type { OperationRecord } from '$lib/server/core/operation';
 import { completeOperation, updateOperationStage } from '$lib/server/adapters/persistence/operation-store';
-import { getImportSessionByVerifyOperation, getImportReservation, setImportDetection, setImportFailure, setImportInventory, type ImportVerificationFence } from '$lib/server/adapters/persistence/import-store';
+import { getImportSessionByVerifyOperation, getImportReservation, setImportDetection, setImportFailure, setImportInventory, expireImportSession, type ImportVerificationFence } from '$lib/server/adapters/persistence/import-store';
 import { inspectImport } from '$lib/server/use-cases/imports/inspect';
 import { WorldweaverError } from '$lib/server/core/errors';
 import { relative, resolve } from 'node:path';
@@ -42,6 +42,11 @@ export function createVerifyImportHandler(root: string, catalog?: Catalog) {
 			return;
 		}
 		const fence: ImportVerificationFence = { revision: session.revision, digest: session.expectedDigest, verifyOperationId: operation.id };
+		if (new Date(session.expiresAt) <= new Date()) {
+			expireImportSession(db, session.id, session.revision, operation.id);
+			completeOperation(db, operation.id, 'failed', 'Import session expired', 'IMPORT_EXPIRED');
+			return;
+		}
 		try {
 			const stagedStat = lstatSync(session.stagingPath);
 			if (!stagedStat.isFile() || stagedStat.isSymbolicLink()) throw new WorldweaverError('IMPORT_STAGING_FAILED', 'Staged import archive is unavailable');

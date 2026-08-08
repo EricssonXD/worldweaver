@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { createWriteStream, rmSync } from 'node:fs';
 import { WorldweaverError } from '$lib/server/core/errors';
 
 /**
@@ -37,6 +38,20 @@ export interface SpawnProcessOptions {
 	signal?: AbortSignal;
 	/** Optional function to redact sensitive values */
 	redact?: (line: string) => string;
+}
+
+export interface ProcessFileOptions {
+	executable: string;
+	args: string[];
+	outputPath: string;
+	maxOutputBytes: number;
+	timeoutMs?: number;
+	signal?: AbortSignal;
+}
+
+export interface ProcessFileResult {
+	exitCode: number;
+	bytes: number;
 }
 
 /**
@@ -200,6 +215,63 @@ export function runProcess(options: RunProcessOptions): Promise<ProcessResult> {
 				exitCode: exitCode ?? -1,
 				stdout,
 				stderr
+			});
+		});
+	});
+}
+
+/**
+ * Stream stdout directly to a file with a hard byte cap. This is used for archive
+ * extraction so declared ZIP sizes cannot be trusted to bound decompressed output.
+ */
+export function runProcessToFile(options: ProcessFileOptions): Promise<ProcessFileResult> {
+	return new Promise((resolve, reject) => {
+		try { assertAllowed(options.executable); assertNoShellChars(options.args); }
+		catch (error) { reject(error); return; }
+		const child = spawn(options.executable, options.args, { stdio: ['ignore', 'pipe', 'pipe'], shell: false });
+		const output = createWriteStream(options.outputPath, { flags: 'wx', mode: 0o600 });
+		let bytes = 0;
+		let killed = false;
+		let settled = false;
+		const timeout = options.timeoutMs === undefined ? undefined : setTimeout(() => { killed = true; child.kill('SIGTERM'); }, options.timeoutMs);
+		const abort = (): void => { killed = true; child.kill('SIGTERM'); };
+		if (options.signal) {
+			if (options.signal.aborted) abort();
+			else options.signal.addEventListener('abort', abort, { once: true });
+		}
+		const fail = (error: unknown): void => {
+			if (settled) return;
+			settled = true;
+			if (timeout) clearTimeout(timeout);
+			if (options.signal) options.signal.removeEventListener('abort', abort);
+			try { output.destroy(); rmSync(options.outputPath, { force: true }); } catch {}
+			reject(error);
+		};
+		output.on('error', fail);
+		child.on('error', (error) => fail(new WorldweaverError('DOCKER_COMMAND_FAILED', `Process error: ${error.message}`, { executable: options.executable })));
+		child.stdout?.on('data', (chunk: Buffer) => {
+			bytes += chunk.length;
+			if (bytes > options.maxOutputBytes) {
+				killed = true;
+				child.kill('SIGTERM');
+				fail(new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Archive entry exceeds its verified size'));
+				return;
+			}
+			if (!output.write(chunk)) child.stdout?.pause();
+		});
+		output.on('drain', () => child.stdout?.resume());
+		child.stderr?.resume();
+		child.on('close', (exitCode) => {
+			if (settled) return;
+			output.end(() => {
+				if (settled) return;
+				settled = true;
+				if (timeout) clearTimeout(timeout);
+				if (options.signal) options.signal.removeEventListener('abort', abort);
+				if (killed || exitCode !== 0) {
+					try { rmSync(options.outputPath, { force: true }); } catch {}
+					reject(new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Archive entry extraction failed'));
+				} else resolve({ exitCode: exitCode ?? -1, bytes });
 			});
 		});
 	});

@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, statfsSync, rmSync } from 'node:fs';
 import { open, stat } from 'node:fs/promises';
-import { join } from 'node:path';
-import { runProcess } from '$lib/server/adapters/runtime/process-runner';
+import { dirname, join } from 'node:path';
+import { runProcess, runProcessToFile } from '$lib/server/adapters/runtime/process-runner';
 import { WorldweaverError } from '$lib/server/core/errors';
 import { normalizeImportArchivePath, validateImportArchive, type ImportArchiveEntry } from '$lib/server/use-cases/imports/contract';
 
@@ -117,6 +117,16 @@ function zipName(block: Buffer, utf8: boolean): string {
 	try { return new TextDecoder('utf-8', { fatal: true }).decode(block); } catch { invalid(); }
 }
 
+function assertNoFileAncestors(entries: ImportPreflightEntry[]): void {
+	const files = new Set(entries.filter((entry) => entry.kind === 'file').map((entry) => entry.path));
+	for (const entry of entries) {
+		const parts = entry.path.split('/');
+		for (let index = 1; index < parts.length; index++) {
+			if (files.has(parts.slice(0, index).join('/'))) invalid('Archive contains a file ancestor for another entry');
+		}
+	}
+}
+
 async function parseZip(archivePath: string, limits: typeof IMPORT_PREFLIGHT_LIMITS, deadline: number): Promise<{ entries: ImportPreflightEntry[]; expandedBytes: number }> {
 	const handle = await open(archivePath, 'r');
 	try {
@@ -187,6 +197,7 @@ async function parseZip(archivePath: string, limits: typeof IMPORT_PREFLIGHT_LIM
 		}
 		if (offset !== central.length) invalid();
 		if (!entries.length) invalid();
+		assertNoFileAncestors(entries);
 		return { entries, expandedBytes };
 	} finally { await handle.close(); }
 }
@@ -245,11 +256,15 @@ async function parseTar(rawPath: string, limits: typeof IMPORT_PREFLIGHT_LIMITS,
 		}
 	} finally { await handle.close(); }
 	if (!entries.length) invalid();
+	assertNoFileAncestors(entries);
 	return { entries, expandedBytes };
 }
 
 const LEGACY_WORLD_ROOTS = new Set(['world', 'world_nether', 'world_the_end']);
-const LEGACY_DIRECT_MARKERS = new Set(['level.dat', 'region', 'playerdata', 'data', 'DIM-1', 'DIM1', 'session.lock']);
+const LEGACY_DIRECT_MARKERS = new Set(['level.dat', 'region', 'playerdata', 'data', 'dim-1', 'dim1', 'session.lock']);
+function isLegacyDirectMarker(name: string): boolean {
+	return LEGACY_DIRECT_MARKERS.has(name.toLocaleLowerCase('en-US'));
+}
 const LEGACY_OPTIONAL_ROOTS = new Set(['config', 'defaultconfigs', 'kubejs']);
 const LEGACY_OPTIONAL_FILES = new Set(['ops.json', 'whitelist.json']);
 const MAX_IMPORT_CANDIDATES = 64;
@@ -291,6 +306,8 @@ export interface ImportRootCandidate {
 
 export interface ImportPreflightStats {
 	entries: ImportPreflightEntry[];
+	/** Raw archive entries retained for bounded extraction; never exposed to clients. */
+	archiveEntries: ImportPreflightEntry[];
 	fileCount: number;
 	expandedBytes: number;
 	compressedBytes: number;
@@ -326,7 +343,7 @@ function isBelow(path: string, prefix: string): boolean {
 
 function hasWorldMarker(entries: ImportPreflightEntry[], entry: ImportPreflightEntry): boolean {
 	const name = archiveBase(entry.path).toLocaleLowerCase('en-US');
-	if (entry.kind === 'file') return LEGACY_DIRECT_MARKERS.has(name);
+	if (entry.kind === 'file') return isLegacyDirectMarker(name);
 	if (!['region', 'playerdata', 'data'].includes(name)) return false;
 	return entries.some((child) => child.kind === 'file' && isBelow(child.path, entry.path) && child.path !== entry.path);
 }
@@ -355,7 +372,10 @@ function layoutCandidates(entries: ImportPreflightEntry[]): LegacyLayout[] {
 	const layouts = new Map<string, LegacyLayout>();
 	const add = (layout: LegacyLayout): void => {
 		const key = `${layout.rootPath}\0${layout.worldsPath}\0${layout.mode}`;
-		if (!layouts.has(key)) layouts.set(key, layout);
+		if (!layouts.has(key)) {
+			layouts.set(key, layout);
+			if (layouts.size > MAX_IMPORT_CANDIDATES) invalid('Import archive contains too many candidate roots');
+		}
 	};
 	const worldsPaths = new Set<string>();
 	for (const entry of entries) {
@@ -363,9 +383,10 @@ function layoutCandidates(entries: ImportPreflightEntry[]): LegacyLayout[] {
 		const worldsIndex = parts.indexOf('worlds');
 		if (worldsIndex >= 0 && !parts.slice(0, worldsIndex).includes('data')) {
 			worldsPaths.add(parts.slice(0, worldsIndex + 1).join('/'));
+			if (worldsPaths.size > MAX_IMPORT_CANDIDATES) invalid('Import archive contains too many candidate roots');
 		}
 		for (let index = 0; index < parts.length - 1; index++) {
-			if (!LEGACY_WORLD_ROOTS.has(parts[index]) || parts.slice(0, index).some((part) => part === 'data' || part === 'worlds')) continue;
+			if (!LEGACY_WORLD_ROOTS.has(parts[index].toLocaleLowerCase('en-US')) || parts.slice(0, index).some((part) => part.toLocaleLowerCase('en-US') === 'data' || part.toLocaleLowerCase('en-US') === 'worlds')) continue;
 			const rootPath = parts.slice(0, index).join('/');
 			const worldPath = `${rootPath ? `${rootPath}/` : ''}${parts[index]}`;
 			const hasMarker = entries.some((candidate) => isBelow(candidate.path, worldPath) && candidate.path !== worldPath && hasWorldMarker(entries, candidate));
@@ -377,9 +398,9 @@ function layoutCandidates(entries: ImportPreflightEntry[]): LegacyLayout[] {
 		if (layout) add(layout);
 	}
 	for (const entry of entries) {
-		if (entry.kind !== 'file' || !LEGACY_DIRECT_MARKERS.has(archiveBase(entry.path))) continue;
+		if (entry.kind !== 'file' || !isLegacyDirectMarker(archiveBase(entry.path))) continue;
 		const parent = archiveParent(entry.path);
-		if (LEGACY_WORLD_ROOTS.has(archiveBase(parent)) || archiveBase(parent) === 'worlds' || parent.split('/').includes('data')) continue;
+		if (LEGACY_WORLD_ROOTS.has(archiveBase(parent)) || archiveBase(parent) === 'worlds' || (parent !== 'data' && parent.split('/').includes('data'))) continue;
 		add({ kind: 'worlds', rootPath: parent, worldsPath: parent, mode: 'direct', source: 'root' });
 	}
 	return [...layouts.values()];
@@ -446,8 +467,11 @@ function normalizeImportEntries(entries: ImportPreflightEntry[], layout: ImportA
 		if (sourcePrefix ? entry.path.startsWith(sourcePrefix) : true) {
 			const relative = sourcePrefix ? entry.path.slice(sourcePrefix.length) : entry.path;
 			const first = relative.split('/')[0];
-			if (layout.source === 'root' && (LEGACY_OPTIONAL_ROOTS.has(first) || (relative === first && LEGACY_OPTIONAL_FILES.has(first)))) continue;
-			if (layout.source === 'root' && layout.mode === 'direct' && !LEGACY_DIRECT_MARKERS.has(first)) continue;
+			if (layout.source === 'root' && (LEGACY_OPTIONAL_ROOTS.has(first) || (relative === first && LEGACY_OPTIONAL_FILES.has(first)))) {
+				add(`data/${relative}`, entry.kind, entry.size);
+				continue;
+			}
+			if (layout.source === 'root' && layout.mode === 'direct' && !isLegacyDirectMarker(first)) continue;
 			if (layout.mode === 'named' && !LEGACY_WORLD_ROOTS.has(first)) continue;
 			add(layout.mode === 'direct' ? `data/world/${relative}` : `data/${relative}`, entry.kind, entry.size);
 			continue;
@@ -458,6 +482,17 @@ function normalizeImportEntries(entries: ImportPreflightEntry[], layout: ImportA
 		if (LEGACY_OPTIONAL_ROOTS.has(first) || (relative === first && LEGACY_OPTIONAL_FILES.has(first))) add(`data/${relative}`, entry.kind, entry.size);
 	}
 	return [...normalized.values()];
+}
+
+function isCanonicalDataRoot(entries: ImportPreflightEntry[]): boolean {
+	if (!entries.some((entry) => entry.path === 'data' && entry.kind === 'directory')) return false;
+	if (entries.some((entry) => entry.path !== 'data' && !entry.path.includes('/') && isLegacyDirectMarker(entry.path))) return false;
+	return !entries.some((entry) => {
+		if (entry.kind === 'directory' && entry.path === 'data') return false;
+		if (!isBelow(entry.path, 'data')) return false;
+		const relative = entry.path.slice('data/'.length);
+		return !relative.includes('/') && isLegacyDirectMarker(relative);
+	});
 }
 
 function checkDisk(root: string, required: number, reservation?: number): void {
@@ -478,7 +513,7 @@ function selectedLayoutHasWorldData(entries: ImportPreflightEntry[], layout: Imp
 	const prefix = layout.source === 'root' ? layout.rootPath : layout.worldsPath;
 	const descendants = entries.filter((entry) => prefix ? isBelow(entry.path, prefix) && entry.path !== prefix : true)
 		.map((entry) => prefix ? entry.path.slice(`${prefix}/`.length) : entry.path);
-	if (layout.mode === 'direct') return descendants.some((path) => !path.includes('/') && LEGACY_DIRECT_MARKERS.has(path));
+	if (layout.mode === 'direct') return descendants.some((path) => !path.includes('/') && isLegacyDirectMarker(path));
 	return descendants.some((path) => LEGACY_WORLD_ROOTS.has(path.split('/')[0]));
 }
 
@@ -518,6 +553,8 @@ export async function preflightImportArchive(input: PreflightInput): Promise<Imp
 		let parsed: { entries: ImportPreflightEntry[]; expandedBytes: number };
 		if (format === 'zip') {
 			parsed = await parseZip(input.archivePath, limits, deadline);
+			const integrity = await runProcess({ executable: 'unzip', args: ['-tqq', input.archivePath], timeoutMs: limits.maxDurationMs, maxOutputBytes: 4096 });
+			if (integrity.exitCode !== 0) invalid('ZIP integrity check failed');
 		} else {
 			const result = format === 'tar.zst'
 				? await runProcess({ executable: 'zstd', args: ['-d', '-f', '-o', rawPath, '--', input.archivePath], timeoutMs: limits.maxDurationMs, maxOutputBytes: 1024 })
@@ -535,31 +572,31 @@ export async function preflightImportArchive(input: PreflightInput): Promise<Imp
 		if (Date.now() > deadline || parsed.expandedBytes > archiveSize * limits.maxCompressionRatio) invalid();
 		const requiredBytes = archiveSize + parsed.expandedBytes + limits.rollbackMarginBytes;
 		checkDisk(input.diskRoot ?? rawPath, requiredBytes, input.reservedBytes);
-		const canonical = parsed.entries.some((entry) => entry.path === 'data' && entry.kind === 'directory');
+		const canonical = isCanonicalDataRoot(parsed.entries);
 		if (input.selectedLayout !== undefined) {
 			const candidates = discoverCandidates(parsed.entries);
 			if (canonical && candidates.length) throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Archive mixes canonical data/ and legacy world roots');
 			const selected = normalizeSelectedEntries(parsed.entries, input.selectedLayout);
 			if (canonical !== (selected.layout.kind === 'data')) throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Selected import layout does not match the archive');
-			return { ok: true, status: 'ready', layout: selected.layout, entries: selected.entries, fileCount: selected.entries.filter((entry) => entry.kind === 'file').length, expandedBytes: parsed.expandedBytes, compressedBytes: archiveSize, requiredBytes };
+			return { ok: true, status: 'ready', layout: selected.layout, entries: selected.entries, archiveEntries: parsed.entries, fileCount: selected.entries.filter((entry) => entry.kind === 'file').length, expandedBytes: parsed.expandedBytes, compressedBytes: archiveSize, requiredBytes };
 		}
 		const candidates = discoverCandidates(parsed.entries);
 		if (canonical && candidates.length) throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Archive mixes canonical data/ and legacy world roots');
 		if (canonical) {
 			const entries = normalizeImportEntries(parsed.entries, { kind: 'data', rootPath: 'data' });
 			validateImportArchive(entries);
-			return { ok: true, status: 'ready', layout: { kind: 'data', rootPath: 'data' }, entries, fileCount: entries.filter((entry) => entry.kind === 'file').length, expandedBytes: parsed.expandedBytes, compressedBytes: archiveSize, requiredBytes };
+			return { ok: true, status: 'ready', layout: { kind: 'data', rootPath: 'data' }, entries, archiveEntries: parsed.entries, fileCount: entries.filter((entry) => entry.kind === 'file').length, expandedBytes: parsed.expandedBytes, compressedBytes: archiveSize, requiredBytes };
 		}
 		const properties = candidates.filter((candidate) => candidate.evidence.includes('server.properties'));
 		const launchers = candidates.filter((candidate) => candidate.evidence.includes('launcher'));
 		const selected = properties.length === 1 ? properties[0] : properties.length === 0 && launchers.length === 1 ? launchers[0] : undefined;
 		if (!selected) {
 			if (!candidates.length) throw new WorldweaverError('IMPORT_ROOT_NOT_FOUND', 'Import archive contains no supported world root');
-			return { ok: false, status: 'selection_required', candidates, entries: [], fileCount: 0, expandedBytes: parsed.expandedBytes, compressedBytes: archiveSize, requiredBytes };
+			return { ok: false, status: 'selection_required', candidates, entries: [], archiveEntries: parsed.entries, fileCount: 0, expandedBytes: parsed.expandedBytes, compressedBytes: archiveSize, requiredBytes };
 		}
 		const entries = normalizeImportEntries(parsed.entries, selected.layout);
 		validateImportArchive(entries);
-		return { ok: true, status: 'ready', layout: selected.layout, entries, fileCount: entries.filter((entry) => entry.kind === 'file').length, expandedBytes: parsed.expandedBytes, compressedBytes: archiveSize, requiredBytes };
+		return { ok: true, status: 'ready', layout: selected.layout, entries, archiveEntries: parsed.entries, fileCount: entries.filter((entry) => entry.kind === 'file').length, expandedBytes: parsed.expandedBytes, compressedBytes: archiveSize, requiredBytes };
 	} catch (err) {
 		if (err instanceof WorldweaverError) throw err;
 		throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Import archive failed preflight');
@@ -583,12 +620,18 @@ function normalizeExtractedImport(destination: string, layout: ImportArchiveLayo
 		return;
 	}
 	const data = join(destination, 'data');
-	if (existsSync(data)) throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Extracted import has a competing data/ root');
 	const root = layout.rootPath ? join(destination, layout.rootPath) : destination;
 	const source = layout.source === 'root' ? root : join(destination, layout.worldsPath);
+	const rawDataName = '.worldweaver-source-data';
+	const rawData = join(destination, rawDataName);
+	if (existsSync(data) && source !== data) {
+		if (source !== destination || existsSync(rawData)) throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Extracted import has a competing data/ root');
+		renameSync(data, rawData);
+	}
 	const children = readdirSync(source, { withFileTypes: true });
 	mkdirSync(data, { recursive: true, mode: 0o700 });
 	const moveOptional = (): void => {
+		if (source === data) return;
 		for (const name of [...LEGACY_OPTIONAL_ROOTS, ...LEGACY_OPTIONAL_FILES]) {
 			const optional = join(root, name);
 			if (existsSync(optional)) renameSync(optional, join(data, name));
@@ -598,8 +641,9 @@ function normalizeExtractedImport(destination: string, layout: ImportArchiveLayo
 		const world = join(data, 'world');
 		mkdirSync(world, { recursive: true, mode: 0o700 });
 		for (const child of children) {
-			if (!LEGACY_DIRECT_MARKERS.has(child.name.toLocaleLowerCase('en-US'))) continue;
-			renameSync(join(source, child.name), join(world, child.name));
+			const sourceName = child.name === rawDataName ? 'data' : child.name;
+			if (!isLegacyDirectMarker(sourceName)) continue;
+			renameSync(join(source, child.name), join(world, sourceName));
 		}
 		if (layout.source === 'container') rmSync(source, { recursive: true, force: true });
 	} else {
@@ -612,21 +656,46 @@ function normalizeExtractedImport(destination: string, layout: ImportArchiveLayo
 	removeExcludedImportEntries(data);
 }
 
+async function extractZipEntries(archivePath: string, destination: string, entries: ImportPreflightEntry[], timeoutMs: number): Promise<void> {
+	for (const entry of entries) {
+		if (entry.kind !== 'file') continue;
+		const outputPath = join(destination, entry.path);
+		mkdirSync(dirname(outputPath), { recursive: true, mode: 0o700 });
+		const result = await runProcessToFile({ executable: 'unzip', args: ['-p', archivePath, entry.path], outputPath, maxOutputBytes: entry.size, timeoutMs });
+		if (result.exitCode !== 0 || result.bytes !== entry.size) throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Archive entry size does not match its verified metadata');
+	}
+}
+
 export async function extractImportArchive(
 	archivePath: string,
 	destination: string,
 	layoutOrTimeout: ImportArchiveLayout | number = IMPORT_PREFLIGHT_LIMITS.maxDurationMs,
-	timeoutArg = IMPORT_PREFLIGHT_LIMITS.maxDurationMs
+	timeoutArg = IMPORT_PREFLIGHT_LIMITS.maxDurationMs,
+	archiveEntries?: ImportPreflightEntry[]
 ): Promise<void> {
 	if (typeof layoutOrTimeout === 'number') throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'A verified import layout is required for extraction');
 	const layout = validateImportLayout(layoutOrTimeout);
 	const timeoutMs = timeoutArg;
 	mkdirSync(destination, { recursive: true, mode: 0o700 });
 	const format = await detectArchiveFormat(archivePath);
-	const result = format === 'zip'
-		? await runProcess({ executable: 'unzip', args: ['-qq', '-o', archivePath, '-d', destination], timeoutMs, maxOutputBytes: 1024 })
-		: await runProcess({ executable: 'tar', args: format === 'tar.zst' ? ['--zstd', '-xf', archivePath, '-C', destination, '--no-same-owner', '--no-same-permissions', '--keep-old-files'] : ['-xf', archivePath, '-C', destination, '--no-same-owner', '--no-same-permissions', '--keep-old-files'], timeoutMs, maxOutputBytes: 1024 });
-	if (result.exitCode !== 0) throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Import archive extraction failed');
+	if (format === 'zip') {
+		const integrity = await runProcess({ executable: 'unzip', args: ['-tqq', archivePath], timeoutMs, maxOutputBytes: 4096 });
+		if (integrity.exitCode !== 0) throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'ZIP integrity check failed');
+		const rawEntries = archiveEntries ?? (await preflightImportArchive({ archivePath, diskRoot: destination, selectedLayout: layout })).archiveEntries;
+		await extractZipEntries(archivePath, destination, rawEntries, timeoutMs);
+	} else {
+		const result = await runProcess({ executable: 'tar', args: format === 'tar.zst' ? ['--zstd', '-xf', archivePath, '-C', destination, '--no-same-owner', '--no-same-permissions', '--keep-old-files'] : ['-xf', archivePath, '-C', destination, '--no-same-owner', '--no-same-permissions', '--keep-old-files'], timeoutMs, maxOutputBytes: 1024 });
+		if (result.exitCode !== 0) throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Import archive extraction failed');
+	}
+	let extractedBytes = 0;
+	for (const path of walk(destination)) {
+		const entry = lstatSync(path);
+		if (!entry.isDirectory()) {
+			if (entry.size > Number.MAX_SAFE_INTEGER - extractedBytes || (extractedBytes += entry.size) > IMPORT_PREFLIGHT_LIMITS.maxExpandedBytes) {
+				throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Import archive exceeds the expanded size limit');
+			}
+		}
+	}
 	normalizeExtractedImport(destination, layout);
 	for (const path of walk(destination)) {
 		const entry = lstatSync(path);

@@ -81,6 +81,21 @@ describe('IMPORT_APPLY operation', () => {
 		expect(readFileSync(join(target, 'shard.json'), 'utf8')).toContain('imported');
 	});
 
+	it('restarts a running target when extraction fails before the swap', async () => {
+		const archive = await seed(); const target = seedTarget(); setupSession(archive.archive, archive.size, archive.digest);
+		let restartCount = 0;
+		const failingRuntime = {
+			...runtime(),
+			inspect: async () => ({ containerName: 'ww-import', state: 'running', status: 'running', labels: {} }),
+			stop: async () => { writeFileSync(archive.archive, 'not-an-archive'); },
+			up: async () => { restartCount++; }
+		} as ContainerRuntime;
+		await createImportShardHandler(root, failingRuntime)(db, operation());
+		expect(restartCount).toBe(1);
+		expect((db.query('SELECT status FROM operations WHERE id = ?').get('apply-1') as any).status).toBe('failed');
+		expect(existsSync(join(target, 'data', 'world', 'level.dat'))).toBe(false);
+	});
+
 	it('rejects a digest mismatch without touching target data', async () => {
 		const archive = await seed(); const target = seedTarget(); setupSession(archive.archive, archive.size, createHash('sha256').update('wrong').digest('hex'));
 		await createImportShardHandler(root, runtime())(db, operation());

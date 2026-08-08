@@ -32,6 +32,10 @@ export function initialize(): void {
 	createAppServices(db, root);
 }
 
+function hasColumn(db: Database, table: string, column: string): boolean {
+		return (db.query(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).some((entry) => entry.name === column);
+}
+
 export function runEmbeddedMigrations(db: Database, root: string): void {
 	// Ensure schema_migrations table exists
 	db.run(`CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -113,18 +117,28 @@ export function runEmbeddedMigrations(db: Database, root: string): void {
 	}
 
 	if (!applied.has(2)) {
-		db.run('ALTER TABLE settings ADD COLUMN curseforge_api_key TEXT');
-		db.run('INSERT INTO schema_migrations (version, applied_at) VALUES (2, ?)', [new Date().toISOString()]);
+		db.run('BEGIN TRANSACTION');
+		try {
+			if (!hasColumn(db, 'settings', 'curseforge_api_key')) db.run('ALTER TABLE settings ADD COLUMN curseforge_api_key TEXT');
+			db.run('INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (2, ?)', [new Date().toISOString()]);
+			db.run('COMMIT');
+		} catch (err) { db.run('ROLLBACK'); throw err; }
 	}
 
 	if (!applied.has(3)) {
-		const legacy = db.query('SELECT curseforge_api_key FROM settings WHERE id = 1').get() as { curseforge_api_key?: string | null } | null;
-		if (!readCurseforgeApiKey(root)) {
-			const key = legacy?.curseforge_api_key?.trim() || process.env.CF_API_KEY?.trim();
-			if (key) writeCurseforgeApiKey(root, key);
-		}
-		db.run('ALTER TABLE settings DROP COLUMN curseforge_api_key');
-		db.run('INSERT INTO schema_migrations (version, applied_at) VALUES (3, ?)', [new Date().toISOString()]);
+		db.run('BEGIN TRANSACTION');
+		try {
+			if (hasColumn(db, 'settings', 'curseforge_api_key')) {
+				const legacy = db.query('SELECT curseforge_api_key FROM settings WHERE id = 1').get() as { curseforge_api_key?: string | null } | null;
+				if (!readCurseforgeApiKey(root)) {
+					const key = legacy?.curseforge_api_key?.trim() || process.env.CF_API_KEY?.trim();
+					if (key) writeCurseforgeApiKey(root, key);
+				}
+				db.run('ALTER TABLE settings DROP COLUMN curseforge_api_key');
+			}
+			db.run('INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (3, ?)', [new Date().toISOString()]);
+			db.run('COMMIT');
+		} catch (err) { db.run('ROLLBACK'); throw err; }
 	}
 
 	if (!applied.has(4)) {
@@ -222,7 +236,7 @@ export function runEmbeddedMigrations(db: Database, root: string): void {
 		// Preserve those in-flight sessions by reconstructing their safe layout.
 		db.run(`UPDATE import_sessions SET selected_layout_json = '{"kind":"data","rootPath":"data","digest":"' || expected_digest || '"}'
 			WHERE selected_layout_json IS NULL AND detected_inventory_json IS NOT NULL AND expected_digest IS NOT NULL
-			AND state IN ('ready_to_create', 'creating_target', 'ready_to_attach', 'applying', 'apply_interrupted')`);
+			AND state IN ('ready_to_create', 'target_create_failed', 'creating_target', 'ready_to_attach', 'applying', 'apply_interrupted')`);
 		db.run('INSERT INTO schema_migrations (version, applied_at) VALUES (5, ?)', [new Date().toISOString()]);
 		db.run('COMMIT');
 	} catch (err) {

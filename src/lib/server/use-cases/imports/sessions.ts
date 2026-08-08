@@ -14,6 +14,7 @@ import {
 	deleteImportSession as deleteStoredImport,
 	createImportSession as createStoredImport,
 	finalizeImportSession as finalizeStoredImport,
+	expireImportSession as expireStoredImport,
 	getImportSession,
 	listImportSessions,
 	linkImportCreateOperation,
@@ -385,10 +386,19 @@ function normalizeReviewedTarget(registry: DriverRegistry, raw: unknown): Record
 	return driver.parseCreateInput(input) as Record<string, unknown>;
 }
 
+function assertNotExpired(session: ImportSession): void {
+	if (new Date(session.expiresAt) <= new Date() && !['succeeded', 'applied_unverified', 'failed', 'cancelled', 'expired'].includes(session.state)) {
+		throw new WorldweaverError('IMPORT_EXPIRED', 'Import session has expired');
+	}
+}
+
 export function reviewImportSession(options: ImportReviewOptions): ImportSession {
 	let session = assertOwner(options.db, options.id, options.ownerId);
+	assertNotExpired(session);
 	if (session.state === 'target_create_failed') {
-		options.db.run("UPDATE import_sessions SET state = 'ready_to_create', updated_at = ? WHERE id = ?", [new Date().toISOString(), options.id]);
+		const now = new Date().toISOString();
+		const reset = options.db.run("UPDATE import_sessions SET state = 'ready_to_create', revision = revision + 1, updated_at = ? WHERE id = ? AND state = 'target_create_failed' AND expires_at > ? AND revision = ?", [now, options.id, now, session.revision]);
+		if (reset.changes !== 1) throw new WorldweaverError('IMPORT_STATE_INVALID', 'Import session changed before review');
 		session = assertOwner(options.db, options.id, options.ownerId);
 	}
 	if (session.state !== 'ready_to_create') throw new WorldweaverError('IMPORT_STATE_INVALID', 'Import session is not ready for review');
@@ -423,13 +433,16 @@ function exactIncludes(session: ImportSession, input: unknown): boolean {
 	return actual.length === expected.length && actual.every((value, index) => value === expected[index]);
 }
 
-function setFinalConfirmation(db: Database, id: string, metadata: Record<string, unknown>, startChoice: 'start' | 'stopped'): void {
-	db.run('UPDATE import_sessions SET auto_apply_after_create = 1, start_choice = ?, recovery_metadata_json = ?, updated_at = ? WHERE id = ?', [startChoice, JSON.stringify(metadata), new Date().toISOString(), id]);
+function setFinalConfirmation(db: Database, id: string, expectedRevision: number, metadata: Record<string, unknown>, startChoice: 'start' | 'stopped'): void {
+	const now = new Date().toISOString();
+	const result = db.run("UPDATE import_sessions SET auto_apply_after_create = 1, start_choice = ?, recovery_metadata_json = ?, state = 'creating_target', revision = revision + 1, updated_at = ? WHERE id = ? AND expires_at > ? AND revision = ? AND state IN ('creating_target', 'ready_to_create')", [startChoice, JSON.stringify(metadata), now, id, now, expectedRevision]);
+	if (result.changes !== 1) throw new WorldweaverError('IMPORT_STATE_INVALID', 'Import session changed before attachment');
 }
 
 /** Validate the destructive confirmation, then enqueue CREATE_SHARD only. */
 export async function attachImportSession(options: ImportAttachOptions): Promise<{ session: ImportSession; operationId: string; shardId: string; shardSlug: string }> {
-	const session = assertOwner(options.db, options.id, options.ownerId);
+	let session = assertOwner(options.db, options.id, options.ownerId);
+	assertNotExpired(session);
 	if (session.state !== 'creating_target' && session.state !== 'ready_to_create') throw new WorldweaverError('IMPORT_STATE_INVALID', 'Import session is not ready to attach');
 	if (session.createOperationId) return { session, operationId: session.createOperationId, shardId: session.targetShardId ?? '', shardSlug: String(session.reviewedTargetValues?.slug ?? '') };
 	if (options.confirm !== true) validation('Explicit create-and-import confirmation is required');
@@ -439,8 +452,12 @@ export async function attachImportSession(options: ImportAttachOptions): Promise
 	if (!session.reviewedTargetValues) throw new WorldweaverError('IMPORT_STATE_INVALID', 'Reviewed target values are missing');
 	await validateImportCompatibility({ target: reviewedTargetManifest(session.reviewedTargetValues), catalog: options.catalog });
 
+	const latest = assertOwner(options.db, options.id, options.ownerId);
+	assertNotExpired(latest);
+	if (latest.revision !== session.revision || latest.state !== session.state || !latest.reviewedTargetValues) throw new WorldweaverError('IMPORT_STATE_INVALID', 'Import session changed before attachment');
+	session = latest;
 	const startChoice = options.startChoice;
-	setFinalConfirmation(options.db, options.id, { sourceStopped: true, includePaths: options.includePaths }, startChoice);
+	setFinalConfirmation(options.db, options.id, session.revision, { sourceStopped: true, includePaths: options.includePaths }, startChoice);
 	try {
 		const result = createShardUseCase({ db: options.db, root: resolveRoot(options.root), registry: options.registry, input: session.reviewedTargetValues as unknown as CreateShardFormInput });
 		linkImportCreateOperation(options.db, options.id, result.operationId);
@@ -456,6 +473,13 @@ export const confirmImportAttach = attachImportSession;
 
 export function cancelOwnedImportSession(options: ImportSessionAccessOptions & { root?: string }): ImportSession {
 	const session = assertOwner(options.db, options.id, options.ownerId);
+	if (new Date(session.expiresAt) <= new Date() && !['succeeded', 'applied_unverified', 'failed', 'cancelled', 'expired'].includes(session.state)) {
+		const expired = expireStoredImport(options.db, options.id, session.revision, session.verifyOperationId);
+		if (!expired) throw new WorldweaverError('IMPORT_STATE_INVALID', 'Import session changed while it was expiring');
+		if (expired.reservationId) releaseImportReservation(options.db, expired.reservationId);
+		try { rmSync(sessionDirectory(options.root ?? resolveRoot(), options.id), { recursive: true, force: true }); } catch { /* best effort */ }
+		return expired;
+	}
 	const cancelled = cancelStoredImport(options.db, options.id);
 	if (session.reservationId) releaseImportReservation(options.db, session.reservationId);
 	if (options.root) {

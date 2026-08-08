@@ -36,6 +36,7 @@
 	let refreshInFlight = false;
 	let pageAlive = true;
 	let initialized = false;
+	let abortController: AbortController | null = null;
 
 	function inventory(): ImportInventory { return (session.detectedInventory ?? {}) as ImportInventory; }
 	function candidates(): RootCandidate[] {
@@ -65,10 +66,23 @@
 		return ['succeeded', 'applied_unverified', 'failed', 'cancelled', 'expired', 'manual_recovery_required'].includes(session.state);
 	}
 	function canCancel(): boolean {
-		return !['applying', 'rolling_back', 'apply_interrupted', 'rollback_interrupted', 'succeeded', 'applied_unverified', 'failed', 'cancelled', 'expired', 'manual_recovery_required'].includes(session.state);
+		return !['creating_target', 'applying', 'rolling_back', 'apply_interrupted', 'rollback_interrupted', 'succeeded', 'applied_unverified', 'failed', 'cancelled', 'expired', 'manual_recovery_required'].includes(session.state);
 	}
 	function isPollable(): boolean {
 		return ['queued', 'transferring', 'paused', 'verifying', 'ready_to_create', 'creating_target', 'target_create_failed', 'ready_to_attach', 'applying'].includes(session.state);
+	}
+	function canReturnToImports(): boolean {
+		return ['transfer_interrupted', 'apply_interrupted', 'rollback_interrupted', 'manual_recovery_required', 'failed', 'cancelled', 'expired', 'succeeded', 'applied_unverified'].includes(session.state);
+	}
+	function canRemoveSession(): boolean {
+		return ['failed', 'cancelled', 'expired', 'succeeded', 'applied_unverified'].includes(session.state);
+	}
+	function applySession(next: Session): void {
+		if (!pageAlive) return;
+		if (next.revision > session.revision || (next.revision === session.revision && next.updatedAt > session.updatedAt)) {
+			sessionOverride = next;
+			if (next.reviewedTargetValues) target = { ...target, ...next.reviewedTargetValues };
+		}
 	}
 	function verificationError(): { code?: string; message?: string } {
 		return (session.verificationError ?? {}) as { code?: string; message?: string };
@@ -98,16 +112,17 @@
 
 	$effect(() => {
 		if (initialized) return;
+		const persisted = session.reviewedTargetValues ?? {};
 		target = {
-			displayName: suggestion('displayName') ?? 'Imported Fabric world',
-			slug: slugify(suggestion('displayName')),
-			driver: 'minecraft.modrinth',
-			minecraftVersion: suggestion('minecraftVersion') ?? '',
-			modpackProjectId: suggestion('modpackProjectId') ?? '',
-			modpackVersionId: suggestion('modpackVersionId') ?? '',
-			javaVersion: suggestion('javaVersion') ?? 'auto',
-			memoryMb: suggestion('memoryMb') ?? 4096,
-			cpuLimit: suggestion('cpuLimit') ?? 2
+			displayName: persisted.displayName ?? suggestion('displayName') ?? 'Imported Fabric world',
+			slug: persisted.slug ?? slugify(persisted.displayName ?? suggestion('displayName')),
+			driver: persisted.driver ?? 'minecraft.modrinth',
+			minecraftVersion: persisted.minecraftVersion ?? suggestion('minecraftVersion') ?? '',
+			modpackProjectId: persisted.modpackProjectId ?? suggestion('modpackProjectId') ?? '',
+			modpackVersionId: persisted.modpackVersionId ?? suggestion('modpackVersionId') ?? '',
+			javaVersion: persisted.javaVersion ?? suggestion('javaVersion') ?? 'auto',
+			memoryMb: persisted.memoryMb ?? suggestion('memoryMb') ?? 4096,
+			cpuLimit: persisted.cpuLimit ?? suggestion('cpuLimit') ?? 2
 		};
 		initialized = true;
 	});
@@ -118,6 +133,10 @@
 		if (session.state === 'root_selection_required' && previousState !== 'root_selection_required') {
 			queueMicrotask(() => { if (pageAlive) selectionHeading?.focus(); });
 		}
+		if (session.state !== 'creating_target') {
+			reviewed = false;
+			confirmInclude = false;
+		}
 		previousState = session.state;
 	});
 
@@ -125,21 +144,19 @@
 		if (refreshInFlight || !pageAlive) return;
 		refreshInFlight = true;
 		try {
-			const response = await fetch(`/imports/${encodeURIComponent(session.id)}`);
-			if (response.ok) {
-				const next = (await response.json() as { session: Session }).session;
-				if (pageAlive && next.revision >= session.revision) sessionOverride = next;
-			}
+			const response = await fetch(`/imports/${encodeURIComponent(session.id)}`, { signal: abortController?.signal });
+			if (response.ok) applySession((await response.json() as { session: Session }).session);
 		} finally { refreshInFlight = false; }
 	}
 
 	onMount(() => {
 		pageAlive = true;
+		abortController = new AbortController();
 		const timer = setInterval(async () => {
 			if (!isPollable()) return;
 			try { await refresh(); } catch { /* keep the current state during a transient refresh failure */ }
 		}, 1500);
-		return () => { pageAlive = false; clearInterval(timer); };
+		return () => { pageAlive = false; clearInterval(timer); abortController?.abort(); abortController = null; };
 	});
 
 	async function post(body: Record<string, unknown>): Promise<void> {
@@ -147,14 +164,15 @@
 		busy = true;
 		errorMessage = null;
 		try {
-			const response = await fetch(`/imports/${encodeURIComponent(session.id)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+			const response = await fetch(`/imports/${encodeURIComponent(session.id)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: abortController?.signal });
 			const result = await response.json() as { session?: Session; message?: string };
 			if (!response.ok || !result.session) throw new Error(result.message ?? 'Import action failed');
-			sessionOverride = result.session;
+			applySession(result.session);
 		} catch (error) {
+			if (!pageAlive || (error instanceof DOMException && error.name === 'AbortError')) return;
 			errorMessage = error instanceof Error ? error.message : 'Import action failed';
 			try { await refresh(); } catch { /* preserve the actionable error */ }
-		} finally { busy = false; }
+		} finally { if (pageAlive) busy = false; }
 	}
 	async function selectRoot(): Promise<void> {
 		if (!selectedCandidateId) {
@@ -165,32 +183,34 @@
 	}
 	async function review(): Promise<void> {
 		await post({ action: 'review', reviewedTarget: target });
-		if (!errorMessage) reviewed = true;
+		if (pageAlive && !errorMessage) reviewed = true;
 	}
 	async function attach(): Promise<void> {
 		await post({ action: 'attach', confirm: true, sourceStopped: true, includeConfirmed: confirmInclude, includePaths: includePaths(), startChoice });
-		if (!errorMessage) reviewed = true;
+		if (pageAlive && !errorMessage) reviewed = true;
 	}
 	async function cancel(): Promise<void> {
 		await post({ action: 'cancel' });
-		if (!errorMessage) await goto('/imports');
+		if (pageAlive && !errorMessage) await goto('/imports');
 	}
 	async function chooseAnotherArchive(): Promise<void> {
 		if (canCancel()) {
 			await post({ action: 'cancel' });
-			if (errorMessage) return;
 		}
-		await goto('/imports');
+		if (pageAlive) await goto('/imports');
 	}
 	async function removeSession(): Promise<void> {
+		if (busy || !pageAlive) return;
 		busy = true;
 		errorMessage = null;
 		try {
-			const response = await fetch(`/imports/${encodeURIComponent(session.id)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'delete' }) });
+			const response = await fetch(`/imports/${encodeURIComponent(session.id)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'delete' }), signal: abortController?.signal });
 			if (!response.ok) throw new Error(((await response.json()) as { message?: string }).message ?? 'Could not remove import session');
-			await goto('/imports');
-		} catch (error) { errorMessage = error instanceof Error ? error.message : 'Could not remove import session'; }
-		finally { busy = false; }
+			if (pageAlive) await goto('/imports');
+		} catch (error) {
+			if (pageAlive && !(error instanceof DOMException && error.name === 'AbortError')) errorMessage = error instanceof Error ? error.message : 'Could not remove import session';
+		}
+		finally { if (pageAlive) busy = false; }
 	}
 </script>
 
@@ -207,14 +227,14 @@
 
 	{#if session.state === 'root_selection_required'}
 		<Card.Root>
-			<Card.Header><Card.Title id="root-selection-title"><span bind:this={selectionHeading} tabindex="-1">Choose the archive root</span></Card.Title><Card.Description>More than one safe world folder was found. Choose the folder to import; no files are executed.</Card.Description></Card.Header>
+			<Card.Header><Card.Title id="root-selection-title"><h2 bind:this={selectionHeading} tabindex="-1">Choose the archive root</h2></Card.Title><Card.Description>More than one safe world folder was found. Choose the folder to import; no files are executed.</Card.Description></Card.Header>
 			<Card.Content class="grid gap-5">
-				<fieldset aria-describedby="root-selection-help" class="grid gap-3">
+				<fieldset aria-labelledby="root-selection-title" aria-describedby="root-selection-help" class="grid gap-3">
 					<legend class="sr-only">Available archive roots</legend>
 					<p id="root-selection-help" class="text-sm text-muted-foreground">The choices are archive-relative paths. Runtime files, scripts, secrets, mods, logs, and JARs stay excluded.</p>
 					{#each candidates() as candidate (candidate.id)}
 						<label class="flex cursor-pointer items-start gap-3 rounded-md border p-4 transition-colors hover:bg-muted/40 has-[:checked]:border-primary has-[:checked]:bg-muted/30">
-							<input class="mt-1" type="radio" name="import-root" value={candidate.id} bind:group={selectedCandidateId} aria-label={`Import ${candidateLabel(candidate)}`} />
+							<input class="mt-1" type="radio" name="import-root" value={candidate.id} bind:group={selectedCandidateId} aria-label={`Import ${candidateLabel(candidate)}`} disabled={busy} />
 							<span class="grid gap-1"><span class="font-medium">{candidateLabel(candidate)}</span><span class="text-sm text-muted-foreground">{evidenceLabel(candidate)}{candidate.worldRoots?.length ? ` · ${candidate.worldRoots.join(', ')}` : ''}</span></span>
 						</label>
 					{/each}
@@ -235,7 +255,7 @@
 				<div class="flex flex-wrap gap-2"><Button onclick={chooseAnotherArchive} disabled={busy}>Choose another archive</Button>{#if canCancel()}<Button variant="outline" onclick={cancel} disabled={busy}>Cancel import</Button>{/if}</div>
 			</Card.Content>
 		</Card.Root>
-	{:else if session.detectedInventory}
+	{:else if session.detectedInventory && ['ready_to_create', 'creating_target', 'target_create_failed', 'ready_to_attach', 'applying'].includes(session.state)}
 		<section class="grid gap-4 lg:grid-cols-[1fr_1.2fr]" aria-label="Import details">
 			<Card.Root>
 				<Card.Header><Card.Title>Source inventory</Card.Title><Card.Description>Every detected value remains unverified until you review it.</Card.Description></Card.Header>
@@ -252,19 +272,19 @@
 				<Card.Header><Card.Title>Target shard</Card.Title><Card.Description>Choose an exact compatible Modrinth Fabric runtime. Direct Fabric runtime synthesis is not supported.</Card.Description></Card.Header>
 				<Card.Content class="grid gap-4">
 					<div class="grid gap-4 sm:grid-cols-2">
-						<label class="grid gap-1 text-sm font-medium" for="displayName">Display name<input id="displayName" bind:value={target.displayName} class="h-10 rounded-md border bg-background px-3" /></label>
-						<label class="grid gap-1 text-sm font-medium" for="slug">Slug<input id="slug" bind:value={target.slug} class="h-10 rounded-md border bg-background px-3" /></label>
-						<label class="grid gap-1 text-sm font-medium" for="minecraftVersion">Minecraft version<input id="minecraftVersion" bind:value={target.minecraftVersion} class="h-10 rounded-md border bg-background px-3" /></label>
-						<label class="grid gap-1 text-sm font-medium" for="modpackProjectId">Modrinth project ID<input id="modpackProjectId" bind:value={target.modpackProjectId} class="h-10 rounded-md border bg-background px-3" /></label>
-						<label class="grid gap-1 text-sm font-medium" for="modpackVersionId">Modrinth version ID<input id="modpackVersionId" bind:value={target.modpackVersionId} class="h-10 rounded-md border bg-background px-3" /></label>
-						<label class="grid gap-1 text-sm font-medium" for="javaVersion">Java<input id="javaVersion" bind:value={target.javaVersion} class="h-10 rounded-md border bg-background px-3" /></label>
+						<label class="grid gap-1 text-sm font-medium" for="displayName">Display name<input id="displayName" bind:value={target.displayName} disabled={session.state !== 'ready_to_create' && session.state !== 'target_create_failed'} class="h-10 rounded-md border bg-background px-3" /></label>
+						<label class="grid gap-1 text-sm font-medium" for="slug">Slug<input id="slug" bind:value={target.slug} disabled={session.state !== 'ready_to_create' && session.state !== 'target_create_failed'} class="h-10 rounded-md border bg-background px-3" /></label>
+						<label class="grid gap-1 text-sm font-medium" for="minecraftVersion">Minecraft version<input id="minecraftVersion" bind:value={target.minecraftVersion} disabled={session.state !== 'ready_to_create' && session.state !== 'target_create_failed'} class="h-10 rounded-md border bg-background px-3" /></label>
+						<label class="grid gap-1 text-sm font-medium" for="modpackProjectId">Modrinth project ID<input id="modpackProjectId" bind:value={target.modpackProjectId} disabled={session.state !== 'ready_to_create' && session.state !== 'target_create_failed'} class="h-10 rounded-md border bg-background px-3" /></label>
+						<label class="grid gap-1 text-sm font-medium" for="modpackVersionId">Modrinth version ID<input id="modpackVersionId" bind:value={target.modpackVersionId} disabled={session.state !== 'ready_to_create' && session.state !== 'target_create_failed'} class="h-10 rounded-md border bg-background px-3" /></label>
+						<label class="grid gap-1 text-sm font-medium" for="javaVersion">Java<input id="javaVersion" bind:value={target.javaVersion} disabled={session.state !== 'ready_to_create' && session.state !== 'target_create_failed'} class="h-10 rounded-md border bg-background px-3" /></label>
 					</div>
-					{#if session.state === 'ready_to_create'}<Button onclick={review} disabled={busy}>Review these values</Button>{/if}
+					{#if session.state === 'ready_to_create' || session.state === 'target_create_failed'}<Button onclick={review} disabled={busy}>Review these values</Button>{/if}
 				</Card.Content>
 			</Card.Root>
 		</section>
 
-		{#if session.state === 'creating_target' || reviewed}
+		{#if session.state === 'creating_target'}
 			<Card.Root class="mt-4">
 				<Card.Header><Card.Title>Final confirmation</Card.Title><Card.Description>This creates a new shard and applies only the exact include set above.</Card.Description></Card.Header>
 				<Card.Content class="grid gap-4">
@@ -277,7 +297,7 @@
 	{:else if session.state === 'verifying'}
 		<Card.Root><Card.Content class="grid gap-2 py-10 text-center"><p class="font-medium">Verifying archive</p><p class="text-sm text-muted-foreground">{stateMessage()}</p></Card.Content></Card.Root>
 	{:else if ['transfer_interrupted', 'apply_interrupted', 'rollback_interrupted', 'manual_recovery_required', 'failed', 'cancelled', 'expired', 'succeeded', 'applied_unverified'].includes(session.state)}
-		<Card.Root><Card.Content class="grid gap-4 py-10 text-center"><p class="font-medium">{stateMessage()}</p><p class="text-sm text-muted-foreground">This page will not continue polling.</p>{#if ['transfer_interrupted', 'failed', 'cancelled', 'expired'].includes(session.state)}<div class="flex flex-wrap justify-center gap-2"><Button variant="outline" onclick={chooseAnotherArchive}>Return to imports</Button>{#if ['failed', 'cancelled', 'expired'].includes(session.state)}<Button variant="ghost" onclick={removeSession} disabled={busy}>Remove session</Button>{/if}</div>{/if}</Card.Content></Card.Root>
+		<Card.Root><Card.Content class="grid gap-4 py-10 text-center"><p class="font-medium">{stateMessage()}</p><p class="text-sm text-muted-foreground">This page will not continue polling.</p>{#if canReturnToImports()}<div class="flex flex-wrap justify-center gap-2"><Button variant="outline" onclick={chooseAnotherArchive}>Return to imports</Button>{#if canRemoveSession()}<Button variant="ghost" onclick={removeSession} disabled={busy}>Remove session</Button>{/if}</div>{/if}</Card.Content></Card.Root>
 	{:else}
 		<Card.Root><Card.Content class="grid gap-2 py-10 text-center"><p class="font-medium">{stateMessage()}</p><p class="text-sm text-muted-foreground">This page will refresh while the import is in progress.</p></Card.Content></Card.Root>
 	{/if}
