@@ -41,6 +41,13 @@ export function createVerifyImportHandler(root: string, catalog?: Catalog) {
 			completeOperation(db, operation.id, 'failed', 'Import verification failed', 'IMPORT_ARCHIVE_INVALID');
 			return;
 		}
+		const reservedBytes = session.reservationId ? getImportReservation(db, session.reservationId)?.reserved_bytes : undefined;
+		console.info('[import] verify-start', {
+			operationId: operation.id,
+			sessionId: session.id,
+			archiveBytes: session.expectedSize,
+			reservedBytes: reservedBytes ?? null
+		});
 		const fence: ImportVerificationFence = { revision: session.revision, digest: session.expectedDigest, verifyOperationId: operation.id };
 		if (new Date(session.expiresAt) <= new Date()) {
 			expireImportSession(db, session.id, session.revision, operation.id);
@@ -57,7 +64,7 @@ export function createVerifyImportHandler(root: string, catalog?: Catalog) {
 				expectedSize: session.expectedSize,
 				expectedDigest: session.expectedDigest,
 				diskRoot: root,
-				reservedBytes: session.reservationId ? getImportReservation(db, session.reservationId)?.reserved_bytes : undefined,
+				reservedBytes,
 				metadata: {},
 				catalog,
 				selectedLayout: persistedLayout ?? undefined
@@ -67,15 +74,34 @@ export function createVerifyImportHandler(root: string, catalog?: Catalog) {
 				: { status: 'ready', method: persistedLayout ? 'selected' : 'automatic', digest: session.expectedDigest, candidates: [], ...(persistedLayout?.candidateId ? { selectedId: persistedLayout.candidateId } : {}) };
 			const detected = setImportDetection(db, session.id, detection, inspection.preflight.status === 'ready' ? (persistedLayout ?? inspection.preflight.layout) : null, fence);
 			if (inspection.preflight.status === 'selection_required') {
+				console.info('[import] verify-selection-required', {
+					operationId: operation.id,
+					sessionId: session.id,
+					compressedBytes: inspection.preflight.compressedBytes,
+					expandedBytes: inspection.preflight.expandedBytes,
+					requiredBytes: inspection.preflight.requiredBytes
+				});
 				completeOperation(db, operation.id, 'succeeded', 'Import root selection is required');
 				return;
 			}
 			setImportInventory(db, session.id, inspection.inventory as unknown as Record<string, unknown>, {
 				revision: detected.revision, digest: session.expectedDigest, verifyOperationId: operation.id
 			});
+			console.info('[import] verify-succeeded', {
+				operationId: operation.id,
+				sessionId: session.id,
+				compressedBytes: inspection.preflight.compressedBytes,
+				expandedBytes: inspection.preflight.expandedBytes,
+				requiredBytes: inspection.preflight.requiredBytes
+			});
 			completeOperation(db, operation.id, 'succeeded', 'Import archive verified');
 		} catch (err) {
 			const failure = safeFailure(err);
+			console.warn('[import] verify-failed', {
+				operationId: operation.id,
+				sessionId: session.id,
+				code: failure.code
+			});
 			try { setImportFailure(db, session.id, failure, fence); } catch { /* keep the operation terminal */ }
 			completeOperation(db, operation.id, 'failed', failure.message, failure.code);
 		}

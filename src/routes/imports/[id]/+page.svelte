@@ -80,6 +80,10 @@
 	function applySession(next: Session): void {
 		if (!pageAlive) return;
 		if (next.revision > session.revision || (next.revision === session.revision && next.updatedAt > session.updatedAt)) {
+			if (next.state !== session.state || next.revision !== session.revision) {
+				console.info('[import] status', { id: next.id, state: next.state, revision: next.revision, receivedBytes: next.receivedOffset, expectedBytes: next.expectedSize });
+			}
+			if (next.verificationError) console.warn('[import] verification-error', { id: next.id, state: next.state, code: next.verificationError.code });
 			sessionOverride = next;
 			if (next.reviewedTargetValues) target = { ...target, ...next.reviewedTargetValues };
 		}
@@ -165,8 +169,11 @@
 		errorMessage = null;
 		try {
 			const response = await fetch(`/imports/${encodeURIComponent(session.id)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: abortController?.signal });
-			const result = await response.json() as { session?: Session; message?: string };
-			if (!response.ok || !result.session) throw new Error(result.message ?? 'Import action failed');
+			const result = await response.json() as { session?: Session; code?: string; message?: string };
+			if (!response.ok || !result.session) {
+				console.warn('[import] action-failed', { id: session.id, action: body.action ?? 'review', status: response.status, code: result.code ?? null });
+				throw new Error(result.message ?? 'Import action failed');
+			}
 			applySession(result.session);
 		} catch (error) {
 			if (!pageAlive || (error instanceof DOMException && error.name === 'AbortError')) return;
