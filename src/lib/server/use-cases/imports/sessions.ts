@@ -279,6 +279,10 @@ export interface ImportSessionDto {
 	expectedDigest: string | null;
 	receivedOffset: number;
 	expiresAt: string;
+	expiry: string;
+	verifyOperationId: string | null;
+	createOperationId: string | null;
+	applyOperationId: string | null;
 	state: ImportSessionState;
 	revision: number;
 	createdAt: string;
@@ -297,8 +301,9 @@ export function serializeImportSession(session: ImportSession, audience: 'owner'
 		id: session.id, sourceMode: session.sourceMode, sourceStopped: session.sourceStopped === true,
 		targetShardId: session.targetShardId, expectedSize: session.expectedSize,
 		expectedDigest: typeof session.expectedDigest === 'string' && /^[0-9a-f]{64}$/.test(session.expectedDigest) ? session.expectedDigest : null,
-		receivedOffset: session.receivedOffset, expiresAt: session.expiresAt, state: session.state, revision: session.revision,
-		createdAt: session.createdAt, updatedAt: session.updatedAt
+		receivedOffset: session.receivedOffset, expiresAt: session.expiresAt, expiry: session.expiry,
+		verifyOperationId: session.verifyOperationId, createOperationId: session.createOperationId, applyOperationId: session.applyOperationId,
+		state: session.state, revision: session.revision, createdAt: session.createdAt, updatedAt: session.updatedAt
 	};
 	if (audience === 'capability') return result;
 	result.detectedInventory = serializeInventory(session.detectedInventory);

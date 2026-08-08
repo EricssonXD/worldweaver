@@ -309,8 +309,9 @@ export function selectImportRoot(
 ): ImportSession {
 	const row = getImportSession(db, id);
 	if (!row) throw new WorldweaverError('IMPORT_NOT_FOUND', 'Import session not found');
-	if (row.state === 'verifying' && row.selectedLayout?.candidateId === candidate && row.selectedLayout?.digest === stagedDigest) return row;
+	if (['verifying', 'ready_to_create'].includes(row.state) && row.selectedLayout?.candidateId === candidate && row.selectedLayout?.digest === stagedDigest) return row;
 	if (row.state !== 'root_selection_required') throw new WorldweaverError('IMPORT_STATE_INVALID', 'Import root selection is not required');
+	if (new Date(row.expiresAt) <= new Date()) throw new WorldweaverError('IMPORT_EXPIRED', 'Import session has expired');
 	if (row.revision !== expectedRevision || row.expectedDigest !== stagedDigest) throw new WorldweaverError('IMPORT_STATE_INVALID', 'Import selection is stale');
 	const detection = row.rootDetection;
 	const candidates = Array.isArray(detection?.candidates) ? detection.candidates as Array<Record<string, unknown>> : [];
@@ -449,8 +450,15 @@ export function classifyImportSessionsOnStartup(db: Database): void {
 			continue;
 		}
 		const nextOperation = crypto.randomUUID();
-		const result = db.run("UPDATE import_sessions SET verify_operation_id = ?, revision = revision + 1, updated_at = ? WHERE id = ? AND state = 'verifying' AND revision = ?", [nextOperation, now, row.id, row.revision]);
-		if (result.changes === 1) createOperation(db, nextOperation, 'IMPORT_VERIFY', null, null, null);
+		db.run('BEGIN TRANSACTION');
+		try {
+			const result = db.run("UPDATE import_sessions SET verify_operation_id = ?, revision = revision + 1, updated_at = ? WHERE id = ? AND state = 'verifying' AND revision = ?", [nextOperation, now, row.id, row.revision]);
+			if (result.changes === 1) createOperation(db, nextOperation, 'IMPORT_VERIFY', null, null, null);
+			db.run('COMMIT');
+		} catch (error) {
+			try { db.run('ROLLBACK'); } catch { /* preserve the original startup error */ }
+			throw error;
+		}
 	}
 	// Selection-required sessions retain all detection metadata until expiry/cancel.
 	db.run("UPDATE import_sessions SET state = 'expired', revision = revision + 1, updated_at = ? WHERE expires_at <= ? AND state IN ('queued', 'transferring', 'paused', 'transfer_interrupted', 'verifying', 'root_selection_required')", [now, now]);

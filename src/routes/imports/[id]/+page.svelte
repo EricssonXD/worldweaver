@@ -31,8 +31,10 @@
 	let startChoice = $state<'start' | 'stopped'>('stopped');
 	let target = $state<Record<string, unknown>>({});
 	let selectedCandidateId = $state<string | null>(null);
-	let selectionFieldset = $state<HTMLElement | null>(null);
+	let selectionHeading = $state<HTMLElement | null>(null);
 	let previousState: string | null = null;
+	let refreshInFlight = false;
+	let pageAlive = true;
 	let initialized = false;
 
 	function inventory(): ImportInventory { return (session.detectedInventory ?? {}) as ImportInventory; }
@@ -63,7 +65,7 @@
 		return ['succeeded', 'applied_unverified', 'failed', 'cancelled', 'expired', 'manual_recovery_required'].includes(session.state);
 	}
 	function canCancel(): boolean {
-		return !['applying', 'rolling_back', 'apply_interrupted', 'rollback_interrupted', 'succeeded', 'applied_unverified', 'manual_recovery_required'].includes(session.state);
+		return !['applying', 'rolling_back', 'apply_interrupted', 'rollback_interrupted', 'succeeded', 'applied_unverified', 'failed', 'cancelled', 'expired', 'manual_recovery_required'].includes(session.state);
 	}
 	function isPollable(): boolean {
 		return ['queued', 'transferring', 'paused', 'verifying', 'ready_to_create', 'creating_target', 'target_create_failed', 'ready_to_attach', 'applying'].includes(session.state);
@@ -114,25 +116,34 @@
 		const ids = candidates().map((candidate) => candidate.id);
 		if (selectedCandidateId && !ids.includes(selectedCandidateId)) selectedCandidateId = null;
 		if (session.state === 'root_selection_required' && previousState !== 'root_selection_required') {
-			queueMicrotask(() => selectionFieldset?.focus());
+			queueMicrotask(() => { if (pageAlive) selectionHeading?.focus(); });
 		}
 		previousState = session.state;
 	});
 
 	async function refresh(): Promise<void> {
-		const response = await fetch(`/imports/${encodeURIComponent(session.id)}`);
-		if (response.ok) sessionOverride = (await response.json() as { session: Session }).session;
+		if (refreshInFlight || !pageAlive) return;
+		refreshInFlight = true;
+		try {
+			const response = await fetch(`/imports/${encodeURIComponent(session.id)}`);
+			if (response.ok) {
+				const next = (await response.json() as { session: Session }).session;
+				if (pageAlive && next.revision >= session.revision) sessionOverride = next;
+			}
+		} finally { refreshInFlight = false; }
 	}
 
 	onMount(() => {
+		pageAlive = true;
 		const timer = setInterval(async () => {
 			if (!isPollable()) return;
 			try { await refresh(); } catch { /* keep the current state during a transient refresh failure */ }
 		}, 1500);
-		return () => clearInterval(timer);
+		return () => { pageAlive = false; clearInterval(timer); };
 	});
 
 	async function post(body: Record<string, unknown>): Promise<void> {
+		if (busy || !pageAlive) return;
 		busy = true;
 		errorMessage = null;
 		try {
@@ -196,9 +207,9 @@
 
 	{#if session.state === 'root_selection_required'}
 		<Card.Root>
-			<Card.Header><Card.Title id="root-selection-title">Choose the archive root</Card.Title><Card.Description>More than one safe world folder was found. Choose the folder to import; no files are executed.</Card.Description></Card.Header>
+			<Card.Header><Card.Title id="root-selection-title"><span bind:this={selectionHeading} tabindex="-1">Choose the archive root</span></Card.Title><Card.Description>More than one safe world folder was found. Choose the folder to import; no files are executed.</Card.Description></Card.Header>
 			<Card.Content class="grid gap-5">
-				<fieldset bind:this={selectionFieldset} tabindex="-1" aria-describedby="root-selection-help" class="grid gap-3">
+				<fieldset aria-describedby="root-selection-help" class="grid gap-3">
 					<legend class="sr-only">Available archive roots</legend>
 					<p id="root-selection-help" class="text-sm text-muted-foreground">The choices are archive-relative paths. Runtime files, scripts, secrets, mods, logs, and JARs stay excluded.</p>
 					{#each candidates() as candidate (candidate.id)}

@@ -30,23 +30,25 @@ function runtime(): ContainerRuntime {
 	} as ContainerRuntime;
 }
 
-async function seed(stagedContents = 'imported-world'): Promise<{ archive: string; digest: string; size: number; data: string }> {
+async function seed(stagedContents = 'imported-world', legacy = false): Promise<{ archive: string; digest: string; size: number; data: string }> {
 	mkdirSync(join(root, 'tmp', 'session-1'), { recursive: true });
-	mkdirSync(join(root, 'source', 'data', 'world'), { recursive: true });
-	writeFileSync(join(root, 'source', 'data', 'world', 'level.dat'), stagedContents);
+	const sourceRoot = legacy ? join(root, 'source', 'server', 'worlds') : join(root, 'source', 'data', 'world');
+	mkdirSync(sourceRoot, { recursive: true });
+	writeFileSync(join(sourceRoot, 'level.dat'), stagedContents);
+	if (legacy) writeFileSync(join(root, 'source', 'server', 'server.properties'), 'level-name=world');
 	const tar = join(root, 'source.tar');
 	const archive = join(root, 'tmp', 'session-1', 'archive.tar.zst');
-	await runProcess({ executable: 'tar', args: ['--format=ustar', '-cf', tar, '-C', join(root, 'source'), 'data'], timeoutMs: 5000 });
+	await runProcess({ executable: 'tar', args: ['--format=ustar', '-cf', tar, '-C', join(root, 'source'), legacy ? 'server' : 'data'], timeoutMs: 5000 });
 	await runProcess({ executable: 'zstd', args: ['-q', '-f', '-o', archive, '--', tar], timeoutMs: 5000 });
 	return { archive, digest: await hashFile(archive), size: statSync(archive).size, data: join(root, 'shards', 'minecraft', 'imported', 'data') };
 }
 
-function setupSession(archive: string, size: number, digest: string, state = 'applying'): void {
+function setupSession(archive: string, size: number, digest: string, state = 'applying', layout: Record<string, unknown> = { kind: 'data', rootPath: 'data' }): void {
 	db = new Database(':memory:');
 	applyTestMigrations(db); createOwner(db, 'admin', 'hash');
 	createImportSession(db, { id: 'session-1', ownerId: 1, sourceMode: 'same_host', stagingPath: archive, expectedSize: size, expectedDigest: digest, expiresAt: '2099-01-01T00:00:00.000Z', reservationId: 'res-1' });
 	db.run("INSERT INTO import_reservations (id, session_id, reserved_bytes, state, created_at) VALUES ('res-1', 'session-1', 1024 * 1024 * 1024, 'active', ?)", [new Date().toISOString()]);
-	db.run(`UPDATE import_sessions SET target_shard_id = ?, apply_operation_id = 'apply-1', detected_inventory_json = '{}', selected_layout_json = ?, start_choice = 'stopped', state = ? WHERE id = 'session-1'`, [shardId, JSON.stringify({ kind: 'data', rootPath: 'data', digest }), state]);
+	db.run(`UPDATE import_sessions SET target_shard_id = ?, apply_operation_id = 'apply-1', detected_inventory_json = '{}', selected_layout_json = ?, start_choice = 'stopped', state = ? WHERE id = 'session-1'`, [shardId, JSON.stringify({ ...layout, digest }), state]);
 	createOperation(db, 'apply-1', 'IMPORT_APPLY', shardId, 'minecraft', 'imported');
 	db.run('INSERT INTO mutation_leases (target_shard_id, session_id, owner_id, acquired_at) VALUES (?, ?, 1, ?)', [shardId, 'session-1', new Date().toISOString()]);
 }
@@ -87,6 +89,14 @@ describe('IMPORT_APPLY operation', () => {
 		expect(failed.message).toBe('Import archive verification failed');
 		expect((db.query('SELECT state FROM import_sessions WHERE id = ?').get('session-1') as any).state).toBe('failed');
 		expect(existsSync(join(target, 'data', 'world', 'level.dat'))).toBe(false);
+	});
+
+	it('applies a selected legacy layout without rediscovering roots', async () => {
+		const archive = await seed('legacy-world', true); const target = seedTarget();
+		setupSession(archive.archive, archive.size, archive.digest, 'applying', { kind: 'worlds', rootPath: 'server', worldsPath: 'server/worlds', mode: 'direct', source: 'container' });
+		await createImportShardHandler(root, runtime())(db, operation());
+		expect((db.query('SELECT status FROM operations WHERE id = ?').get('apply-1') as any).status).toBe('succeeded');
+		expect(readFileSync(join(target, 'data', 'world', 'level.dat'), 'utf8')).toBe('legacy-world');
 	});
 
 	it('rejects a non-empty newly created target', async () => {
