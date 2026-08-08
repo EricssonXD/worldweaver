@@ -100,6 +100,8 @@ bun install --frozen-lockfile
 bun run dev
 ```
 
+Development is HTTP-only at <http://localhost:25555>; `https://localhost:25555` is not valid because that port does not speak TLS. The LAN HTTPS settings require the production Compose deployment and are served on port 443, for example <https://192.168.50.7>.
+
 For a local production image from a source checkout:
 
 ```sh

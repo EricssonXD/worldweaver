@@ -9,6 +9,7 @@ import {
 	performHttpsSettingsApply,
 	readHttpsSettings,
 	readHttpsSettingsApplyStatus,
+	requestHttpsSettingsApply,
 	writeHttpsComposeEnv
 } from '../../../src/lib/server/adapters/runtime/https-settings';
 import type { HttpsDeploymentSettings } from '../../../src/lib/shared/https-settings';
@@ -56,6 +57,14 @@ describe('HTTPS deployment runtime', () => {
 		expect(makeHttpsSettingsApplyArgs(root, enabled, '/srv/worldweaver/state/https-settings.env', 'worldweaver:local')).toContain('worldweaver:local');
 	});
 
+	it('includes the local production override when present', () => {
+		const root = tempRoot();
+		writeFileSync(join(root, 'compose.yaml'), 'name: worldweaver\n');
+		writeFileSync(join(root, 'compose.local.yaml'), 'services: {}\n');
+		const args = makeHttpsComposeConfigArgs(root, enabled, join(root, 'state/https-settings.env'));
+		expect(args).toContain(join(root, 'compose.local.yaml'));
+	});
+
 	it('applies settings and records completion', async () => {
 		const root = tempRoot();
 		writeFileSync(join(root, 'compose.yaml'), 'name: worldweaver\n');
@@ -68,5 +77,16 @@ describe('HTTPS deployment runtime', () => {
 		expect(commands.length).toBe(2);
 		expect(readHttpsSettingsApplyStatus(root).state).toBe('complete');
 		expect(existsSync(join(root, 'state/https-settings.env'))).toBe(true);
+	});
+
+	it('explains that the development Compose stack is HTTP-only', () => {
+		const previousMode = process.env.WORLDWEAVER_DEV_MODE;
+		process.env.WORLDWEAVER_DEV_MODE = '1';
+		try {
+			expect(() => requestHttpsSettingsApply(tempRoot(), enabled)).toThrow('compose.dev.yaml is HTTP-only');
+		} finally {
+			if (previousMode === undefined) delete process.env.WORLDWEAVER_DEV_MODE;
+			else process.env.WORLDWEAVER_DEV_MODE = previousMode;
+		}
 	});
 });

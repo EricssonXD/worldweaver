@@ -101,13 +101,15 @@ export function writeHttpsComposeEnv(root: string, settings: HttpsDeploymentSett
 }
 
 function composeBaseArgs(root: string, envFile: string): string[] {
-	return [
+	const args = [
 		'compose',
 		'--project-name', PROJECT_NAME,
 		'--project-directory', root,
 		'--env-file', envFile,
 		'--file', join(root, 'compose.yaml')
 	];
+	if (existsSync(join(root, 'compose.local.yaml'))) args.push('--file', join(root, 'compose.local.yaml'));
+	return args;
 }
 
 export function makeHttpsComposeConfigArgs(root: string, settings: HttpsDeploymentSettings, envFile: string): string[] {
@@ -216,7 +218,15 @@ async function launchHttpsSettingsApply(root: string, settings: HttpsDeploymentS
 }
 
 export function requestHttpsSettingsApply(root: string, settings: HttpsDeploymentSettings, execute: ProcessRunner = runProcess): HttpsSettingsApplyStatus {
-	if (!existsSync(join(root, 'compose.yaml'))) throw new WorldweaverError('DEPLOYMENT_SETTINGS_FAILED', 'Worldweaver Compose file was not found');
+	if (process.env.WORLDWEAVER_DEV_MODE === '1') {
+		throw new WorldweaverError('DEPLOYMENT_SETTINGS_FAILED', 'LAN HTTPS settings require a production Docker deployment; compose.dev.yaml is HTTP-only');
+	}
+	if (!existsSync(join(root, 'compose.yaml'))) {
+		const message = process.env.NODE_ENV === 'development'
+			? 'LAN HTTPS settings require a production Docker deployment; compose.dev.yaml is HTTP-only'
+			: 'Worldweaver Compose file was not found';
+		throw new WorldweaverError('DEPLOYMENT_SETTINGS_FAILED', message);
+	}
 	if (settings.enabled && !existsSync(join(root, 'nginx.https.conf'))) throw new WorldweaverError('DEPLOYMENT_SETTINGS_FAILED', 'nginx.https.conf was not found in the Worldweaver installation directory');
 	const current = readHttpsSettingsApplyStatus(root);
 	if (current.state === 'applying') throw new WorldweaverError('DEPLOYMENT_SETTINGS_IN_PROGRESS', 'HTTPS settings are already being applied.');

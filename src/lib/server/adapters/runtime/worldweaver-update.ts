@@ -39,12 +39,18 @@ function writeStatus(root: string, status: WorldweaverUpdateStatus): void {
 	writeJsonAtomic(updateStatusPath(root), status);
 }
 
+function composeArgs(root: string): string[] {
+	const args = ['compose', '--project-name', PROJECT_NAME, '--project-directory', root, '--file', join(root, 'compose.yaml')];
+	if (existsSync(join(root, 'compose.local.yaml'))) args.push('--file', join(root, 'compose.local.yaml'));
+	return args;
+}
+
 export function makeWorldweaverPullArgs(root: string): string[] {
-	return ['compose', '--project-name', PROJECT_NAME, '--project-directory', root, '--file', join(root, 'compose.yaml'), 'pull', 'worldweaver'];
+	return [...composeArgs(root), 'pull', 'worldweaver'];
 }
 
 export function makeWorldweaverUpArgs(root: string): string[] {
-	return ['compose', '--project-name', PROJECT_NAME, '--project-directory', root, '--file', join(root, 'compose.yaml'), 'up', '-d', '--no-deps', 'worldweaver'];
+	return [...composeArgs(root), 'up', '-d', '--no-deps', 'worldweaver'];
 }
 
 export async function performWorldweaverUpdate(root: string, execute: ProcessRunner = runProcess): Promise<void> {

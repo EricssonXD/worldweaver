@@ -47,6 +47,15 @@ case "$WW_ROOT" in
     ;;
 esac
 
+# Local production/dev containers mount the data root, while Compose files
+# remain in this checkout. Copy the deployment files into the mounted root so
+# server-side settings and updates can find them.
+if [ "$WW_ROOT" != "$PWD" ] && [ -f compose.yaml ]; then
+  cp compose.yaml "$WW_ROOT/compose.yaml"
+  [ -f compose.local.yaml ] && cp compose.local.yaml "$WW_ROOT/compose.local.yaml"
+  [ -f nginx.https.conf ] && cp nginx.https.conf "$WW_ROOT/nginx.https.conf"
+fi
+
 sudo chown -R "$WW_UID:$WW_GID" "$WW_ROOT"
 sudo chmod -R u+rwX,g+rwX,o-rwx "$WW_ROOT"
 sudo find "$WW_ROOT" -type d -exec chmod g+s {} +

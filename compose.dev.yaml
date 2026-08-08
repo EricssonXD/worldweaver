@@ -81,6 +81,7 @@ services:
       WORLDWEAVER_ORIGINS: "${WORLDWEAVER_ORIGINS:-http://localhost:25555}"
       TZ: "${TZ:-UTC}"
       WORLDWEAVER_ROOT: /srv/worldweaver
+      WORLDWEAVER_DEV_MODE: "1"
       WORLDWEAVER_UID: "${WORLDWEAVER_UID:-1000}"
       WORLDWEAVER_GID: "${WORLDWEAVER_GID:-1000}"
 

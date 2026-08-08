@@ -70,6 +70,14 @@ mv "$tmp_file" "$compose_file"
 curl -fsSL "$HTTPS_CONFIG_URL" -o "$https_config_tmp"
 mv "$https_config_tmp" "$https_config"
 
+# The manager runs inside a container that can see the data root, not the
+# directory where the installer was launched. Keep deployment files there too
+# so in-app updates and HTTPS settings work when those roots differ.
+if [ "$root" != "$INSTALL_DIR" ]; then
+  cp "$compose_file" "$root/compose.yaml"
+  cp "$https_config" "$root/nginx.https.conf"
+fi
+
 case ",${COMPOSE_PROFILES:-}," in
   *,https,*)
     [ -n "${WORLDWEAVER_HTTPS_HOST:-}" ] || fail "WORLDWEAVER_HTTPS_HOST is required when COMPOSE_PROFILES includes https"
