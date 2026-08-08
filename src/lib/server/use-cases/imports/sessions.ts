@@ -4,7 +4,7 @@ import type { Database } from 'bun:sqlite';
 import type { Catalog } from '$lib/server/contracts/catalog';
 import type { DriverRegistry } from '$lib/server/drivers/registry';
 import type { CreateShardFormInput } from '$lib/server/use-cases/shards/create-shard';
-import type { ImportSession } from '$lib/server/core/import';
+import type { ImportSession, ImportSessionState, ImportSourceMode } from '$lib/server/core/import';
 import { WorldweaverError } from '$lib/server/core/errors';
 import { resolveRoot } from '$lib/server/adapters/filesystem/root';
 import { stageImportArchive, IMPORT_STAGING_LIMITS } from '$lib/server/adapters/import/staging';
@@ -20,6 +20,7 @@ import {
 	markImportTargetCreateFailed,
 	reserveImport,
 	releaseImportReservation,
+	selectImportRoot as selectStoredImportRoot,
 	updateImportSessionReview
 } from '$lib/server/adapters/persistence/import-store';
 import { createShardUseCase } from '$lib/server/use-cases/shards/create-shard';
@@ -70,6 +71,14 @@ export interface ImportAttachOptions extends ImportSessionAccessOptions {
 	includeConfirmed: boolean;
 	startChoice: unknown;
 	confirm: boolean;
+}
+
+export interface SelectImportRootOptions extends ImportSessionAccessOptions {
+	candidateId: unknown;
+	expectedRevision: unknown;
+	stagedDigest: unknown;
+	/** Capability tokens can transfer bytes/status only, never choose a root. */
+	capabilitySessionId?: string | null;
 }
 
 function validation(message: string): never {
@@ -190,6 +199,142 @@ export const finalizeImportTransfer = finalizeStagedImport;
 export function getImportSessionForOwner(options: ImportSessionAccessOptions): ImportSession {
 	return assertOwner(options.db, options.id, options.ownerId);
 }
+
+const SAFE_IMPORT_ERROR_MESSAGES: Record<string, string> = {
+	IMPORT_ARCHIVE_INVALID: 'Import archive failed preflight',
+	IMPORT_ARCHIVE_PATH_FORBIDDEN: 'Import archive contains forbidden content',
+	IMPORT_CHECKSUM_MISMATCH: 'Import archive verification failed',
+	IMPORT_DISK_SPACE: 'Insufficient disk space for import',
+	IMPORT_RESERVATION_CONFLICT: 'Import disk reservation is insufficient',
+	IMPORT_STAGING_FAILED: 'Staged import is unavailable',
+	IMPORT_ROOT_NOT_FOUND: 'No supported world folder was found'
+};
+
+function boundedPath(value: unknown): string | undefined {
+	if (typeof value !== 'string' || value.length > 1024 || /[\u0000-\u001f\u007f]/.test(value) || value.includes('\\') || value.startsWith('/') || (value !== '' && value.split('/').some((part) => part === '' || part === '.' || part === '..'))) return undefined;
+	return value;
+}
+
+function serializeCandidate(value: unknown): Record<string, unknown> | null {
+	if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+	const candidate = value as Record<string, unknown>;
+	if (typeof candidate.id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(candidate.id)) return null;
+	const result: Record<string, unknown> = { id: candidate.id };
+	for (const key of ['rootPath', 'worldsPath'] as const) {
+		const path = boundedPath(candidate[key]);
+		if (path !== undefined) result[key] = path;
+	}
+	if (Array.isArray(candidate.evidence)) result.evidence = candidate.evidence.filter((item): item is string => item === 'server.properties' || item === 'launcher' || item === 'manual').slice(0, 3);
+	if (Array.isArray(candidate.worldRoots)) result.worldRoots = candidate.worldRoots.filter((item): item is string => typeof item === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(item)).slice(0, 3);
+	const layout = candidate.layout;
+	if (typeof layout === 'object' && layout !== null && !Array.isArray(layout)) result.layout = serializeLayout(layout as Record<string, unknown>);
+	return result;
+}
+
+function serializeLayout(value: Record<string, unknown>): Record<string, unknown> {
+	const result: Record<string, unknown> = {};
+	for (const key of ['kind', 'mode', 'source'] as const) if (value[key] === 'data' || value[key] === 'worlds' || value[key] === 'direct' || value[key] === 'named' || value[key] === 'container' || value[key] === 'root') result[key] = value[key];
+	for (const key of ['rootPath', 'worldsPath'] as const) {
+		const path = boundedPath(value[key]);
+		if (path !== undefined) result[key] = path;
+	}
+	if (typeof value.candidateId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value.candidateId)) result.candidateId = value.candidateId;
+	if (typeof value.digest === 'string' && /^[0-9a-f]{64}$/.test(value.digest)) result.digest = value.digest;
+	return result;
+}
+
+function serializeInventory(value: Record<string, unknown> | null): Record<string, unknown> | null {
+	if (!value) return null;
+	const result: Record<string, unknown> = {};
+	for (const key of ['schemaVersion', 'entriesScanned', 'totalBytes'] as const) if (Number.isSafeInteger(value[key]) && (value[key] as number) >= 0) result[key] = value[key];
+	if (value.bounded === true) result.bounded = true;
+	if (Array.isArray(value.worldRoots)) result.worldRoots = value.worldRoots.filter((item): item is string => typeof item === 'string' && boundedPath(item) !== undefined).slice(0, 64);
+	if (Array.isArray(value.optionalPaths)) result.optionalPaths = value.optionalPaths.filter((item): item is string => typeof item === 'string' && boundedPath(item) !== undefined).slice(0, 256);
+	if (Array.isArray(value.warnings)) result.warnings = value.warnings.filter((item): item is string => typeof item === 'string' && item.length <= 256).slice(0, 64);
+	if (typeof value.suggestions === 'object' && value.suggestions !== null && !Array.isArray(value.suggestions)) {
+		const suggestions: Record<string, unknown> = {};
+		for (const key of ['displayName', 'slug', 'minecraftVersion', 'modpackProjectId', 'modpackVersionId', 'loader', 'javaVersion', 'memoryMb', 'port']) {
+			const suggestion = (value.suggestions as Record<string, unknown>)[key];
+			if (typeof suggestion !== 'object' || suggestion === null || Array.isArray(suggestion)) continue;
+			const item = suggestion as Record<string, unknown>;
+			if (item.verified !== false || (typeof item.value !== 'string' && typeof item.value !== 'number') || (item.source !== 'source-metadata' && item.source !== 'archive-layout')) continue;
+			suggestions[key] = { value: typeof item.value === 'string' ? item.value.slice(0, 256) : item.value, verified: false, source: item.source };
+		}
+		result.suggestions = suggestions;
+	}
+	if (typeof value.dimensions === 'object' && value.dimensions !== null && !Array.isArray(value.dimensions)) {
+		const dimensions = value.dimensions as Record<string, unknown>;
+		result.dimensions = { overworld: dimensions.overworld === true, nether: dimensions.nether === true, theEnd: dimensions.theEnd === true };
+	}
+	return result;
+}
+
+/** Shared allowlist for owner detail/list responses and transfer status. */
+export interface ImportSessionDto {
+	id: string;
+	sourceMode: ImportSourceMode;
+	sourceStopped: boolean;
+	targetShardId: string | null;
+	expectedSize: number | null;
+	expectedDigest: string | null;
+	receivedOffset: number;
+	expiresAt: string;
+	state: ImportSessionState;
+	revision: number;
+	createdAt: string;
+	updatedAt: string;
+	detectedInventory?: Record<string, unknown> | null;
+	rootDetection?: Record<string, unknown> | null;
+	selectedLayout?: Record<string, unknown> | null;
+	verificationError?: Record<string, unknown> | null;
+	reviewedTargetValues?: Record<string, unknown> | null;
+	autoApplyAfterCreate?: boolean;
+	startChoice?: 'start' | 'stopped' | null;
+}
+
+export function serializeImportSession(session: ImportSession, audience: 'owner' | 'capability' = 'owner'): ImportSessionDto {
+	const result: ImportSessionDto = {
+		id: session.id, sourceMode: session.sourceMode, sourceStopped: session.sourceStopped === true,
+		targetShardId: session.targetShardId, expectedSize: session.expectedSize,
+		expectedDigest: typeof session.expectedDigest === 'string' && /^[0-9a-f]{64}$/.test(session.expectedDigest) ? session.expectedDigest : null,
+		receivedOffset: session.receivedOffset, expiresAt: session.expiresAt, state: session.state, revision: session.revision,
+		createdAt: session.createdAt, updatedAt: session.updatedAt
+	};
+	if (audience === 'capability') return result;
+	result.detectedInventory = serializeInventory(session.detectedInventory);
+	result.rootDetection = session.rootDetection && typeof session.rootDetection === 'object' ? {
+		status: session.rootDetection.status === 'selection_required' || session.rootDetection.status === 'ready' ? session.rootDetection.status : undefined,
+		method: session.rootDetection.method === 'manual' || session.rootDetection.method === 'automatic' || session.rootDetection.method === 'selected' ? session.rootDetection.method : undefined,
+		digest: typeof session.rootDetection.digest === 'string' && /^[0-9a-f]{64}$/.test(session.rootDetection.digest) ? session.rootDetection.digest : undefined,
+		selectedId: typeof session.rootDetection.selectedId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(session.rootDetection.selectedId) ? session.rootDetection.selectedId : undefined,
+		candidates: Array.isArray(session.rootDetection.candidates) ? session.rootDetection.candidates.map(serializeCandidate).filter((item): item is Record<string, unknown> => item !== null).slice(0, 64) : []
+	} : null;
+	result.selectedLayout = session.selectedLayout && typeof session.selectedLayout === 'object' ? serializeLayout(session.selectedLayout) : null;
+	const failure = session.verificationError;
+	result.verificationError = failure && typeof failure.code === 'string' && SAFE_IMPORT_ERROR_MESSAGES[failure.code] ? { code: failure.code, message: SAFE_IMPORT_ERROR_MESSAGES[failure.code] } : null;
+	result.reviewedTargetValues = session.reviewedTargetValues ? {
+		displayName: typeof session.reviewedTargetValues.displayName === 'string' ? session.reviewedTargetValues.displayName.slice(0, 256) : undefined,
+		slug: typeof session.reviewedTargetValues.slug === 'string' ? session.reviewedTargetValues.slug.slice(0, 128) : undefined,
+		driver: typeof session.reviewedTargetValues.driver === 'string' ? session.reviewedTargetValues.driver.slice(0, 128) : undefined,
+		minecraftVersion: typeof session.reviewedTargetValues.minecraftVersion === 'string' ? session.reviewedTargetValues.minecraftVersion.slice(0, 64) : undefined
+	} : null;
+	result.autoApplyAfterCreate = session.autoApplyAfterCreate;
+	result.startChoice = session.startChoice;
+	return result;
+}
+
+export function selectImportRoot(options: SelectImportRootOptions): ImportSession {
+	if (options.capabilitySessionId !== undefined && options.capabilitySessionId !== null) {
+		throw new WorldweaverError('IMPORT_CAPABILITY_INVALID', 'Capability tokens cannot select an import root');
+	}
+	if (typeof options.candidateId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(options.candidateId)) validation('Import root candidate ID is invalid');
+	if (typeof options.expectedRevision !== 'number' || !Number.isSafeInteger(options.expectedRevision) || options.expectedRevision < 0) validation('Import selection revision is invalid');
+	if (typeof options.stagedDigest !== 'string' || !/^[0-9a-f]{64}$/.test(options.stagedDigest)) validation('Import archive checksum is invalid');
+	assertOwner(options.db, options.id, options.ownerId);
+	return selectStoredImportRoot(options.db, options.id, options.candidateId, options.expectedRevision, options.stagedDigest);
+}
+
+export const selectOwnedImportRoot = selectImportRoot;
 
 export function listOwnedImportSessions(db: Database, ownerId: number): ImportSession[] {
 	return listImportSessions(db, ownerId);

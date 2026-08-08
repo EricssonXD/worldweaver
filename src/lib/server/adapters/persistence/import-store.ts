@@ -314,7 +314,7 @@ export function selectImportRoot(
 	if (row.revision !== expectedRevision || row.expectedDigest !== stagedDigest) throw new WorldweaverError('IMPORT_STATE_INVALID', 'Import selection is stale');
 	const detection = row.rootDetection;
 	const candidates = Array.isArray(detection?.candidates) ? detection.candidates as Array<Record<string, unknown>> : [];
-	const selected = candidates.find((item) => item.id === candidate || item.rootPath === candidate || item.worldsPath === candidate);
+	const selected = candidates.find((item) => item.id === candidate);
 	if (!selected || !selected.layout || typeof selected.layout !== 'object') throw new WorldweaverError('IMPORT_STATE_INVALID', 'Import root candidate is invalid');
 	const now = new Date().toISOString();
 	db.run('BEGIN TRANSACTION');

@@ -7,7 +7,9 @@ import {
 	cancelOwnedImportSession,
 	deleteOwnedImportSession,
 	getImportSessionForOwner,
-	reviewImportSession
+	reviewImportSession,
+	selectImportRoot,
+	serializeImportSession
 } from '$lib/server/use-cases/imports/sessions';
 import { WorldweaverError } from '$lib/server/core/errors';
 
@@ -17,6 +19,8 @@ function safeError(error: unknown): { status: number; body: { code: string; mess
 			VALIDATION_FAILED: error.message,
 			IMPORT_NOT_FOUND: 'Import session not found',
 			IMPORT_STATE_INVALID: 'Import session is not ready for that action',
+			IMPORT_CAPABILITY_INVALID: 'Capability tokens cannot select an import root',
+			IMPORT_EXPIRED: 'Import session has expired',
 			IMPORT_TARGET_UNSUPPORTED: 'Selected import target is unsupported',
 			IMPORT_TARGET_INCOMPATIBLE: 'Selected import target is incompatible',
 			IMPORT_LOADER_UNVERIFIED: 'Selected import target loader could not be verified',
@@ -24,7 +28,7 @@ function safeError(error: unknown): { status: number; body: { code: string; mess
 			DRIVER_NOT_FOUND: 'Selected import target is unsupported'
 		};
 		return {
-			status: error.code === 'IMPORT_NOT_FOUND' ? 404 : error.code === 'IMPORT_STATE_INVALID' || error.code === 'SHARD_ALREADY_EXISTS' ? 409 : 400,
+			status: error.code === 'IMPORT_NOT_FOUND' ? 404 : error.code === 'IMPORT_EXPIRED' ? 410 : error.code === 'IMPORT_CAPABILITY_INVALID' ? 403 : error.code === 'IMPORT_STATE_INVALID' || error.code === 'SHARD_ALREADY_EXISTS' ? 409 : 400,
 			body: { code: error.code, message: messages[error.code] ?? 'Import action could not be completed' }
 		};
 	}
@@ -36,8 +40,7 @@ function owner(locals: App.Locals): number | null {
 }
 
 function publicSession(session: Awaited<ReturnType<typeof getImportSessionForOwner>>) {
-	const { stagingPath: _stagingPath, ...safe } = session;
-	return safe;
+	return serializeImportSession(session, 'owner');
 }
 
 export function GET({ params, locals }) {
@@ -56,12 +59,28 @@ export async function POST({ params, request, locals }) {
 	const ownerId = owner(locals);
 	if (ownerId === null) return json({ code: 'AUTH_REQUIRED', message: 'Authentication required' }, { status: 401 });
 	let body: Record<string, unknown>;
-	try { body = await request.json() as Record<string, unknown>; } catch { return json({ code: 'VALIDATION_FAILED', message: 'A JSON request body is required' }, { status: 400 }); }
+	try {
+		const parsed = await request.json();
+		if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error('object required');
+		body = parsed as Record<string, unknown>;
+	} catch { return json({ code: 'VALIDATION_FAILED', message: 'A JSON request body is required' }, { status: 400 }); }
 
 	try {
 		const root = resolveRoot();
 		const db = getDatabaseSync(root);
 		const action = typeof body.action === 'string' ? body.action : body.confirm === true ? 'attach' : 'review';
+		if (action === 'select_root') {
+			const session = selectImportRoot({
+				db,
+				id: params.id,
+				ownerId,
+				candidateId: body.candidateId,
+				expectedRevision: body.expectedRevision,
+				stagedDigest: body.stagedDigest,
+				capabilitySessionId: locals.importCapabilitySessionId
+			});
+			return json({ session: publicSession(session) }, { status: 202 });
+		}
 		if (action === 'cancel') {
 			return json({ session: publicSession(cancelOwnedImportSession({ db, root, id: params.id, ownerId })) });
 		}
