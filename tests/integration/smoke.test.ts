@@ -350,6 +350,16 @@ describe('smoke tests', () => {
 		expect(settings).toMatchObject({ enabled: true, host: '192.168.50.7', origin: 'https://192.168.50.7' });
 	});
 
+	it('requires authentication for HTTPS settings', async () => {
+		const response = await fetch(`${baseUrl}/settings?/saveHttps`, {
+			method: 'POST',
+			headers: { Origin: baseUrl, 'Content-Type': 'application/x-www-form-urlencoded' },
+			body: new URLSearchParams({ httpsEnabled: 'on' }),
+			redirect: 'manual'
+		});
+		expect(response.status).toBe(303);
+	});
+
 	it('rejects unsafe HTTPS settings from Settings', async () => {
 		const login = await loginPost('username=admin&password=admin');
 		const session = login.headers.get('set-cookie')?.match(/session=([^;]+)/)?.[1];
