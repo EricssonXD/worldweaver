@@ -174,10 +174,16 @@ services:
       worldweaver:
         condition: service_healthy
     user: "${WORLDWEAVER_UID:-1000}:${WORLDWEAVER_GID:-1000}"
+    environment:
+      WORLDWEAVER_HTTPS_HOST: "${WORLDWEAVER_HTTPS_HOST:-}"
     command:
       - sh
       - -euc
       - |
+        if [ -z "$${WORLDWEAVER_HTTPS_HOST:-}" ]; then
+          echo "WORLDWEAVER_HTTPS_HOST is required when the https profile is enabled" >&2
+          exit 1
+        fi
         test -s /srv/worldweaver/state/tls/server.crt
         test -s /srv/worldweaver/state/tls/server.key
         exec nginx -g 'daemon off;'

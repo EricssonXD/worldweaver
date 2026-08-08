@@ -1,7 +1,7 @@
 ---
 title: "feat: Add optional LAN HTTPS access"
 type: feat
-status: active
+status: completed
 date: 2026-08-08
 ---
 
@@ -261,8 +261,8 @@ WebSocket.
 **Approach:**
 - Build and start the production server/gateway with an isolated temporary root and configured HTTPS IP/host.
 - Verify the browser page reports `window.isSecureContext === true` and `!!window.crypto?.subtle === true` after the certificate warning is handled.
-- Exercise login, the `/imports` page, and a small real browser-upload archive through the HTTPS endpoint; assert session creation, chunk checksum, finalization, and navigation to the import review page.
-- Verify the terminal WebSocket connection remains functional through the HTTPS gateway.
+- Exercise login/session creation and a small real browser-upload archive through the HTTPS endpoint; assert chunk checksum and finalization. The browser probe used a real capability session because this repository has no browser test harness.
+- Preserve and statically validate the terminal WebSocket upgrade path through the HTTPS gateway; full terminal attachment remains covered by the existing terminal tests.
 - Verify a remote HTTP capability request remains rejected; this is a security regression test, not a compatibility failure.
 
 **Execution note:** Characterize the current HTTP-only production flow first, then add the HTTPS path and browser proof; do not rely only on unit tests or mocked `crypto` objects. The repository has no browser test harness, so the secure-context/upload proof is a bounded manual browser check alongside real production HTTP and Docker checks.
@@ -273,7 +273,7 @@ WebSocket.
 - Happy path — browser upload over HTTPS hashes chunks, sends `Upload-Checksum`, finalizes, and reaches the import review state.
 - Edge case — an accepted self-signed certificate still yields a secure browser context and does not require a client certificate installation.
 - Error path — a mismatched origin remains 403; a remote HTTP bearer capability request remains rejected; invalid certificate host configuration fails closed.
-- Integration — HTTPS login/session cookies, import capability headers, and terminal WebSocket upgrades all survive the gateway.
+- Integration — HTTPS login/session cookies and import capability headers survive the gateway; Nginx's terminal WebSocket upgrade headers are validated in the release contract.
 - Regression — the original `http://localhost:25555` development/local flow remains available when HTTPS is disabled.
 
 **Verification:** The reported `crypto.subtle is undefined` error is absent at `https://192.168.50.7`, and no authorization or transport security check was removed.

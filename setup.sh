@@ -1,6 +1,21 @@
 #!/usr/bin/env sh
 set -eu
 
+read_existing_env() {
+  sed -n "s/^$1=//p" .env | tail -n 1 | sed 's/^"//; s/"$//'
+}
+
+if [ -f .env ]; then
+  [ "${WORLDWEAVER_HOST_ROOT+x}" ] || WORLDWEAVER_HOST_ROOT=$(read_existing_env WORLDWEAVER_HOST_ROOT)
+  [ "${WORLDWEAVER_BIND+x}" ] || WORLDWEAVER_BIND=$(read_existing_env WORLDWEAVER_BIND)
+  [ "${WORLDWEAVER_ORIGIN+x}" ] || WORLDWEAVER_ORIGIN=$(read_existing_env WORLDWEAVER_ORIGIN)
+  [ "${WORLDWEAVER_ORIGINS+x}" ] || WORLDWEAVER_ORIGINS=$(read_existing_env WORLDWEAVER_ORIGINS)
+  [ "${COMPOSE_PROFILES+x}" ] || COMPOSE_PROFILES=$(read_existing_env COMPOSE_PROFILES)
+  [ "${WORLDWEAVER_HTTPS_HOST+x}" ] || WORLDWEAVER_HTTPS_HOST=$(read_existing_env WORLDWEAVER_HTTPS_HOST)
+  [ "${WORLDWEAVER_HTTPS_BIND+x}" ] || WORLDWEAVER_HTTPS_BIND=$(read_existing_env WORLDWEAVER_HTTPS_BIND)
+  [ "${TZ+x}" ] || TZ=$(read_existing_env TZ)
+fi
+
 WW_UID="${WORLDWEAVER_UID:-$(id -u)}"
 WW_GID="${WORLDWEAVER_GID:-$(id -g)}"
 WW_ROOT="${WORLDWEAVER_HOST_ROOT:-/srv/worldweaver}"

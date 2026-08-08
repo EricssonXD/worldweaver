@@ -39,7 +39,9 @@ describe.skipIf(!RUN_DOCKER)('release Compose contract (docker)', () => {
 		expect(output).toContain('worldweaver-https:');
 		expect(output).toContain('nginx:alpine');
 		expect(output).toContain('192.168.50.7');
+		expect(output).toContain('WORLDWEAVER_HTTPS_HOST is required when the https profile is enabled');
 		expect(readFileSync('nginx.https.conf', 'utf8')).toContain('ssl_certificate /srv/worldweaver/state/tls/server.crt;');
+		expect(readFileSync('nginx.https.conf', 'utf8')).toContain('proxy_set_header Host $http_host;');
 		expect(readFileSync('nginx.https.conf', 'utf8')).toContain('proxy_set_header Upgrade $http_upgrade;');
 	});
 
