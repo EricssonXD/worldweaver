@@ -244,7 +244,7 @@ WebSocket.
 
 ---
 
-- [ ] U3. **Prove secure browser import flow**
+- [x] U3. **Prove secure browser import flow**
 
 **Goal:** Verify that the original failure is resolved through the real HTTPS endpoint without changing import authorization semantics.
 
@@ -254,8 +254,9 @@ WebSocket.
 
 **Files:**
 - Modify: `tests/docker/release-compose.test.ts` if gateway checks belong there
-- Create or modify: `tests/integration/https-origin.test.ts` for production HTTP behavior where practical
-- Create or update: browser QA notes/artifact path documented by the repository's browser workflow
+- Test: `tests/docker/release-compose.test.ts`
+- Test: `tests/unit/shared/origins.test.ts`
+- Manual QA: browser secure-context and upload verification through the HTTPS gateway
 
 **Approach:**
 - Build and start the production server/gateway with an isolated temporary root and configured HTTPS IP/host.
@@ -264,7 +265,7 @@ WebSocket.
 - Verify the terminal WebSocket connection remains functional through the HTTPS gateway.
 - Verify a remote HTTP capability request remains rejected; this is a security regression test, not a compatibility failure.
 
-**Execution note:** Characterize the current HTTP-only production flow first, then add the HTTPS path and browser proof; do not rely only on unit tests or mocked `crypto` objects.
+**Execution note:** Characterize the current HTTP-only production flow first, then add the HTTPS path and browser proof; do not rely only on unit tests or mocked `crypto` objects. The repository has no browser test harness, so the secure-context/upload proof is a bounded manual browser check alongside real production HTTP and Docker checks.
 
 **Patterns to follow:** `tests/integration/smoke.test.ts` production-server setup, `tests/unit/client/import-upload.test.ts`, and the existing import integration contracts.
 
@@ -279,7 +280,7 @@ WebSocket.
 
 ---
 
-- [ ] U4. **Document rollout and recovery**
+- [x] U4. **Document rollout and recovery**
 
 **Goal:** Give operators a reliable enable/disable path and explain certificate trust without implying that origin whitelisting replaces HTTPS.
 
@@ -305,7 +306,7 @@ WebSocket.
 - Operational edge case — a port-443 conflict is reported by Compose and does not silently expose the app on another port.
 - Security — documentation distinguishes origin allowlisting, TLS encryption, and certificate trust.
 
-**Verification:** A fresh operator can enable LAN HTTPS, understand the expected browser warning, verify the secure context, and roll back without losing Worldweaver data.
+**Verification:** A fresh operator can enable LAN HTTPS, understand the expected browser warning, verify the secure context, and roll back without losing Worldweaver data. This was verified against the requested IP with a generated IP-SAN certificate and a browser `isSecureContext`/`crypto.subtle` probe.
 
 ---
 
