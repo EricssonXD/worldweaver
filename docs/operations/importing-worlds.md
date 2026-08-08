@@ -30,9 +30,11 @@ The selected target must be an exact, authoritative Fabric Modrinth project/vers
 
 For Cockpit-like LAN access without installing a client certificate, enable the
 HTTPS Compose profile with `WORLDWEAVER_HTTPS_HOST` set to the server IP. The
-browser may show a self-signed certificate warning; accepting it enables the
-secure context but does not provide trusted server identity against an active
-man-in-the-middle. Install/trust the internal CA for that stronger guarantee.
+application generates a persistent self-signed certificate with that IP in its
+Subject Alternative Name. The browser may show a certificate warning;
+accepting it enables the secure context but does not provide trusted server
+identity against an active man-in-the-middle. Install/trust the certificate
+through a managed local CA for that stronger guarantee.
 
 ## Review and apply
 

@@ -70,11 +70,12 @@ WORLDWEAVER_ORIGINS=https://192.168.50.7
 ```
 
 Start the HTTPS profile with `docker compose --profile https up -d`, then open
-<https://192.168.50.7>. The gateway creates a persistent internal certificate;
-a browser certificate warning is expected and can be accepted for a trusted
-LAN. This provides encrypted transport but does not authenticate the server
-against an active man-in-the-middle. Install/trust the internal CA when that
-protection is required.
+<https://192.168.50.7>. The application creates a persistent self-signed
+certificate with the configured IP in its Subject Alternative Name; a browser
+certificate warning is expected and can be accepted for a trusted LAN. This
+provides encrypted transport but does not authenticate the server against an
+active man-in-the-middle. Install/trust the certificate through a managed local
+CA when that protection is required.
 
 The application upstream remains HTTP and should stay bound to localhost. Do
 not set `WORLDWEAVER_BIND=0.0.0.0` unless you intentionally accept a separate
@@ -117,8 +118,8 @@ Do not merge the development and production Compose files.
 
 Publish releases with `vMAJOR.MINOR.PATCH` tags, for example `v0.1.0`. The
 release workflow builds `Dockerfile`, publishes the version tag and `latest` to
-GHCR, attests image provenance, and uploads `compose.yaml`, `Caddyfile`, and
-`install.sh` to the GitHub Release.
+GHCR, attests image provenance, and uploads `compose.yaml`, `nginx.https.conf`,
+and `install.sh` to the GitHub Release.
 
 The first published package is private by default. Before announcing the
 installer:

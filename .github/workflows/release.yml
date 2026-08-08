@@ -75,7 +75,7 @@ jobs:
         run: |
           docker compose -f compose.yaml config --quiet
           docker compose -f compose.yaml --profile https config --quiet
-          test -s Caddyfile
+          test -s nginx.https.conf
           sh -n install.sh
 
       - name: Record image digest
@@ -95,4 +95,4 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$RELEASE_TAG" compose.yaml Caddyfile install.sh --clobber
+        run: gh release upload "$RELEASE_TAG" compose.yaml nginx.https.conf install.sh --clobber

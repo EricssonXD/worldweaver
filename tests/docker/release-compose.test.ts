@@ -37,10 +37,10 @@ describe.skipIf(!RUN_DOCKER)('release Compose contract (docker)', () => {
 
 		expect(result.exitCode).toBe(0);
 		expect(output).toContain('worldweaver-https:');
-		expect(output).toContain('caddy:2-alpine');
+		expect(output).toContain('nginx:alpine');
 		expect(output).toContain('192.168.50.7');
-		expect(readFileSync('Caddyfile', 'utf8')).toContain('tls internal');
-		expect(readFileSync('Caddyfile', 'utf8')).toContain('reverse_proxy worldweaver:{$WORLDWEAVER_UPSTREAM_PORT}');
+		expect(readFileSync('nginx.https.conf', 'utf8')).toContain('ssl_certificate /srv/worldweaver/state/tls/server.crt;');
+		expect(readFileSync('nginx.https.conf', 'utf8')).toContain('proxy_set_header Upgrade $http_upgrade;');
 	});
 
 	it('keeps the local production build override working', () => {

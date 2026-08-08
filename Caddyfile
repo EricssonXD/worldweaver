@@ -1,4 +1,0 @@
-{$WORLDWEAVER_HTTPS_HOST} {
-	tls internal
-	reverse_proxy worldweaver:{$WORLDWEAVER_UPSTREAM_PORT}
-}

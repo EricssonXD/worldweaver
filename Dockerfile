@@ -22,6 +22,7 @@ COPY --from=docker-cli /usr/local/libexec/docker/cli-plugins /usr/local/libexec/
 RUN apt-get update -qq \
     && apt-get install -y -qq --no-install-recommends \
       ca-certificates \
+      openssl \
       tar \
       unzip \
       zstd \
