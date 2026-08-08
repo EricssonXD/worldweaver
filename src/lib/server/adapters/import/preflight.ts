@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, readdirSync, statfsSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, statfsSync, rmSync } from 'node:fs';
 import { open, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { runProcess } from '$lib/server/adapters/runtime/process-runner';
@@ -21,15 +21,6 @@ export interface ImportPreflightEntry extends ImportArchiveEntry {
 	path: string;
 	kind: 'file' | 'directory';
 	size: number;
-}
-
-export interface ImportPreflightResult {
-	ok: true;
-	entries: ImportPreflightEntry[];
-	fileCount: number;
-	expandedBytes: number;
-	compressedBytes: number;
-	requiredBytes: number;
 }
 
 function invalid(message = 'Import archive failed preflight'): never {
@@ -257,6 +248,169 @@ async function parseTar(rawPath: string, limits: typeof IMPORT_PREFLIGHT_LIMITS,
 	return { entries, expandedBytes };
 }
 
+const LEGACY_WORLD_ROOTS = new Set(['world', 'world_nether', 'world_the_end']);
+const LEGACY_DIRECT_MARKERS = new Set(['level.dat', 'region', 'playerdata', 'data', 'DIM-1', 'DIM1', 'session.lock']);
+const LEGACY_OPTIONAL_ROOTS = new Set(['config', 'defaultconfigs', 'kubejs']);
+const LEGACY_OPTIONAL_FILES = new Set(['ops.json', 'whitelist.json']);
+const MAX_IMPORT_CANDIDATES = 64;
+const MAX_IMPORT_CANDIDATE_DEPTH = 32;
+
+type LegacyLayout = { kind: 'worlds'; rootPath: string; worldsPath: string; mode: 'direct' | 'named'; source: 'container' | 'root' };
+export type ImportArchiveLayout = { kind: 'data'; rootPath: 'data' } | LegacyLayout;
+
+export interface ImportRootCandidate {
+	rootPath: string;
+	worldsPath: string;
+	layout: LegacyLayout;
+	evidence: Array<'server.properties' | 'launcher' | 'manual'>;
+	worldRoots: string[];
+}
+
+export interface ImportPreflightStats {
+	entries: ImportPreflightEntry[];
+	fileCount: number;
+	expandedBytes: number;
+	compressedBytes: number;
+	requiredBytes: number;
+}
+
+export type ImportPreflightResult =
+	| ({ ok: true; status: 'ready'; layout: ImportArchiveLayout } & ImportPreflightStats)
+	| ({ ok: false; status: 'selection_required'; candidates: ImportRootCandidate[] } & ImportPreflightStats)
+	| ({ ok: false; status: 'root_not_found'; candidates: [] } & ImportPreflightStats);
+
+function archiveParent(path: string): string {
+	const parts = path.split('/');
+	return parts.length === 1 ? '' : parts.slice(0, -1).join('/');
+}
+
+function archiveBase(path: string): string {
+	return path.slice(path.lastIndexOf('/') + 1);
+}
+
+function isBelow(path: string, prefix: string): boolean {
+	return prefix === '' ? true : path.startsWith(`${prefix}/`);
+}
+
+function layoutForWorlds(entries: ImportPreflightEntry[], worldsPath: string): LegacyLayout | undefined {
+	const prefix = `${worldsPath}/`;
+	const descendants = entries.filter((entry) => isBelow(entry.path, worldsPath) && entry.path !== worldsPath)
+		.map((entry) => entry.path.slice(prefix.length).split('/')[0]);
+	const namedRoots = [...new Set(descendants.filter((name) => LEGACY_WORLD_ROOTS.has(name)))];
+	const direct = descendants.some((name) => LEGACY_DIRECT_MARKERS.has(name));
+	if (namedRoots.length && direct) throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Import archive has an ambiguous worlds/ layout');
+	if (!namedRoots.length && !direct) return undefined;
+	return {
+		kind: 'worlds',
+		rootPath: archiveParent(worldsPath),
+		worldsPath,
+		mode: namedRoots.length ? 'named' : 'direct',
+		source: 'container'
+	};
+}
+
+function layoutCandidates(entries: ImportPreflightEntry[]): LegacyLayout[] {
+	const layouts = new Map<string, LegacyLayout>();
+	const add = (layout: LegacyLayout): void => {
+		const key = `${layout.rootPath}\0${layout.worldsPath}\0${layout.mode}`;
+		if (!layouts.has(key)) layouts.set(key, layout);
+	};
+	const worldsPaths = new Set<string>();
+	for (const entry of entries) {
+		const parts = entry.path.split('/');
+		const worldsIndex = parts.indexOf('worlds');
+		if (worldsIndex >= 0 && !parts.slice(0, worldsIndex).includes('data')) {
+			worldsPaths.add(parts.slice(0, worldsIndex + 1).join('/'));
+		}
+		for (let index = 0; index < parts.length - 1; index++) {
+			if (!LEGACY_WORLD_ROOTS.has(parts[index]) || parts.slice(0, index).includes('data')) continue;
+			const rootPath = parts.slice(0, index).join('/');
+			const worldPath = `${rootPath ? `${rootPath}/` : ''}${parts[index]}`;
+			const worldPrefix = `${worldPath}/`;
+			const hasMarker = entries.some((candidate) => isBelow(candidate.path, worldPath) && candidate.path !== worldPath && LEGACY_DIRECT_MARKERS.has(archiveBase(candidate.path.slice(worldPrefix.length))));
+			if (hasMarker) add({ kind: 'worlds', rootPath, worldsPath: rootPath, mode: 'named', source: 'root' });
+		}
+	}
+	for (const worldsPath of worldsPaths) {
+		const layout = layoutForWorlds(entries, worldsPath);
+		if (layout) add(layout);
+	}
+	for (const entry of entries) {
+		if (entry.kind !== 'file' || !LEGACY_DIRECT_MARKERS.has(archiveBase(entry.path))) continue;
+		const parent = archiveParent(entry.path);
+		if (LEGACY_WORLD_ROOTS.has(archiveBase(parent)) || archiveBase(parent) === 'worlds' || parent.split('/').includes('data')) continue;
+		add({ kind: 'worlds', rootPath: parent, worldsPath: parent, mode: 'direct', source: 'root' });
+	}
+	return [...layouts.values()];
+}
+
+function candidateEvidence(entries: ImportPreflightEntry[], layout: LegacyLayout): ImportRootCandidate | undefined {
+	const root = layout.rootPath;
+	const properties = entries.some((entry) => entry.kind === 'file' && archiveBase(entry.path).toLocaleLowerCase('en-US') === 'server.properties' && archiveParent(entry.path) === root);
+	const launcher = entries.some((entry) => {
+		if (entry.kind !== 'file' || !archiveBase(entry.path).toLocaleLowerCase('en-US').endsWith('.sh')) return false;
+		const relative = root ? entry.path.slice(`${root}/`.length) : entry.path;
+		return isBelow(entry.path, root) && relative.split('/').length <= 4;
+	});
+	const evidence = properties ? ['server.properties' as const] : launcher ? ['launcher' as const] : ['manual' as const];
+	const worldRoots = layout.mode === 'direct'
+		? ['world']
+		: [...new Set(entries.filter((entry) => isBelow(entry.path, `${layout.worldsPath}/`))
+			.map((entry) => entry.path.slice(`${layout.worldsPath}/`.length).split('/')[0])
+			.filter((name) => LEGACY_WORLD_ROOTS.has(name)))].sort();
+	return { rootPath: root, worldsPath: layout.worldsPath, layout, evidence: [...evidence], worldRoots };
+}
+
+function discoverCandidates(entries: ImportPreflightEntry[]): ImportRootCandidate[] {
+	const candidates = layoutCandidates(entries).map((layout) => candidateEvidence(entries, layout)).filter((candidate): candidate is ImportRootCandidate => Boolean(candidate));
+	const unique = new Map(candidates.map((candidate) => [`${candidate.rootPath}\0${candidate.worldsPath}`, candidate]));
+	const result = [...unique.values()].sort((a, b) => `${a.rootPath}/${a.worldsPath}`.localeCompare(`${b.rootPath}/${b.worldsPath}`));
+	if (result.length > MAX_IMPORT_CANDIDATES || result.some((candidate) => candidate.rootPath.split('/').filter(Boolean).length > MAX_IMPORT_CANDIDATE_DEPTH || candidate.worldsPath.split('/').filter(Boolean).length > MAX_IMPORT_CANDIDATE_DEPTH)) invalid('Import archive contains too many candidate roots');
+	return result;
+}
+
+function normalizeImportEntries(entries: ImportPreflightEntry[], layout: ImportArchiveLayout): ImportPreflightEntry[] {
+	const normalized = new Map<string, ImportPreflightEntry>();
+	const add = (path: string, kind: 'file' | 'directory', size = 0): void => {
+		const previous = normalized.get(path);
+		if (previous && (previous.kind !== kind || previous.size !== size)) {
+			throw new WorldweaverError('IMPORT_ARCHIVE_PATH_FORBIDDEN', `Archive layout maps multiple entries to ${path}`);
+		}
+		if (!previous) normalized.set(path, { path, kind, size });
+	};
+	if (layout.kind === 'data') {
+		for (const entry of entries) {
+			if (entry.path !== 'data' && !isBelow(entry.path, 'data')) continue;
+			const name = archiveBase(entry.path).toLocaleLowerCase('en-US');
+			if (entry.kind === 'file' && (name === 'server.properties' || name.endsWith('.sh'))) continue;
+			add(entry.path, entry.kind, entry.size);
+		}
+		return [...normalized.values()];
+	}
+	const rootPrefix = layout.rootPath ? `${layout.rootPath}/` : '';
+	const sourcePrefix = layout.source === 'root' ? rootPrefix : `${layout.worldsPath}/`;
+	add('data', 'directory');
+	if (layout.mode === 'direct') add('data/world', 'directory');
+	for (const entry of entries) {
+		if (layout.source !== 'root' && entry.path === layout.worldsPath) continue;
+		if (sourcePrefix ? entry.path.startsWith(sourcePrefix) : true) {
+			if (entry.kind === 'file' && (archiveBase(entry.path).toLocaleLowerCase('en-US') === 'server.properties' || archiveBase(entry.path).toLocaleLowerCase('en-US').endsWith('.sh'))) continue;
+			const relative = sourcePrefix ? entry.path.slice(sourcePrefix.length) : entry.path;
+			const first = relative.split('/')[0];
+			if (layout.source === 'root' && (LEGACY_OPTIONAL_ROOTS.has(first) || (relative === first && LEGACY_OPTIONAL_FILES.has(first)))) continue;
+			if (layout.source === 'root' && layout.mode === 'direct' && !LEGACY_DIRECT_MARKERS.has(first)) continue;
+			if (layout.mode === 'named' && !LEGACY_WORLD_ROOTS.has(first)) continue;
+			add(layout.mode === 'direct' ? `data/world/${relative}` : `data/${relative}`, entry.kind, entry.size);
+			continue;
+		}
+		if (!isBelow(entry.path, layout.rootPath)) continue;
+		const relative = rootPrefix ? entry.path.slice(rootPrefix.length) : entry.path;
+		const first = relative.split('/')[0];
+		if (LEGACY_OPTIONAL_ROOTS.has(first) || (relative === first && LEGACY_OPTIONAL_FILES.has(first))) add(`data/${relative}`, entry.kind, entry.size);
+	}
+	return [...normalized.values()];
+}
+
 function checkDisk(root: string, required: number, reservation?: number): void {
 	if (reservation !== undefined && (!Number.isSafeInteger(reservation) || reservation < required)) {
 		throw new WorldweaverError('IMPORT_RESERVATION_CONFLICT', 'Import disk reservation is insufficient');
@@ -313,17 +467,24 @@ export async function preflightImportArchive(input: PreflightInput): Promise<Imp
 		if (Date.now() > deadline || parsed.expandedBytes > archiveSize * limits.maxCompressionRatio) invalid();
 		const requiredBytes = archiveSize + parsed.expandedBytes + limits.rollbackMarginBytes;
 		checkDisk(input.diskRoot ?? rawPath, requiredBytes, input.reservedBytes);
-		validateImportArchive(parsed.entries);
-		const dataRoot = parsed.entries.find((entry) => entry.path === 'data');
-		if (!dataRoot || dataRoot.kind !== 'directory') invalid('Import archive must contain an explicit data/ directory root');
-		return {
-			ok: true,
-			entries: parsed.entries,
-			fileCount: parsed.entries.filter((entry) => entry.kind === 'file').length,
-			expandedBytes: parsed.expandedBytes,
-			compressedBytes: archiveSize,
-			requiredBytes
-		};
+		const canonical = parsed.entries.some((entry) => entry.path === 'data' && entry.kind === 'directory');
+		const candidates = discoverCandidates(parsed.entries);
+		if (canonical && candidates.length) throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Archive mixes canonical data/ and legacy world roots');
+		if (canonical) {
+			const entries = normalizeImportEntries(parsed.entries, { kind: 'data', rootPath: 'data' });
+			validateImportArchive(entries);
+			return { ok: true, status: 'ready', layout: { kind: 'data', rootPath: 'data' }, entries, fileCount: entries.filter((entry) => entry.kind === 'file').length, expandedBytes: parsed.expandedBytes, compressedBytes: archiveSize, requiredBytes };
+		}
+		const properties = candidates.filter((candidate) => candidate.evidence.includes('server.properties'));
+		const launchers = candidates.filter((candidate) => candidate.evidence.includes('launcher'));
+		const selected = properties.length === 1 ? properties[0] : properties.length === 0 && launchers.length === 1 ? launchers[0] : undefined;
+		if (!selected) {
+			if (!candidates.length) throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Import archive contains no supported world root');
+			return { ok: false, status: 'selection_required', candidates, entries: [], fileCount: 0, expandedBytes: parsed.expandedBytes, compressedBytes: archiveSize, requiredBytes };
+		}
+		const entries = normalizeImportEntries(parsed.entries, selected.layout);
+		validateImportArchive(entries);
+		return { ok: true, status: 'ready', layout: selected.layout, entries, fileCount: entries.filter((entry) => entry.kind === 'file').length, expandedBytes: parsed.expandedBytes, compressedBytes: archiveSize, requiredBytes };
 	} catch (err) {
 		if (err instanceof WorldweaverError) throw err;
 		throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Import archive failed preflight');
@@ -332,13 +493,81 @@ export async function preflightImportArchive(input: PreflightInput): Promise<Imp
 	}
 }
 
-export async function extractImportArchive(archivePath: string, destination: string, timeoutMs = IMPORT_PREFLIGHT_LIMITS.maxDurationMs): Promise<void> {
+function extractedLayout(destination: string): ImportArchiveLayout {
+	const paths = walk(destination).map((path) => ({
+		path: path.slice(destination.length + (destination.endsWith('/') ? 0 : 1)),
+		kind: lstatSync(path).isDirectory() ? 'directory' as const : 'file' as const,
+		size: lstatSync(path).isDirectory() ? 0 : lstatSync(path).size
+	}));
+	if (paths.some((entry) => entry.path === 'data' && entry.kind === 'directory')) return { kind: 'data', rootPath: 'data' };
+	const candidates = discoverCandidates(paths);
+	const properties = candidates.filter((candidate) => candidate.evidence.includes('server.properties'));
+	const launchers = candidates.filter((candidate) => candidate.evidence.includes('launcher'));
+	const selected = properties.length === 1 ? properties[0] : properties.length === 0 && launchers.length === 1 ? launchers[0] : undefined;
+	if (!selected) throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Extracted import layout is not uniquely selectable');
+	return selected.layout;
+}
+
+function removeDetectionFiles(root: string): void {
+	for (const path of walk(root)) {
+		if (!lstatSync(path).isFile()) continue;
+		const name = archiveBase(path).toLocaleLowerCase('en-US');
+		if (name === 'server.properties' || name.endsWith('.sh')) rmSync(path, { force: true });
+	}
+}
+
+function normalizeExtractedImport(destination: string, layout: ImportArchiveLayout): void {
+	if (layout.kind === 'data') {
+		const data = join(destination, 'data');
+		if (existsSync(data)) removeDetectionFiles(data);
+		return;
+	}
+	const data = join(destination, 'data');
+	if (existsSync(data)) throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Extracted import has a competing data/ root');
+	mkdirSync(data, { recursive: true, mode: 0o700 });
+	const root = layout.rootPath ? join(destination, layout.rootPath) : destination;
+	const source = layout.source === 'root' ? root : join(destination, layout.worldsPath);
+	const children = readdirSync(source, { withFileTypes: true });
+	const moveOptional = (): void => {
+		for (const name of [...LEGACY_OPTIONAL_ROOTS, ...LEGACY_OPTIONAL_FILES]) {
+			const optional = join(root, name);
+			if (existsSync(optional)) renameSync(optional, join(data, name));
+		}
+	};
+	if (layout.mode === 'direct') {
+		const world = join(data, 'world');
+		mkdirSync(world, { recursive: true, mode: 0o700 });
+		for (const child of children) {
+			const lower = child.name.toLocaleLowerCase('en-US');
+			if (LEGACY_OPTIONAL_ROOTS.has(child.name) || LEGACY_OPTIONAL_FILES.has(child.name) || lower === 'server.properties' || lower.endsWith('.sh')) continue;
+			if (layout.source === 'container' || LEGACY_DIRECT_MARKERS.has(child.name)) renameSync(join(source, child.name), join(world, child.name));
+		}
+		if (layout.source === 'container') rmSync(source, { recursive: true, force: true });
+	} else {
+		for (const child of children) {
+			if (LEGACY_WORLD_ROOTS.has(child.name)) renameSync(join(source, child.name), join(data, child.name));
+		}
+		if (layout.source === 'container') rmSync(source, { recursive: true, force: true });
+	}
+	moveOptional();
+	removeDetectionFiles(data);
+}
+
+export async function extractImportArchive(
+	archivePath: string,
+	destination: string,
+	layoutOrTimeout: ImportArchiveLayout | number = IMPORT_PREFLIGHT_LIMITS.maxDurationMs,
+	timeoutArg = IMPORT_PREFLIGHT_LIMITS.maxDurationMs
+): Promise<void> {
+	const layout = typeof layoutOrTimeout === 'number' ? undefined : layoutOrTimeout;
+	const timeoutMs = typeof layoutOrTimeout === 'number' ? layoutOrTimeout : timeoutArg;
 	mkdirSync(destination, { recursive: true, mode: 0o700 });
 	const format = await detectArchiveFormat(archivePath);
 	const result = format === 'zip'
 		? await runProcess({ executable: 'unzip', args: ['-qq', '-o', archivePath, '-d', destination], timeoutMs, maxOutputBytes: 1024 })
 		: await runProcess({ executable: 'tar', args: format === 'tar.zst' ? ['--zstd', '-xf', archivePath, '-C', destination, '--no-same-owner', '--no-same-permissions', '--keep-old-files'] : ['-xf', archivePath, '-C', destination, '--no-same-owner', '--no-same-permissions', '--keep-old-files'], timeoutMs, maxOutputBytes: 1024 });
 	if (result.exitCode !== 0) throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Import archive extraction failed');
+	normalizeExtractedImport(destination, layout ?? extractedLayout(destination));
 	for (const path of walk(destination)) {
 		const entry = lstatSync(path);
 		if (entry.isSymbolicLink() || entry.isCharacterDevice() || entry.isBlockDevice() || entry.isFIFO()) {

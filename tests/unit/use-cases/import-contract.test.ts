@@ -23,6 +23,7 @@ describe('import archive contract', () => {
 		expect(result.schemaVersion).toBe(1);
 		expect(result.includedPaths).toContain('data/world/playerdata/player.dat');
 		expect(result.optionalPaths).toContain('data/config/example.toml');
+		expect(result.entries.every((entry) => entry.path === 'data' || entry.path.startsWith('data/'))).toBe(true);
 	});
 
 	it('rejects missing data root, traversal, absolute, and malformed paths', () => {

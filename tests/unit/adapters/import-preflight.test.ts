@@ -24,3 +24,141 @@ for (const format of ['tar', 'zip'] as const) {
 		}
 	});
 }
+
+for (const wrapper of ['', 'server']) {
+	it(`normalizes ${wrapper ? 'server/worlds' : 'worlds'} ZIP imports`, async () => {
+		const root = mkdtempSync(join(tmpdir(), 'worldweaver-import-layout-'));
+		try {
+			const serverRoot = wrapper ? join(root, wrapper) : root;
+			mkdirSync(join(serverRoot, 'worlds', 'region'), { recursive: true });
+			writeFileSync(join(serverRoot, 'worlds', 'level.dat'), 'world');
+			writeFileSync(join(serverRoot, 'worlds', 'region', 'r.0.0.mca'), 'region');
+			writeFileSync(join(serverRoot, 'server.properties'), 'level-name=world');
+			writeFileSync(join(serverRoot, 'eula.txt'), 'eula=true');
+			const archive = join(root, `${wrapper || 'root'}-worlds.zip`);
+			execFileSync('zip', ['-qr', archive, wrapper || 'worlds', ...(wrapper ? [] : ['server.properties', 'eula.txt'])], { cwd: root });
+			const result = await preflightImportArchive({ archivePath: archive, diskRoot: root });
+			expect(result.entries.some((entry) => entry.path === 'data/world/level.dat')).toBe(true);
+			expect(result.entries.some((entry) => entry.path === 'data/worlds')).toBe(false);
+			const destination = join(root, 'out');
+			await extractImportArchive(archive, destination);
+			expect(readFileSync(join(destination, 'data', 'world', 'level.dat'), 'utf8')).toBe('world');
+			expect(readFileSync(join(destination, 'data', 'world', 'region', 'r.0.0.mca'), 'utf8')).toBe('region');
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+}
+
+it('normalizes named world roots inside worlds/', async () => {
+	const root = mkdtempSync(join(tmpdir(), 'worldweaver-import-named-'));
+	try {
+		mkdirSync(join(root, 'worlds', 'world'), { recursive: true });
+		mkdirSync(join(root, 'worlds', 'world_nether'), { recursive: true });
+		writeFileSync(join(root, 'worlds', 'world', 'level.dat'), 'overworld');
+		writeFileSync(join(root, 'worlds', 'world_nether', 'level.dat'), 'nether');
+		writeFileSync(join(root, 'server.properties'), 'level-name=world');
+		const archive = join(root, 'named.zip');
+		execFileSync('zip', ['-qr', archive, 'worlds', 'server.properties'], { cwd: root });
+		const result = await preflightImportArchive({ archivePath: archive, diskRoot: root });
+		expect(result.entries.some((entry) => entry.path === 'data/world/level.dat')).toBe(true);
+		expect(result.entries.some((entry) => entry.path === 'data/world_nether/level.dat')).toBe(true);
+		const destination = join(root, 'out');
+		await extractImportArchive(archive, destination);
+		expect(readFileSync(join(destination, 'data', 'world_nether', 'level.dat'), 'utf8')).toBe('nether');
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+it('rejects ambiguous worlds roots', async () => {
+	const root = mkdtempSync(join(tmpdir(), 'worldweaver-import-ambiguous-'));
+	try {
+		for (const name of ['one', 'two']) {
+			mkdirSync(join(root, name, 'worlds'), { recursive: true });
+			writeFileSync(join(root, name, 'worlds', 'level.dat'), name);
+			writeFileSync(join(root, name, 'server.properties'), 'level-name=world');
+		}
+		const archive = join(root, 'ambiguous.zip');
+		execFileSync('zip', ['-qr', archive, 'one', 'two'], { cwd: root });
+		const result = await preflightImportArchive({ archivePath: archive, diskRoot: root });
+		expect(result.ok).toBe(false);
+		if (!result.ok) {
+			expect(result.status).toBe('selection_required');
+			expect(result.candidates).toHaveLength(2);
+			expect(result.candidates.map((candidate) => candidate.rootPath)).toEqual(['one', 'two']);
+		}
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+it('uses one valid launcher as fallback without copying or executing it', async () => {
+	const root = mkdtempSync(join(tmpdir(), 'worldweaver-import-launcher-'));
+	try {
+		mkdirSync(join(root, 'server', 'worlds'), { recursive: true });
+		writeFileSync(join(root, 'server', 'worlds', 'level.dat'), 'world');
+		writeFileSync(join(root, 'server', 'start;touch-PWNED.sh'), 'touch PWNED');
+		const archive = join(root, 'launcher.zip');
+		execFileSync('zip', ['-qr', archive, 'server'], { cwd: root });
+		const result = await preflightImportArchive({ archivePath: archive, diskRoot: root });
+		expect(result.ok).toBe(true);
+		if (result.ok) {
+			expect(result.layout.kind).toBe('worlds');
+			const destination = join(root, 'out');
+			await extractImportArchive(archive, destination, result.layout);
+			expect(readFileSync(join(destination, 'data', 'world', 'level.dat'), 'utf8')).toBe('world');
+			expect(() => readFileSync(join(root, 'PWNED'))).toThrow();
+			expect(() => readFileSync(join(destination, 'data', 'world', 'start;touch-PWNED.sh'))).toThrow();
+		}
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+it('returns bounded manual candidates when markers are absent', async () => {
+	const root = mkdtempSync(join(tmpdir(), 'worldweaver-import-manual-'));
+	try {
+		for (const name of ['one', 'two']) {
+			mkdirSync(join(root, name, 'worlds'), { recursive: true });
+			writeFileSync(join(root, name, 'worlds', 'level.dat'), name);
+		}
+		const archive = join(root, 'manual.zip');
+		execFileSync('zip', ['-qr', archive, 'one', 'two'], { cwd: root });
+		const result = await preflightImportArchive({ archivePath: archive, diskRoot: root });
+		expect(result.ok).toBe(false);
+		if (!result.ok) {
+			expect(result.status).toBe('selection_required');
+			expect(result.candidates.every((candidate) => candidate.evidence[0] === 'manual')).toBe(true);
+		}
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+it('keeps markerless archives with no safe world candidate as hard failures', async () => {
+	const root = mkdtempSync(join(tmpdir(), 'worldweaver-import-no-root-'));
+	try {
+		writeFileSync(join(root, 'README.txt'), 'not a world');
+		const archive = join(root, 'empty.zip');
+		execFileSync('zip', ['-q', archive, 'README.txt'], { cwd: root });
+		await expect(preflightImportArchive({ archivePath: archive, diskRoot: root })).rejects.toThrow('no supported world root');
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+it('rejects canonical and legacy roots mixed in one archive', async () => {
+	const root = mkdtempSync(join(tmpdir(), 'worldweaver-import-mixed-'));
+	try {
+		mkdirSync(join(root, 'data', 'world'), { recursive: true });
+		writeFileSync(join(root, 'data', 'world', 'level.dat'), 'canonical');
+		mkdirSync(join(root, 'backup', 'worlds'), { recursive: true });
+		writeFileSync(join(root, 'backup', 'worlds', 'level.dat'), 'legacy');
+		const archive = join(root, 'mixed.zip');
+		execFileSync('zip', ['-qr', archive, 'data', 'backup'], { cwd: root });
+		await expect(preflightImportArchive({ archivePath: archive, diskRoot: root })).rejects.toThrow('mixes canonical data');
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
