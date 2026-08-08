@@ -69,8 +69,13 @@ jobs:
           push-to-registry: true
 
       - name: Validate release artifacts
+        env:
+          WORLDWEAVER_HOST_ROOT: /tmp/worldweaver-release
+          WORLDWEAVER_HTTPS_HOST: 192.168.50.7
         run: |
           docker compose -f compose.yaml config --quiet
+          docker compose -f compose.yaml --profile https config --quiet
+          test -s Caddyfile
           sh -n install.sh
 
       - name: Record image digest
@@ -86,8 +91,8 @@ jobs:
             echo "- Release tag: \`${{ github.event.release.tag_name }}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload release installer and Compose file
+      - name: Upload release installer, Compose file, and HTTPS gateway config
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$RELEASE_TAG" compose.yaml install.sh --clobber
+        run: gh release upload "$RELEASE_TAG" compose.yaml Caddyfile install.sh --clobber

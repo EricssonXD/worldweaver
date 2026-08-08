@@ -134,3 +134,31 @@ services:
       timeout: 5s
       retries: 3
       start_period: 20s
+
+  worldweaver-https:
+    image: caddy:2-alpine
+    container_name: worldweaver-https
+    profiles: [https]
+    restart: unless-stopped
+    depends_on:
+      worldweaver:
+        condition: service_healthy
+    environment:
+      WORLDWEAVER_HTTPS_HOST: "${WORLDWEAVER_HTTPS_HOST:-localhost}"
+      WORLDWEAVER_UPSTREAM_PORT: "3000"
+    ports:
+      - "${WORLDWEAVER_HTTPS_BIND:-0.0.0.0}:443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - worldweaver_caddy_data:/data
+      - worldweaver_caddy_config:/config
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  worldweaver_caddy_data:
+  worldweaver_caddy_config:

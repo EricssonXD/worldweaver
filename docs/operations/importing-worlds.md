@@ -15,7 +15,7 @@ The selected target must be an exact, authoritative Fabric Modrinth project/vers
 ## Transfer modes
 
 - **Same host:** place the prebuilt `.tar.zst`, `.tar`, or `.zip` archive in the service-owned `imports/` directory and choose it from `/imports`.
-- **Browser:** choose a `.tar.zst`, `.tar`, or `.zip` archive in the import page. Uploads are resumable chunks; the capability is sent in an Authorization header and is never a URL parameter.
+- **Browser:** choose a `.tar.zst`, `.tar`, or `.zip` archive in the import page. Uploads are resumable chunks; the capability is sent in an Authorization header and is never a URL parameter. For a LAN IP, use the optional HTTPS gateway and configure the exact HTTPS origin in `WORLDWEAVER_ORIGIN` and `WORLDWEAVER_ORIGINS`; HTTP LAN pages do not expose `crypto.subtle`.
 - **Remote CLI:** create a remote import session in the web UI, then run:
 
   ```sh
@@ -27,6 +27,12 @@ The selected target must be an exact, authoritative Fabric Modrinth project/vers
   ```
 
   Use HTTPS except for local development. The CLI creates the archive from the explicit source directory and sends only the allowlisted data roots.
+
+For Cockpit-like LAN access without installing a client certificate, enable the
+HTTPS Compose profile with `WORLDWEAVER_HTTPS_HOST` set to the server IP. The
+browser may show a self-signed certificate warning; accepting it enables the
+secure context but does not provide trusted server identity against an active
+man-in-the-middle. Install/trust the internal CA for that stronger guarantee.
 
 ## Review and apply
 

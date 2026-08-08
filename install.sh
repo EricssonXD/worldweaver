@@ -1,7 +1,9 @@
 #!/usr/bin/env sh
 set -eu
 
-RELEASE_URL="${WORLDWEAVER_RELEASE_URL:-https://github.com/EricssonXD/worldweaver/releases/latest/download/compose.yaml}"
+RELEASE_BASE_URL="${WORLDWEAVER_RELEASE_BASE_URL:-https://github.com/EricssonXD/worldweaver/releases/latest/download}"
+RELEASE_URL="${WORLDWEAVER_RELEASE_URL:-$RELEASE_BASE_URL/compose.yaml}"
+CADDYFILE_URL="${WORLDWEAVER_CADDYFILE_URL:-$RELEASE_BASE_URL/Caddyfile}"
 INSTALL_DIR=$PWD
 
 fail() {
@@ -44,9 +46,29 @@ docker_gid=$(stat -c '%g' /var/run/docker.sock 2>/dev/null) || fail "GNU stat is
 
 compose_file="$INSTALL_DIR/compose.yaml"
 tmp_file="$compose_file.tmp.$$"
-trap 'rm -f "$tmp_file"' EXIT
+caddyfile="$INSTALL_DIR/Caddyfile"
+caddy_tmp="$caddyfile.tmp.$$"
+trap 'rm -f "$tmp_file" "$caddy_tmp"' EXIT
 curl -fsSL "$RELEASE_URL" -o "$tmp_file"
 mv "$tmp_file" "$compose_file"
+
+case ",${COMPOSE_PROFILES:-}," in
+  *,https,*)
+    [ -n "${WORLDWEAVER_HTTPS_HOST:-}" ] || fail "WORLDWEAVER_HTTPS_HOST is required when COMPOSE_PROFILES includes https"
+    curl -fsSL "$CADDYFILE_URL" -o "$caddy_tmp"
+    mv "$caddy_tmp" "$caddyfile"
+    worldweaver_origin="${WORLDWEAVER_ORIGIN:-https://$WORLDWEAVER_HTTPS_HOST}"
+    case "$worldweaver_origin" in
+      https://*) ;;
+      *) fail "WORLDWEAVER_ORIGIN must use https when COMPOSE_PROFILES includes https" ;;
+    esac
+    worldweaver_origins="${WORLDWEAVER_ORIGINS:-$worldweaver_origin}"
+    ;;
+  *)
+    worldweaver_origin="${WORLDWEAVER_ORIGIN:-http://localhost:25555}"
+    worldweaver_origins="${WORLDWEAVER_ORIGINS:-$worldweaver_origin}"
+    ;;
+esac
 
 if [ -f "$INSTALL_DIR/.env" ]; then
   backup="$INSTALL_DIR/.env.worldweaver-backup.$(date +%s)"
@@ -60,8 +82,11 @@ WORLDWEAVER_GID=$gid
 DOCKER_GID=$docker_gid
 WORLDWEAVER_HOST_ROOT="$root"
 WORLDWEAVER_BIND=${WORLDWEAVER_BIND:-127.0.0.1}
-WORLDWEAVER_ORIGIN=${WORLDWEAVER_ORIGIN:-http://localhost:25555}
-WORLDWEAVER_ORIGINS=${WORLDWEAVER_ORIGINS:-${WORLDWEAVER_ORIGIN:-http://localhost:25555}}
+WORLDWEAVER_ORIGIN=$worldweaver_origin
+WORLDWEAVER_ORIGINS=$worldweaver_origins
+COMPOSE_PROFILES=${COMPOSE_PROFILES:-}
+WORLDWEAVER_HTTPS_HOST=${WORLDWEAVER_HTTPS_HOST:-}
+WORLDWEAVER_HTTPS_BIND=${WORLDWEAVER_HTTPS_BIND:-0.0.0.0}
 TZ=${TZ:-UTC}
 EOF_ENV
 
@@ -69,4 +94,7 @@ docker compose --env-file "$INSTALL_DIR/.env" -f "$compose_file" up -d
 
 printf '\nWorldweaver is running in %s\n' "$INSTALL_DIR"
 printf 'Data root: %s\n' "$root"
-printf 'Open: http://localhost:25555\n'
+case ",${COMPOSE_PROFILES:-}," in
+  *,https,*) printf 'Open: https://%s\n' "$WORLDWEAVER_HTTPS_HOST" ;;
+  *) printf 'Open: http://localhost:25555\n' ;;
+esac
