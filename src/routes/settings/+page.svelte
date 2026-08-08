@@ -10,8 +10,11 @@
 	let configured = $state(untrack(() => data.curseforgeApiKey.configured));
 	let preview = $state(untrack(() => data.curseforgeApiKey.preview));
 	let updateState = $state<string>(untrack(() => data.updateStatus.state));
+	let httpsSettings = $state(untrack(() => data.httpsSettings));
+	let httpsApplyState = $state<string>(untrack(() => data.httpsSettingsApply.state));
 	let message = $state('');
 	let updateMessage = $state('');
+	let httpsMessage = $state('');
 
 	const submit = () => {
 		message = '';
@@ -25,6 +28,21 @@
 				message = configured ? 'CurseForge API key saved.' : 'CurseForge API key cleared.';
 			}
 			await update({ reset: true, invalidateAll: true });
+		};
+	};
+
+	const submitHttps = () => {
+		httpsMessage = '';
+		return async ({ result, update }: { result: { type: string; data?: unknown }; update: (options: { reset: boolean; invalidateAll: boolean }) => Promise<void> }) => {
+			if (result.type === 'failure') {
+				httpsMessage = (result.data as { message?: string })?.message ?? 'Could not apply HTTPS settings';
+			} else if (result.type === 'success') {
+				const saved = result.data as { httpsSettings?: typeof httpsSettings; httpsSettingsApply?: { state?: string } };
+				if (saved.httpsSettings) httpsSettings = saved.httpsSettings;
+				httpsApplyState = saved.httpsSettingsApply?.state ?? 'applying';
+				httpsMessage = 'HTTPS settings are being applied. The page may reconnect after the service restarts.';
+			}
+			await update({ reset: false, invalidateAll: true });
 		};
 	};
 
@@ -67,6 +85,46 @@
 					<Field.FieldDescription>{configured ? `Configured: ${preview}. Leave blank to clear it.` : 'Required for CurseForge modpack search and installation.'}</Field.FieldDescription>
 				</Field.Field>
 				<Button type="submit">Save API key</Button>
+			</form>
+		</Card.Content>
+	</Card.Root>
+
+	<Card.Root class="mt-6">
+		<Card.Header>
+			<Card.Title>LAN HTTPS access</Card.Title>
+			<Card.Description>Manage the HTTPS gateway, certificate host, and exact browser origins. Applying changes recreates the deployment.</Card.Description>
+		</Card.Header>
+		<Card.Content>
+			{#if httpsMessage}<p class="mb-4 rounded-md border bg-muted/30 p-3 text-sm" role="status" aria-live="polite">{httpsMessage}</p>{/if}
+			{#if httpsApplyState === 'failed'}<p class="mb-4 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive" role="alert">The last HTTPS settings apply failed. Check the deployment logs and try again.</p>{/if}
+			<form method="post" action="?/saveHttps" use:enhance={submitHttps} class="flex flex-col gap-4">
+				<Field.FieldGroup class="gap-4">
+					<Field.Field>
+						<Field.FieldLabel for="httpsEnabled">Enable LAN HTTPS</Field.FieldLabel>
+						<label class="flex items-start gap-2 text-sm"><input id="httpsEnabled" name="httpsEnabled" type="checkbox" value="on" checked={httpsSettings.enabled} /><span>Expose the optional HTTPS gateway on port 443.</span></label>
+					</Field.Field>
+					<Field.Field>
+						<Field.FieldLabel for="httpsHost">Certificate host or IPv4 address</Field.FieldLabel>
+						<Input id="httpsHost" name="httpsHost" value={httpsSettings.host} placeholder="192.168.50.7" autocomplete="off" spellcheck="false" />
+						<Field.FieldDescription>The generated certificate includes this host as its Subject Alternative Name.</Field.FieldDescription>
+					</Field.Field>
+					<Field.Field>
+						<Field.FieldLabel for="httpsBind">HTTPS listen address</Field.FieldLabel>
+						<Input id="httpsBind" name="httpsBind" value={httpsSettings.bind} placeholder="0.0.0.0" autocomplete="off" spellcheck="false" />
+						<Field.FieldDescription>Use 0.0.0.0 for LAN access or a specific local IPv4 address.</Field.FieldDescription>
+					</Field.Field>
+					<Field.Field>
+						<Field.FieldLabel for="httpsOrigin">Canonical origin</Field.FieldLabel>
+						<Input id="httpsOrigin" name="httpsOrigin" value={httpsSettings.origin} placeholder="https://192.168.50.7" autocomplete="off" spellcheck="false" />
+						<Field.FieldDescription>When HTTPS is enabled, this must be https:// followed by the certificate host.</Field.FieldDescription>
+					</Field.Field>
+					<Field.Field>
+						<Field.FieldLabel for="httpsOrigins">Allowed browser origins</Field.FieldLabel>
+						<textarea id="httpsOrigins" name="httpsOrigins" rows="3" spellcheck="false" class="min-h-20 rounded-md border bg-background px-3 py-2 text-sm" value={httpsSettings.origins}></textarea>
+						<Field.FieldDescription>Comma-separated exact origins. Paths, wildcards, and query strings are rejected.</Field.FieldDescription>
+					</Field.Field>
+				</Field.FieldGroup>
+				<Button type="submit" disabled={httpsApplyState === 'applying'}>{httpsApplyState === 'applying' ? 'Applying…' : 'Save and apply HTTPS settings'}</Button>
 			</form>
 		</Card.Content>
 	</Card.Root>

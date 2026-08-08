@@ -59,7 +59,7 @@ capability checks.
 ## Scope Boundaries
 
 - Do not bypass secure-context requirements or permit remote HTTP capability requests.
-- Do not turn the origin allowlist into a wildcard, hostname suffix rule, or database/UI setting; exact environment-configured origins remain the security boundary.
+- Do not turn the origin allowlist into a wildcard or hostname suffix rule; the authenticated Settings UI may edit only validated exact origins and remains the security boundary.
 - Do not require automatic certificate installation on client devices.
 - Do not add public ACME/domain management for private LAN IPs.
 - Do not patch generated `build/index.js` or replace the SvelteKit/Bun adapter startup.
@@ -70,7 +70,6 @@ capability checks.
 
 - A trusted local-CA distribution workflow for managed client devices, which would remove the browser warning.
 - Multiple HTTPS hostnames/IPs with certificate SAN generation and corresponding origin-list tooling.
-- A UI for editing origin/TLS settings; these values affect deployment trust boundaries and require a restart, so environment configuration is the smaller and safer first surface.
 
 ---
 
@@ -109,7 +108,7 @@ capability checks.
 - **Use an opt-in Nginx gateway rather than changing Bun startup.** The current adapter owns the generated `Bun.serve` entrypoint and has no TLS configuration surface. A sidecar keeps generated build artifacts untouched and preserves WebSocket proxying.
 - **Generate a persisted IP-SAN certificate in the app container.** The runtime explicitly installs OpenSSL, so startup can generate the certificate in the persistent state root before Bun starts. This avoids the private-IP handshake failure observed with the candidate Caddy internal-TLS path while retaining the no-client-install warning/exception flow.
 - **Keep the existing app HTTP listener as the gateway upstream.** The application still listens on its container port and healthcheck; Nginx owns the public HTTPS port and forwards requests over the Compose network.
-- **Keep origin configuration in environment variables.** Set the external `ORIGIN`/`WORLDWEAVER_ORIGIN` and matching `WORLDWEAVER_ORIGINS` to the HTTPS origin, e.g. `https://192.168.50.7`, and require an explicit HTTPS-host/profile setting to enable the gateway. The external `ORIGIN` matters because SvelteKit's request URL must also resolve as HTTPS; forwarded headers alone are not sufficient for the capability gate.
+- **Keep origin configuration in the deployment environment.** Set the external `ORIGIN`/`WORLDWEAVER_ORIGIN` and matching `WORLDWEAVER_ORIGINS` to the HTTPS origin, e.g. `https://192.168.50.7`, and require an explicit HTTPS-host/profile setting to enable the gateway. The authenticated Settings UI writes a dedicated validated Compose env file and recreates the managed services; it never widens the allowlist or accepts arbitrary deployment paths. The external `ORIGIN` matters because SvelteKit's request URL must also resolve as HTTPS; forwarded headers alone are not sufficient for the capability gate.
 - **Keep the default deployment unchanged.** The gateway is behind a Compose profile or equivalent explicit opt-in. Existing localhost HTTP installs do not unexpectedly claim port 443 or change certificate behavior.
 - **Bind the application HTTP port locally by default.** The HTTPS endpoint is the LAN surface; the upstream HTTP port remains localhost-only unless the operator deliberately changes `WORLDWEAVER_BIND`. The gateway host/IP setting controls certificate identity, while the HTTPS bind setting controls the actual listener address; do not conflate them.
 - **Keep proxy trust narrow.** The app should not be remotely reachable outside the gateway when it relies on forwarded host/protocol headers. Compose-local Nginx is the only intended forwarding proxy.
@@ -123,7 +122,7 @@ capability checks.
 ### Resolved During Planning
 
 - **Why does Cockpit work?** It serves HTTPS directly and uses a self-signed certificate when no trusted certificate is installed; the browser can proceed after the certificate warning.
-- **Should the whitelist be a UI setting?** No. The repository already has `WORLDWEAVER_ORIGINS`; keep it as restart-required deployment configuration rather than adding mutable runtime trust policy.
+- **Should the whitelist be a UI setting?** Yes, with exact-origin validation and a managed Compose restart. The UI writes deployment state rather than widening the runtime policy or accepting wildcard values.
 - **Should Worldweaver bypass HTTP restrictions?** No. HTTPS is required for Web Crypto and bearer capability confidentiality.
 - **Should TLS be implemented by patching the Bun adapter?** No. Use an Nginx gateway to avoid generated-build changes and adapter coupling; generate the certificate in the existing runtime before the app starts.
 
@@ -223,11 +222,17 @@ WebSocket.
 - Modify: `setup.sh`
 - Modify: `README.md`
 - Modify: `docs/operations/importing-worlds.md`
+- Modify: `src/routes/settings/+page.server.ts`
+- Modify: `src/routes/settings/+page.svelte`
+- Create: `src/lib/shared/https-settings.ts`
+- Create: `src/lib/server/adapters/runtime/https-settings.ts`
+- Test: `tests/unit/shared/https-settings.test.ts`
+- Test: `tests/unit/adapters/https-settings.test.ts`
 - Test: `tests/unit/shared/origins.test.ts` if existing origin tests need expansion; otherwise add the smallest focused origin configuration test
 
 **Approach:**
 - Document the required configuration: external `ORIGIN`/`WORLDWEAVER_ORIGIN=https://192.168.50.7` and matching `WORLDWEAVER_ORIGINS=https://192.168.50.7`. Explain that the existing Compose mapping supplies `ORIGIN` to SvelteKit, whose HTTPS URL is required by the capability middleware.
-- Document the HTTPS opt-in/profile and host setting without hardcoding the user's IP as a universal default.
+- Expose the HTTPS opt-in/profile, certificate host, bind address, canonical origin, and exact allowlist in the authenticated Settings page. Validate them before writing a dedicated deployment env file and recreating the managed Compose services.
 - Keep origin values exact, scheme-aware, and path-free; list additional exact origins comma-separated when needed.
 - Explain that the client may proceed past a self-signed certificate warning and that installing a managed local CA certificate is optional for removing the warning and strengthening server identity.
 - Make installer/setup output preserve existing `.env` values and avoid overwriting a configured HTTPS/origin setup during upgrades.
@@ -254,9 +259,10 @@ WebSocket.
 
 **Files:**
 - Modify: `tests/docker/release-compose.test.ts` if gateway checks belong there
+- Modify: `tests/integration/smoke.test.ts`
 - Test: `tests/docker/release-compose.test.ts`
 - Test: `tests/unit/shared/origins.test.ts`
-- Manual QA: browser secure-context and upload verification through the HTTPS gateway
+- Manual QA: browser secure-context and Settings UI verification through the HTTPS gateway
 
 **Approach:**
 - Build and start the production server/gateway with an isolated temporary root and configured HTTPS IP/host.
@@ -295,7 +301,7 @@ WebSocket.
 - Test: `tests/docker/release-compose.test.ts` for the documented release asset/config contract
 
 **Approach:**
-- Document the exact LAN setup for `192.168.50.7`, including HTTPS profile enablement, origin variables, port 443 availability, certificate warning behavior, and browser checks.
+- Document the exact LAN setup for `192.168.50.7`, including HTTPS profile enablement, Settings UI fields, origin variables, port 443 availability, certificate warning behavior, and browser checks.
 - Explain that deleting the persistent TLS directory regenerates the certificate and may require accepting a new browser exception.
 - Include rollback to HTTP-only mode by disabling the profile while keeping the existing localhost origin configuration.
 - Keep the Docker socket and LAN exposure trust boundary explicit.

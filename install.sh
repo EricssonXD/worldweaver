@@ -67,11 +67,12 @@ trap 'rm -f "$tmp_file" "$https_config_tmp"' EXIT
 curl -fsSL "$RELEASE_URL" -o "$tmp_file"
 mv "$tmp_file" "$compose_file"
 
+curl -fsSL "$HTTPS_CONFIG_URL" -o "$https_config_tmp"
+mv "$https_config_tmp" "$https_config"
+
 case ",${COMPOSE_PROFILES:-}," in
   *,https,*)
     [ -n "${WORLDWEAVER_HTTPS_HOST:-}" ] || fail "WORLDWEAVER_HTTPS_HOST is required when COMPOSE_PROFILES includes https"
-    curl -fsSL "$HTTPS_CONFIG_URL" -o "$https_config_tmp"
-    mv "$https_config_tmp" "$https_config"
     worldweaver_origin="${WORLDWEAVER_ORIGIN:-https://$WORLDWEAVER_HTTPS_HOST}"
     case "$worldweaver_origin" in
       https://*) ;;

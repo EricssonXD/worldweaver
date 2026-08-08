@@ -87,8 +87,11 @@ window.isSecureContext
 !!window.crypto?.subtle
 ```
 
-The release installer downloads the HTTPS gateway configuration when
-`COMPOSE_PROFILES` includes `https` and `WORLDWEAVER_HTTPS_HOST` is set.
+The release installer downloads the HTTPS gateway configuration for later use.
+After the first login, the same values can be edited under **Settings → LAN HTTPS
+access**. Saving validates the exact origins, writes the deployment configuration,
+and recreates the Worldweaver Compose services; the current browser session may
+briefly reconnect.
 
 ## Development
 

@@ -34,7 +34,9 @@ application generates a persistent self-signed certificate with that IP in its
 Subject Alternative Name. The browser may show a certificate warning;
 accepting it enables the secure context but does not provide trusted server
 identity against an active man-in-the-middle. Install/trust the certificate
-through a managed local CA for that stronger guarantee.
+through a managed local CA for that stronger guarantee. After login, the host,
+bind address, canonical origin, and exact allowlist can also be edited under
+**Settings → LAN HTTPS access**; applying changes recreates the Compose services.
 
 ## Review and apply
 
