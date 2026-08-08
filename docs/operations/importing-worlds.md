@@ -1,21 +1,76 @@
 # Importing an existing Fabric world
 
-Worldweaver imports a stopped Fabric server into a **new** shard. It never replaces an existing shard and owns the target shard's manifest, Compose file, environment, secrets, ports, and runtime settings.
+Worldweaver imports a stopped Fabric server into a **new** shard. It never
+replaces an existing shard and owns the target shard's manifest, Compose file,
+environment, secrets, ports, and runtime settings.
 
 ## Prepare the source
 
 1. Stop the Fabric server.
 2. Run `save-all flush` before creating the archive.
-3. Create a `.tar.zst`, `.tar`, or `.zip` archive with an explicit `data/` directory root.
-4. Include only `world/`, `world_nether/`, `world_the_end/`, and optionally `config/`, `defaultconfigs/`, `kubejs/`, `ops.json`, and `whitelist.json`.
-5. Do not include `server.properties`, `mods`, jars, libraries, logs, crash reports, `.env`, Compose files, secrets, or Worldweaver manifests.
+3. Create a `.tar.zst`, `.tar`, or `.zip` archive.
+4. Include a supported world layout (below).
+5. Do not include runtime files, secrets, mods, libraries, logs, crash reports,
+   Compose files, or Worldweaver-owned artifacts.
 
-The selected target must be an exact, authoritative Fabric Modrinth project/version. Direct arbitrary Fabric runtime synthesis is not supported.
+### Supported layouts and detection order
+
+The archive may use the existing canonical envelope or a server-style layout:
+
+- **Canonical:** an explicit top-level `data/` containing `world/` and optional
+  `world_nether/`, `world_the_end/`, `config/`, `defaultconfigs/`, `kubejs/`,
+  `ops.json`, or `whitelist.json`.
+- **Worlds container:** `worlds/` directly at the archive root, or under a
+  wrapper such as `server/worlds/`. It may contain direct world markers or named
+  roots such as `world/`, `world_nether/`, and `world_the_end`.
+- **World-root layout:** a supported world root under a server directory, with
+  recognized world data such as `level.dat`, `region`, `playerdata`, `data`,
+  `DIM-1`, `DIM1`, or `session.lock`.
+- **Launcher-marked layout:** one regular `.sh` filename in the candidate server
+  root or its bounded launcher subtree, alongside a supported world layout.
+  The filename is evidence only; script contents are never read, sourced, or
+  executed.
+- **Markerless layout:** one or more bounded archive-relative prefixes that
+  contain recognized world data can be chosen manually.
+
+Root detection is deterministic:
+
+1. A unique valid `server.properties` root is selected first.
+2. If no valid properties root exists, a unique valid `.sh` launcher root is
+   selected.
+3. Multiple valid roots, or markerless archives with safe candidates, show an
+   interactive root chooser to the authenticated browser owner.
+4. Zero safe candidates, malformed/unsafe archives, checksum failures, disk
+   failures, and resource-limit failures remain hard failures. They are never
+   made selectable.
+
+A selected legacy layout is normalized into the same `data/` tree as a
+canonical archive. The selected root is stored against the staged archive
+digest, survives reloads and worker restarts, and is reused during final apply.
+Worldweaver never accepts a host filesystem path from the chooser.
+
+## Files that are excluded
+
+The following are detection evidence or runtime material, not imported data:
+
+- `server.properties`, `.sh` launcher files, and `eula.txt`
+- mods, JARs, libraries, logs, crash reports, and generated runtime files
+- `.env`, Compose files, secrets, and Worldweaver manifests
+
+The target shard's runtime, manifest, Compose configuration, environment,
+ports, and secrets always come from the reviewed target configuration. Source
+runtime configuration is not copied into the target.
+
+The selected target must be an exact, authoritative Fabric Modrinth
+project/version. Direct arbitrary Fabric runtime synthesis is not supported.
 
 ## Transfer modes
 
-- **Same host:** place the prebuilt `.tar.zst`, `.tar`, or `.zip` archive in the service-owned `imports/` directory and choose it from `/imports`.
-- **Browser:** choose a `.tar.zst`, `.tar`, or `.zip` archive in the import page. Uploads are resumable chunks; the capability is sent in an Authorization header and is never a URL parameter.
+- **Same host:** place the prebuilt archive in the service-owned `imports/`
+  directory and choose it from `/imports`.
+- **Browser:** choose an archive in the import page. Uploads are resumable
+  chunks; the capability is sent in an Authorization header and is never a URL
+  parameter.
 - **Remote CLI:** create a remote import session in the web UI, then run:
 
   ```sh
@@ -26,16 +81,47 @@ The selected target must be an exact, authoritative Fabric Modrinth project/vers
     --source-stopped
   ```
 
-  Use HTTPS except for local development. The CLI creates the archive from the explicit source directory and sends only the allowlisted data roots.
+  Use HTTPS except for local development. The CLI creates the archive from the
+  explicit source directory and sends only the allowlisted data roots. Root
+  selection itself remains a browser-owner action in v1.
 
 ## Review and apply
 
-Verification reports the archive size, dimensions, include set, and unverified suggestions. Edit the shard values, confirm the include set, then confirm **Create shard and import**. Worldweaver creates the compatible shard first and applies only its `data/` tree.
+Verification reports the archive size, dimensions, include set, and unverified
+suggestions. Edit the shard values, confirm the include set, then confirm
+**Create shard and import**. Worldweaver creates the compatible shard first and
+applies only its normalized `data/` tree.
 
-Leave the target stopped for `applied_unverified`, or select start to require a TCP readiness check against the published host port. Existing shard data and Worldweaver-owned files are not overwritten.
+When a chooser appears, select exactly one archive-relative root. No option is
+preselected. Choosing a root starts one fenced re-verification; repeated
+submissions of the same choice are idempotent. Review and final confirmation
+remain unavailable until the selected layout produces an inventory.
 
-## Disk and recovery
+Leave the target stopped for `applied_unverified`, or select start to require a
+TCP readiness check against the published host port. Existing shard data and
+Worldweaver-owned files are not overwritten.
 
-Plan for the compressed archive, expanded data, and a retained rollback copy to coexist. An import can be large even when the archive is compressed. A failed readiness or swap enters rollback; if rollback cannot be proven safe, the session is `manual_recovery_required` and recovery paths are retained. Do not delete retained recovery directories manually until the session has been resolved.
+## Recovery and expiry
 
-Expired transfer staging is cleaned only after startup classification. Interrupted transfers can resume; interrupted apply/rollback work remains visible for recovery.
+A `root_selection_required` session means the archive passed bounded safety
+checks but needs a layout choice. Its staging file and reservation are retained
+until selection, cancellation, expiry, or terminal cleanup. The browser page
+stops polling while the chooser is open and offers **Choose another archive**
+(which cancels the old session first) and **Cancel import**.
+
+A `preflight_failed` session is different: it is a hard verification failure.
+The page shows a safe reason such as **No supported world folder was found**,
+archive verification failure, forbidden content, or insufficient disk space. It
+never displays an indefinite “Waiting for archive verification…” state. Choose
+another archive or cancel the session; there is no unbounded retry loop.
+
+Expired sessions cannot be selected. Interrupted transfer/apply/rollback
+sessions remain visible with finite recovery guidance, and
+`manual_recovery_required` must be resolved before retrying. A failed readiness
+or swap enters rollback; if rollback cannot be proven safe, recovery paths are
+retained. Do not delete retained recovery directories manually until the session
+has been resolved.
+
+Plan for the compressed archive, expanded data, and a retained rollback copy to
+coexist. The staged archive is rechecked for regular-file type, size, and digest
+before verification and before target mutation.
