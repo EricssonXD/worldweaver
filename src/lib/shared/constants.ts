@@ -11,6 +11,15 @@ export const DEFAULT_MEMORY_MB = 4096;
 export const DEFAULT_MODDED_MEMORY_MB = 8192;
 export const DEFAULT_INIT_MEMORY_MB = 2048;
 export const DEFAULT_MODDED_INIT_MEMORY_MB = 4096;
+export const DIRECT_MINECRAFT_DRIVER_IDS = [
+	'minecraft.vanilla',
+	'minecraft.paper',
+	'minecraft.fabric',
+	'minecraft.forge',
+	'minecraft.neoforge',
+	'minecraft.quilt'
+] as const;
+export const IMPORT_MINECRAFT_DRIVER_IDS = [...DIRECT_MINECRAFT_DRIVER_IDS, 'minecraft.custom'] as const;
 export const MODDED_MINECRAFT_DRIVER_IDS: readonly string[] = [
 	'minecraft.modrinth',
 	'minecraft.curseforge',

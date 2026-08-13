@@ -70,16 +70,18 @@ export async function inspectImport(input: InspectImportInput): Promise<ImportIn
 			bounded: true,
 			entriesScanned: 0,
 			totalBytes: 0,
+			includedPaths: [],
 			worldRoots: [],
 			optionalPaths: [],
 			dimensions: { overworld: false, nether: false, theEnd: false },
 			suggestions: {},
+			runtimeHints: { conflicts: [] },
 			warnings: ['Choose an archive root before inspecting world data.']
 		}
-		: inspectImportInventory(preflight.entries, input.metadata);
+		: inspectImportInventory(preflight.entries, input.metadata, preflight.runtimeHints);
 	const compatibility = input.target === undefined
 		? undefined
-		: await validateImportCompatibility({ target: input.target, catalog: input.catalog });
+		: await validateImportCompatibility({ target: input.target });
 	return { inventory, preflight, ...(compatibility ? { compatibility } : {}) };
 }
 

@@ -58,6 +58,40 @@ for (const wrapper of ['', 'server']) {
 	});
 }
 
+it('preserves the entire trusted runtime, including launch scripts', async () => {
+	const root = mkdtempSync(join(tmpdir(), 'worldweaver-import-runtime-'));
+	try {
+		mkdirSync(join(root, 'Server', 'saves', 'Creative Co-Operation'), { recursive: true });
+		mkdirSync(join(root, 'Server', 'mods'), { recursive: true });
+		mkdirSync(join(root, 'Server', 'libraries'), { recursive: true });
+		mkdirSync(join(root, 'Server', 'config'), { recursive: true });
+		writeFileSync(join(root, 'Server', 'saves', 'Creative Co-Operation', 'level.dat'), 'world');
+		writeFileSync(join(root, 'Server', 'mods', 'create.jar'), 'mod');
+		writeFileSync(join(root, 'Server', 'libraries', 'runtime.jar'), 'library');
+		writeFileSync(join(root, 'Server', 'config', 'server.toml'), 'config');
+		writeFileSync(join(root, 'Server', 'server.jar'), 'server');
+		writeFileSync(join(root, 'Server', 'neoforge-21.1.216-installer.jar'), 'installer');
+		writeFileSync(join(root, 'Server', 'server.properties'), 'level-name=saves/Creative Co-Operation\\nserver-ip=\\n');
+		writeFileSync(join(root, 'Server', 'start.sh'), 'never execute');
+		const archive = join(root, 'runtime.zip');
+		execFileSync('zip', ['-qr', archive, 'Server'], { cwd: root });
+		const layout = { kind: 'worlds' as const, rootPath: 'Server/saves/Creative Co-Operation', worldsPath: 'Server/saves/Creative Co-Operation', mode: 'direct' as const, source: 'root' as const };
+		const result = await preflightImportArchive({ archivePath: archive, diskRoot: root, selectedLayout: layout });
+		if (!result.ok) throw new Error('expected selected layout');
+		const destination = join(root, 'out');
+		await extractImportArchive(archive, destination, result.layout, undefined, result.archiveEntries, true);
+		expect(result.layout).toMatchObject({ runtimeRootPath: 'Server' });
+		expect(result.runtimeHints.loaderVersion?.value).toBe('21.1.216');
+		expect(readFileSync(join(destination, 'data', 'world', 'level.dat'), 'utf8')).toBe('world');
+		expect(readFileSync(join(destination, 'data', 'mods', 'create.jar'), 'utf8')).toBe('mod');
+		expect(readFileSync(join(destination, 'data', 'libraries', 'runtime.jar'), 'utf8')).toBe('library');
+		expect(readFileSync(join(destination, 'data', 'server.properties'), 'utf8')).toContain('level-name=saves/Creative Co-Operation');
+		expect(readFileSync(join(destination, 'data', 'start.sh'), 'utf8')).toBe('never execute');
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
 it('preserves a direct world data/ directory as world data', async () => {
 	const root = mkdtempSync(join(tmpdir(), 'worldweaver-import-direct-data-'));
 	try {
@@ -80,7 +114,7 @@ it('preserves a direct world data/ directory as world data', async () => {
 	}
 });
 
-it('relocates root-level optional files while keeping runtime files out', async () => {
+it('relocates root-level files into the imported runtime', async () => {
 	const root = mkdtempSync(join(tmpdir(), 'worldweaver-import-root-optional-'));
 	try {
 		mkdirSync(join(root, 'region'), { recursive: true });
@@ -98,12 +132,13 @@ it('relocates root-level optional files while keeping runtime files out', async 
 		if (result.ok) {
 			expect(result.entries.some((entry) => entry.path === 'data/config/settings.txt')).toBe(true);
 			expect(result.entries.some((entry) => entry.path === 'data/ops.json')).toBe(true);
-			expect(result.entries.some((entry) => entry.path.endsWith('server.properties'))).toBe(false);
+			expect(result.entries.some((entry) => entry.path.endsWith('server.properties'))).toBe(true);
 			const destination = join(root, 'out');
 			await extractImportArchive(archive, destination, result.layout);
 			expect(readFileSync(join(destination, 'data', 'config', 'settings.txt'), 'utf8')).toBe('settings');
 			expect(readFileSync(join(destination, 'data', 'ops.json'), 'utf8')).toBe('ops');
-			expect(() => readFileSync(join(destination, 'data', 'server.properties'))).toThrow();
+			expect(readFileSync(join(destination, 'data', 'server.properties'), 'utf8')).toContain('level-name=world');
+			expect(readFileSync(join(destination, 'data', 'start.sh'), 'utf8')).toBe('never execute');
 		}
 	} finally {
 		rmSync(root, { recursive: true, force: true });
@@ -357,7 +392,7 @@ it('rejects archive-relative layout fields that are unsafe', async () => {
 	}
 });
 
-it('excludes runtime files from canonical and legacy layouts', async () => {
+it('preserves runtime files from canonical and legacy layouts', async () => {
 	const root = mkdtempSync(join(tmpdir(), 'worldweaver-import-exclusions-'));
 	try {
 		mkdirSync(join(root, 'data', 'world', 'mods'), { recursive: true });
@@ -368,17 +403,20 @@ it('excludes runtime files from canonical and legacy layouts', async () => {
 		execFileSync('zip', ['-qr', archive, 'data'], { cwd: root });
 		const result = await preflightImportArchive({ archivePath: archive, diskRoot: root });
 		if (!result.ok) throw new Error('expected canonical preflight');
-		expect(result.entries.some((entry) => entry.path.includes('mods') || entry.path.endsWith('.jar') || entry.path.endsWith('server.properties'))).toBe(false);
+		expect(result.entries.some((entry) => entry.path.includes('mods'))).toBe(true);
+		expect(result.entries.some((entry) => entry.path.endsWith('.jar'))).toBe(true);
+		expect(result.entries.some((entry) => entry.path.endsWith('server.properties'))).toBe(true);
 		const destination = join(root, 'out');
 		await extractImportArchive(archive, destination, result.layout);
-		expect(() => readFileSync(join(destination, 'data', 'world', 'mods', 'bad.jar'))).toThrow();
+		expect(readFileSync(join(destination, 'data', 'world', 'mods', 'bad.jar'), 'utf8')).toBe('jar');
+		expect(readFileSync(join(destination, 'data', 'world', 'server.properties'), 'utf8')).toBe('secret');
 		expect(readFileSync(join(destination, 'data', 'world', 'level.dat'), 'utf8')).toBe('world');
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
 });
 
-it('does not move server files from a direct worlds container', async () => {
+it('preserves server files from a direct worlds container', async () => {
 	const root = mkdtempSync(join(tmpdir(), 'worldweaver-import-direct-exclusions-'));
 	try {
 		mkdirSync(join(root, 'server', 'worlds', 'mods'), { recursive: true });
@@ -393,8 +431,8 @@ it('does not move server files from a direct worlds container', async () => {
 		const destination = join(root, 'out');
 		await extractImportArchive(archive, destination, result.layout);
 		expect(readFileSync(join(destination, 'data', 'world', 'level.dat'), 'utf8')).toBe('world');
-		expect(() => readFileSync(join(destination, 'data', 'world', 'eula.txt'))).toThrow();
-		expect(() => readFileSync(join(destination, 'data', 'world', 'mods', 'bad.jar'))).toThrow();
+		expect(readFileSync(join(destination, 'data', 'world', 'eula.txt'), 'utf8')).toBe('eula');
+		expect(readFileSync(join(destination, 'data', 'world', 'mods', 'bad.jar'), 'utf8')).toBe('jar');
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}

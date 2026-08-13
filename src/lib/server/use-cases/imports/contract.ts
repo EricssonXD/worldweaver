@@ -1,4 +1,5 @@
 import { WorldweaverError } from '$lib/server/core/errors';
+import { DIRECT_MINECRAFT_DRIVER_IDS } from '$lib/shared/constants';
 
 /** Version of the external archive envelope. It is intentionally independent of shard.json. */
 export const IMPORT_ARCHIVE_SCHEMA_VERSION = 1 as const;
@@ -80,13 +81,7 @@ function entryFromUnknown(value: ImportArchiveEntry | string): ImportArchiveEntr
 }
 
 function isAllowedPath(path: string): boolean {
-	if (path === IMPORT_ARCHIVE_ROOT) return true;
-	if (!path.startsWith(`${IMPORT_ARCHIVE_ROOT}/`)) return false;
-	const relative = path.slice(`${IMPORT_ARCHIVE_ROOT}/`.length);
-	const root = relative.split('/')[0];
-	return (IMPORT_WORLD_ROOTS as readonly string[]).includes(root) ||
-		(IMPORT_OPTIONAL_ROOTS as readonly string[]).includes(root) ||
-		(IMPORT_OPTIONAL_FILES as readonly string[]).includes(relative);
+	return path === IMPORT_ARCHIVE_ROOT || path.startsWith(`${IMPORT_ARCHIVE_ROOT}/`);
 }
 
 function isOptionalPath(path: string): boolean {
@@ -97,9 +92,9 @@ function isOptionalPath(path: string): boolean {
 }
 
 /**
- * Validate the versioned, data-only import envelope. This only validates the
- * listing/contract; archive parsing, links, quotas, and extraction belong to
- * the staging preflight unit.
+ * Validate the versioned import envelope. Every regular entry below data/ is
+ * retained, including runtime files; archive parsing, links, quotas, and
+ * extraction belong to the staging preflight unit.
  */
 export function validateImportArchive(
 	input: ImportArchiveManifest | readonly (ImportArchiveEntry | string)[]
@@ -142,16 +137,46 @@ export function validateImportArchive(
 	return { schemaVersion: IMPORT_ARCHIVE_SCHEMA_VERSION, entries, includedPaths, optionalPaths, warnings };
 }
 
+export const DIRECT_IMPORT_DRIVER_IDS = DIRECT_MINECRAFT_DRIVER_IDS;
+export const IMPORT_MINECRAFT_DRIVER_IDS = ['minecraft.custom', ...DIRECT_IMPORT_DRIVER_IDS] as const;
+
+export type DirectImportDriverId = typeof DIRECT_IMPORT_DRIVER_IDS[number];
+export type ImportMinecraftDriverId = typeof IMPORT_MINECRAFT_DRIVER_IDS[number];
+
 export interface ImportSourceMetadata {
 	displayName?: unknown;
 	slug?: unknown;
+	driver?: unknown;
 	minecraftVersion?: unknown;
 	modpackProjectId?: unknown;
 	modpackVersionId?: unknown;
 	loader?: unknown;
+	loaderVersion?: unknown;
+	customServer?: unknown;
 	javaVersion?: unknown;
 	memoryMb?: unknown;
 	port?: unknown;
+}
+
+export interface ImportRuntimeHint {
+	value: string;
+	confidence: 'high';
+	evidence: string[];
+}
+
+export interface ImportRuntimeConflict {
+	field: 'driver' | 'minecraftVersion';
+	values: string[];
+	evidence: string[];
+}
+
+export interface ImportRuntimeHints {
+	driver?: ImportRuntimeHint & { value: DirectImportDriverId };
+	minecraftVersion?: ImportRuntimeHint;
+	loaderVersion?: ImportRuntimeHint;
+	customServer?: ImportRuntimeHint;
+	runtimeAvailable?: boolean;
+	conflicts: ImportRuntimeConflict[];
 }
 
 export interface UnverifiedSuggestion<T = string | number> {
@@ -165,11 +190,110 @@ export interface ImportSourceInventory {
 	bounded: true;
 	entriesScanned: number;
 	totalBytes: number;
+	includedPaths: string[];
 	worldRoots: string[];
 	optionalPaths: string[];
 	dimensions: { overworld: boolean; nether: boolean; theEnd: boolean };
 	suggestions: Partial<Record<keyof ImportSourceMetadata, UnverifiedSuggestion>>;
+	runtimeHints: ImportRuntimeHints;
 	warnings: string[];
+}
+
+const DRIVER_BY_MARKER: Record<string, DirectImportDriverId> = {
+	paper: 'minecraft.paper',
+	fabric: 'minecraft.fabric',
+	forge: 'minecraft.forge',
+	neoforge: 'minecraft.neoforge',
+	quilt: 'minecraft.quilt',
+	vanilla: 'minecraft.vanilla'
+};
+
+function addEvidence(target: Map<string, Set<string>>, value: string, evidence: string): void {
+	const sources = target.get(value) ?? new Set<string>();
+	sources.add(evidence.slice(0, MAX_IMPORT_METADATA_VALUE_LENGTH));
+	target.set(value, sources);
+}
+
+function addDriverMarker(drivers: Map<string, Set<string>>, marker: string, evidence: string): void {
+	const driver = DRIVER_BY_MARKER[marker];
+	if (driver) addEvidence(drivers, driver, evidence);
+}
+
+function minecraftVersion(value: string): string | undefined {
+	const match = value.match(/(?:^|[^0-9])(1\.\d{1,2}(?:\.\d{1,2})?)(?:$|[^0-9])/);
+	return match?.[1];
+}
+
+/** Detect only bounded, high-confidence hints from names and already-read metadata. */
+export function detectImportRuntimeHints(
+	entries: readonly ImportArchiveEntry[],
+	metadata: Readonly<Record<string, string>> = {}
+): ImportRuntimeHints {
+	const drivers = new Map<string, Set<string>>();
+	const versions = new Map<string, Set<string>>();
+	const loaderVersions = new Map<string, Set<string>>();
+	const jars = new Map<string, Set<string>>();
+	for (const entry of entries) {
+		const path = entry.path.toLocaleLowerCase('en-US');
+		const name = path.slice(path.lastIndexOf('/') + 1);
+		if (entry.kind !== 'directory') {
+			if (/(^|[-_.])paper(?:[-_.]|$)/.test(name)) addDriverMarker(drivers, 'paper', entry.path);
+			if (name.includes('fabric-server') || name.includes('fabric-loader')) addDriverMarker(drivers, 'fabric', entry.path);
+			if (name.includes('neoforge') || path.includes('/neoforged/')) addDriverMarker(drivers, 'neoforge', entry.path);
+			else if (name.includes('forge') || path.includes('/minecraftforge/')) addDriverMarker(drivers, 'forge', entry.path);
+			if (name.includes('quilt') || path.includes('/quiltmc/')) addDriverMarker(drivers, 'quilt', entry.path);
+			if (name === 'server.jar' || name.includes('minecraft_server') || name === 'vanilla-server.jar') addDriverMarker(drivers, 'vanilla', entry.path);
+		}
+		if (entry.kind !== 'directory' && name.endsWith('.jar')) {
+			const serverPath = entry.path.startsWith('data/') ? entry.path.slice('data/'.length) : entry.path;
+			if (!serverPath.includes('/')) addEvidence(jars, serverPath, entry.path);
+		}
+		for (const source of [entry.path, name]) {
+			const version = minecraftVersion(source);
+			if (version && /(paper|fabric|forge|neoforge|quilt|minecraft|server)/.test(source.toLocaleLowerCase('en-US'))) addEvidence(versions, version, entry.path);
+			const loader = source.match(/neoforge[-/]([0-9]+(?:\.[0-9]+)+)/i)?.[1];
+			if (loader) addEvidence(loaderVersions, loader, entry.path);
+		}
+	}
+	for (const [path, value] of Object.entries(metadata)) {
+		const lower = value.toLocaleLowerCase('en-US');
+		for (const marker of Object.keys(DRIVER_BY_MARKER)) {
+			if (new RegExp(`\\b${marker}\\b`, 'i').test(lower)) addDriverMarker(drivers, marker, path);
+		}
+		for (const match of lower.matchAll(/(?:minecraft(?:[-_ ]?version)?|game[-_ ]?version)["']?\s*[=:]\s*["']?(1\.\d+(?:\.\d+)?)/gi)) addEvidence(versions, match[1], path);
+		const directVersion = minecraftVersion(lower);
+		if (directVersion && /(paper|fabric|forge|neoforge|quilt|minecraft|server|version)/.test(`${path} ${lower}`)) addEvidence(versions, directVersion, path);
+	}
+	const conflicts: ImportRuntimeConflict[] = [];
+	const conflict = (field: ImportRuntimeConflict['field'], values: Map<string, Set<string>>): void => {
+		if (values.size < 2) return;
+		conflicts.push({
+			field,
+			values: [...values.keys()].sort(),
+			evidence: [...values.values()].flatMap((items) => [...items]).slice(0, 16)
+		});
+	};
+	conflict('driver', drivers);
+	conflict('minecraftVersion', versions);
+	const result: ImportRuntimeHints = { conflicts };
+	if (drivers.size === 1) {
+		const [value, evidence] = [...drivers.entries()][0];
+		result.driver = { value: value as DirectImportDriverId, confidence: 'high', evidence: [...evidence].slice(0, 8) };
+	}
+	if (versions.size === 1) {
+		const [value, evidence] = [...versions.entries()][0];
+		result.minecraftVersion = { value, confidence: 'high', evidence: [...evidence].slice(0, 8) };
+	}
+	if (loaderVersions.size === 1) {
+		const [value, evidence] = [...loaderVersions.entries()][0];
+		result.loaderVersion = { value, confidence: 'high', evidence: [...evidence].slice(0, 8) };
+	}
+	const preferredJar = [...jars.keys()].find((path) => path.toLocaleLowerCase('en-US') === 'server.jar') ?? (jars.size === 1 ? [...jars.keys()][0] : undefined);
+	if (preferredJar) {
+		result.customServer = { value: preferredJar, confidence: 'high', evidence: [...(jars.get(preferredJar) ?? [])].slice(0, 8) };
+		result.runtimeAvailable = true;
+	}
+	return result;
 }
 
 function safeMetadataValue(value: unknown): string | number | undefined {
@@ -187,7 +311,8 @@ function safeMetadataValue(value: unknown): string | number | undefined {
  */
 export function inspectImportInventory(
 	input: ImportArchiveManifest | readonly (ImportArchiveEntry | string)[],
-	metadata: ImportSourceMetadata = {}
+	metadata: ImportSourceMetadata = {},
+	runtimeHints: ImportRuntimeHints = { conflicts: [] }
 ): ImportSourceInventory {
 	const validated = validateImportArchive(input);
 	const worldRoots = IMPORT_WORLD_ROOTS.filter((root) =>
@@ -204,8 +329,16 @@ export function inspectImportInventory(
 		const value = safeMetadataValue(metadata[key]);
 		if (value !== undefined) suggestions[key] = { value, verified: false, source: 'source-metadata' };
 	}
+	if (runtimeHints.driver && !runtimeHints.conflicts.some((conflict) => conflict.field === 'driver')) {
+		suggestions.driver = { value: runtimeHints.driver.value, verified: false, source: 'source-metadata' };
+	}
+	if (runtimeHints.minecraftVersion && !runtimeHints.conflicts.some((conflict) => conflict.field === 'minecraftVersion')) {
+		suggestions.minecraftVersion = { value: runtimeHints.minecraftVersion.value, verified: false, source: 'source-metadata' };
+	}
+	if (runtimeHints.loaderVersion) suggestions.loaderVersion = { value: runtimeHints.loaderVersion.value, verified: false, source: 'source-metadata' };
+	if (runtimeHints.customServer) suggestions.customServer = { value: runtimeHints.customServer.value, verified: false, source: 'source-metadata' };
 	if (!suggestions.displayName && dimensions.overworld) {
-		suggestions.displayName = { value: 'Imported Fabric world', verified: false, source: 'archive-layout' };
+		suggestions.displayName = { value: 'Imported Minecraft world', verified: false, source: 'archive-layout' };
 	}
 
 	return {
@@ -213,10 +346,12 @@ export function inspectImportInventory(
 		bounded: true,
 		entriesScanned: validated.entries.length,
 		totalBytes,
+		includedPaths: validated.includedPaths,
 		worldRoots,
 		optionalPaths: validated.optionalPaths,
 		dimensions,
 		suggestions,
+		runtimeHints,
 		warnings: validated.warnings
 	};
 }

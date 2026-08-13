@@ -36,6 +36,11 @@ describe('modded Minecraft server drivers', () => {
 			expect(spec.environment.INIT_MEMORY).toBe('4096M');
 			expect(spec.environment.MAX_MEMORY).toBe('8192M');
 			expect(spec.environment.VERSION).toBe('1.21.1');
+			if (id === 'minecraft.neoforge') {
+				const exact = driver.parseCreateInput({ displayName: 'Exact', slug: 'exact-neoforge', minecraftVersion: '1.21.1', loaderVersion: '21.1.216' });
+				const exactManifest = driver.createManifest(exact, context);
+				expect(driver.createDeployment(exactManifest, { rconPassword: 'secret' }).environment.NEOFORGE_VERSION).toBe('21.1.216');
+			}
 		});
 	}
 });

@@ -1,18 +1,37 @@
 <script lang="ts">
 	import * as Card from '$lib/components/ui/card';
 	import { Button } from '$lib/components/ui/button';
+	import { Input } from '$lib/components/ui/input';
+	import * as Field from '$lib/components/ui/field';
+	import * as Select from '$lib/components/ui/select';
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
+	import { JAVA_VERSION_OPTIONS } from '$lib/shared/constants';
+	import { fetchMinecraftVersions, minecraftVersionLabel } from '$lib/shared/minecraft-options';
 
 	let { data } = $props();
+	let directDrivers = $derived(data.drivers ?? []);
 	type Session = typeof data.session;
+	type Target = {
+		displayName: string;
+		slug: string;
+		driver: string;
+		minecraftVersion: string;
+		loaderVersion?: string;
+		customServer: string;
+		javaVersion: string;
+		memoryMb: number | string;
+		cpuLimit: number | string;
+	};
 	type ImportInventory = {
 		entriesScanned?: number;
 		totalBytes?: number;
 		worldRoots?: string[];
 		optionalPaths?: string[];
+		includedPaths?: string[];
 		warnings?: string[];
 		suggestions?: Record<string, { value?: unknown }>;
+		runtimeHints?: { runtimeAvailable?: boolean; conflicts?: Array<{ field?: string }>; driver?: { value?: string }; minecraftVersion?: { value?: string }; loaderVersion?: { value?: string } };
 	};
 	type RootCandidate = {
 		id: string;
@@ -28,8 +47,9 @@
 	let busy = $state(false);
 	let reviewed = $state(false);
 	let confirmInclude = $state(false);
-	let startChoice = $state<'start' | 'stopped'>('stopped');
-	let target = $state<Record<string, unknown>>({});
+	let target = $state<Target>({ displayName: '', slug: '', driver: 'minecraft.custom', minecraftVersion: '', customServer: '', javaVersion: 'auto', memoryMb: 4096, cpuLimit: 2 });
+	let gameVersions = $state<string[]>(['LATEST']);
+	let gameVersionsError = $state<string | null>(null);
 	let selectedCandidateId = $state<string | null>(null);
 	let selectionHeading = $state<HTMLElement | null>(null);
 	let previousState: string | null = null;
@@ -47,6 +67,17 @@
 		);
 	}
 	function suggestion(key: string): unknown { return inventory().suggestions?.[key]?.value; }
+	function textValue(...values: unknown[]): string { return values.find((value): value is string => typeof value === 'string') ?? ''; }
+	function scalarValue(...values: unknown[]): number | string { return values.find((value): value is number | string => typeof value === 'number' || typeof value === 'string') ?? 0; }
+	function runtimeConflict(field: 'driver' | 'minecraftVersion'): boolean { return inventory().runtimeHints?.conflicts?.some((conflict) => conflict.field === field) ?? false; }
+	function hasDriverSuggestion(): boolean { return typeof suggestion('driver') === 'string' && !runtimeConflict('driver'); }
+	function hasVersionSuggestion(): boolean { return typeof suggestion('minecraftVersion') === 'string' && !runtimeConflict('minecraftVersion'); }
+	function driverName(id: unknown): string { return directDrivers.find((driver) => driver.id === id)?.displayName ?? String(id ?? ''); }
+	async function loadGameVersions(): Promise<void> {
+		const result = await fetchMinecraftVersions(fetch, target.minecraftVersion);
+		gameVersions = result.versions;
+		gameVersionsError = result.error;
+	}
 	function slugify(value: unknown): string {
 		return String(value ?? 'imported-world').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'imported-world';
 	}
@@ -60,7 +91,14 @@
 		return 'world data markers';
 	}
 	function includePaths(): string[] {
+		const imported = inventory().includedPaths;
+		if (imported) return [...new Set(imported.map((path) => path.replace(/^data\//, '')).filter(Boolean))].sort();
 		return [...new Set([...(inventory().worldRoots ?? []), ...(inventory().optionalPaths ?? []).map((path) => path.replace(/^data\//, ''))])].sort();
+	}
+	function jarPaths(): string[] {
+		return [...new Set((inventory().includedPaths ?? [])
+			.map((path) => path.replace(/^data\//, ''))
+			.filter((path) => path.toLowerCase().endsWith('.jar') && !path.includes('/')))].sort();
 	}
 	function isTerminal(): boolean {
 		return ['succeeded', 'applied_unverified', 'failed', 'cancelled', 'expired', 'manual_recovery_required'].includes(session.state);
@@ -117,16 +155,17 @@
 	$effect(() => {
 		if (initialized) return;
 		const persisted = session.reviewedTargetValues ?? {};
+		const displayName = textValue(persisted.displayName, suggestion('displayName'), 'Imported Minecraft world');
 		target = {
-			displayName: persisted.displayName ?? suggestion('displayName') ?? 'Imported Fabric world',
-			slug: persisted.slug ?? slugify(persisted.displayName ?? suggestion('displayName')),
-			driver: persisted.driver ?? 'minecraft.modrinth',
-			minecraftVersion: persisted.minecraftVersion ?? suggestion('minecraftVersion') ?? '',
-			modpackProjectId: persisted.modpackProjectId ?? suggestion('modpackProjectId') ?? '',
-			modpackVersionId: persisted.modpackVersionId ?? suggestion('modpackVersionId') ?? '',
-			javaVersion: persisted.javaVersion ?? suggestion('javaVersion') ?? 'auto',
-			memoryMb: persisted.memoryMb ?? suggestion('memoryMb') ?? 4096,
-			cpuLimit: persisted.cpuLimit ?? suggestion('cpuLimit') ?? 2
+			displayName,
+			slug: textValue(persisted.slug, slugify(displayName)),
+			driver: textValue(persisted.driver, 'minecraft.custom', suggestion('driver')),
+			minecraftVersion: textValue(persisted.minecraftVersion, suggestion('minecraftVersion')),
+			loaderVersion: textValue(persisted.loaderVersion, suggestion('loaderVersion')) || undefined,
+			customServer: textValue(persisted.customServer, suggestion('customServer')),
+			javaVersion: textValue(persisted.javaVersion, suggestion('javaVersion'), 'auto'),
+			memoryMb: scalarValue(persisted.memoryMb, suggestion('memoryMb'), 4096),
+			cpuLimit: scalarValue(persisted.cpuLimit, suggestion('cpuLimit'), 2)
 		};
 		initialized = true;
 	});
@@ -156,6 +195,7 @@
 	onMount(() => {
 		pageAlive = true;
 		abortController = new AbortController();
+		void loadGameVersions();
 		const timer = setInterval(async () => {
 			if (!isPollable()) return;
 			try { await refresh(); } catch { /* keep the current state during a transient refresh failure */ }
@@ -193,7 +233,7 @@
 		if (pageAlive && !errorMessage) reviewed = true;
 	}
 	async function attach(): Promise<void> {
-		await post({ action: 'attach', confirm: true, sourceStopped: true, includeConfirmed: confirmInclude, includePaths: includePaths(), startChoice });
+		await post({ action: 'attach', confirm: true, sourceStopped: true, includeConfirmed: confirmInclude, includePaths: includePaths(), startChoice: 'start' });
 		if (pageAlive && !errorMessage) reviewed = true;
 	}
 	async function cancel(): Promise<void> {
@@ -238,7 +278,7 @@
 			<Card.Content class="grid gap-5">
 				<fieldset aria-labelledby="root-selection-title" aria-describedby="root-selection-help" class="grid gap-3">
 					<legend class="sr-only">Available archive roots</legend>
-					<p id="root-selection-help" class="text-sm text-muted-foreground">The choices are archive-relative paths. Runtime files, scripts, secrets, mods, logs, and JARs stay excluded.</p>
+					<p id="root-selection-help" class="text-sm text-muted-foreground">The choices are archive-relative paths. The selected archive root is imported into the shard, including regular runtime files and the custom JAR.</p>
 					{#each candidates() as candidate (candidate.id)}
 						<label class="flex cursor-pointer items-start gap-3 rounded-md border p-4 transition-colors hover:bg-muted/40 has-[:checked]:border-primary has-[:checked]:bg-muted/30">
 							<input class="mt-1" type="radio" name="import-root" value={candidate.id} bind:group={selectedCandidateId} aria-label={`Import ${candidateLabel(candidate)}`} disabled={busy} />
@@ -270,21 +310,67 @@
 					<p><span class="font-medium">Entries:</span> {inventory().entriesScanned ?? '—'}</p>
 					<p><span class="font-medium">Archive bytes:</span> {inventory().totalBytes ?? '—'}</p>
 					<p><span class="font-medium">World roots:</span> {(inventory().worldRoots ?? []).join(', ') || 'none detected'}</p>
-					<p><span class="font-medium">Include set:</span> {includePaths().join(', ') || 'none'}</p>
+					<p><span class="font-medium">Imported entries:</span> {includePaths().length}</p>
 					{#if inventory().warnings?.length}<ul class="list-disc pl-5 text-amber-700">{#each inventory().warnings ?? [] as warning}<li>{warning}</li>{/each}</ul>{/if}
 				</Card.Content>
 			</Card.Root>
 
 			<Card.Root>
-				<Card.Header><Card.Title>Target shard</Card.Title><Card.Description>Choose an exact compatible Modrinth Fabric runtime. Direct Fabric runtime synthesis is not supported.</Card.Description></Card.Header>
+				<Card.Header><Card.Title>Target shard</Card.Title><Card.Description>Worldweaver will create and start a direct Minecraft server from the resolved type and version.</Card.Description></Card.Header>
 				<Card.Content class="grid gap-4">
 					<div class="grid gap-4 sm:grid-cols-2">
-						<label class="grid gap-1 text-sm font-medium" for="displayName">Display name<input id="displayName" bind:value={target.displayName} disabled={session.state !== 'ready_to_create' && session.state !== 'target_create_failed'} class="h-10 rounded-md border bg-background px-3" /></label>
-						<label class="grid gap-1 text-sm font-medium" for="slug">Slug<input id="slug" bind:value={target.slug} disabled={session.state !== 'ready_to_create' && session.state !== 'target_create_failed'} class="h-10 rounded-md border bg-background px-3" /></label>
-						<label class="grid gap-1 text-sm font-medium" for="minecraftVersion">Minecraft version<input id="minecraftVersion" bind:value={target.minecraftVersion} disabled={session.state !== 'ready_to_create' && session.state !== 'target_create_failed'} class="h-10 rounded-md border bg-background px-3" /></label>
-						<label class="grid gap-1 text-sm font-medium" for="modpackProjectId">Modrinth project ID<input id="modpackProjectId" bind:value={target.modpackProjectId} disabled={session.state !== 'ready_to_create' && session.state !== 'target_create_failed'} class="h-10 rounded-md border bg-background px-3" /></label>
-						<label class="grid gap-1 text-sm font-medium" for="modpackVersionId">Modrinth version ID<input id="modpackVersionId" bind:value={target.modpackVersionId} disabled={session.state !== 'ready_to_create' && session.state !== 'target_create_failed'} class="h-10 rounded-md border bg-background px-3" /></label>
-						<label class="grid gap-1 text-sm font-medium" for="javaVersion">Java<input id="javaVersion" bind:value={target.javaVersion} disabled={session.state !== 'ready_to_create' && session.state !== 'target_create_failed'} class="h-10 rounded-md border bg-background px-3" /></label>
+						<Field.Field>
+							<Field.FieldLabel for="displayName">Display name</Field.FieldLabel>
+							<Input id="displayName" bind:value={target.displayName} disabled={session.state !== 'ready_to_create' && session.state !== 'target_create_failed'} />
+						</Field.Field>
+						<Field.Field>
+							<Field.FieldLabel for="slug">Slug</Field.FieldLabel>
+							<Input id="slug" bind:value={target.slug} disabled={session.state !== 'ready_to_create' && session.state !== 'target_create_failed'} />
+						</Field.Field>
+						<Field.Field>
+							<Field.FieldLabel for="driver">Server type</Field.FieldLabel>
+							<Select.Root type="single" items={directDrivers.map((driver) => ({ value: driver.id, label: driver.displayName }))} bind:value={target.driver} disabled={session.state !== 'ready_to_create' && session.state !== 'target_create_failed'}>
+								<Select.Trigger id="driver" class="w-full" aria-label="Server type"><Select.Value placeholder="Choose a server type" /></Select.Trigger>
+								<Select.Content>
+									{#if directDrivers.length === 0}<Select.Empty>No server types are available.</Select.Empty>{:else}{#each directDrivers as driver}<Select.Item value={driver.id} label={driver.displayName}>{driver.displayName}</Select.Item>{/each}{/if}
+								</Select.Content>
+							</Select.Root>
+							{#if hasDriverSuggestion()}<Field.FieldDescription>Detected from the archive; verify it before continuing.</Field.FieldDescription>{/if}
+						</Field.Field>
+						{#if target.driver !== 'minecraft.custom'}
+						<Field.Field>
+							<Field.FieldLabel for="minecraftVersion">Minecraft version</Field.FieldLabel>
+							<Select.Root type="single" items={gameVersions.map((version) => ({ value: version, label: minecraftVersionLabel(version) }))} bind:value={target.minecraftVersion} disabled={session.state !== 'ready_to_create' && session.state !== 'target_create_failed'}>
+								<Select.Trigger id="minecraftVersion" class="w-full" aria-label="Minecraft version"><Select.Value placeholder="Choose a Minecraft version" /></Select.Trigger>
+								<Select.Content>
+									{#if gameVersions.length === 0}<Select.Empty>No Minecraft versions are available.</Select.Empty>{:else}{#each gameVersions as version}<Select.Item value={version} label={minecraftVersionLabel(version)}>{minecraftVersionLabel(version)}</Select.Item>{/each}{/if}
+								</Select.Content>
+							</Select.Root>
+							{#if hasVersionSuggestion()}<Field.FieldDescription>Detected from the archive; verify it before continuing.</Field.FieldDescription>{/if}
+							{#if gameVersionsError}<Field.FieldDescription>{gameVersionsError} — using the current value.</Field.FieldDescription>{/if}
+						</Field.Field>
+						{:else}
+						<Field.Field>
+							<Field.FieldLabel for="customServer">Custom JAR file</Field.FieldLabel>
+							<Select.Root type="single" items={jarPaths().map((path) => ({ value: path, label: path }))} bind:value={target.customServer} disabled={session.state !== 'ready_to_create' && session.state !== 'target_create_failed'}>
+								<Select.Trigger id="customServer" class="w-full" aria-label="Custom JAR file"><Select.Value placeholder={jarPaths().length > 0 ? 'Choose a JAR file' : 'No JAR files found'} /></Select.Trigger>
+								<Select.Content>
+									{#if jarPaths().length === 0}<Select.Empty>No JAR files were found in the archive.</Select.Empty>{:else}{#each jarPaths() as path}<Select.Item value={path} label={path}>{path}</Select.Item>{/each}{/if}
+								</Select.Content>
+							</Select.Root>
+							<Field.FieldDescription>Choose the JAR to run. Imported files stay in the shard; this runs with TYPE=CUSTOM and no VERSION pin.</Field.FieldDescription>
+						</Field.Field>
+						{/if}
+						<Field.Field>
+							<Field.FieldLabel for="javaVersion">Java version</Field.FieldLabel>
+							<Select.Root type="single" items={JAVA_VERSION_OPTIONS.map((version) => ({ value: version, label: version === 'auto' ? 'Auto (recommended)' : `Java ${version}` }))} bind:value={target.javaVersion} disabled={session.state !== 'ready_to_create' && session.state !== 'target_create_failed'}>
+								<Select.Trigger id="javaVersion" class="w-full" aria-label="Java version"><Select.Value /></Select.Trigger>
+								<Select.Content>
+									{#each JAVA_VERSION_OPTIONS as version}<Select.Item value={version} label={version === 'auto' ? 'Auto (recommended)' : `Java ${version}`}>{version === 'auto' ? 'Auto (recommended)' : `Java ${version}`}</Select.Item>{/each}
+								</Select.Content>
+							</Select.Root>
+							<Field.FieldDescription>Auto selects the Java image; override it for unusual servers.</Field.FieldDescription>
+						</Field.Field>
 					</div>
 					{#if session.state === 'ready_to_create' || session.state === 'target_create_failed'}<Button onclick={review} disabled={busy}>Review these values</Button>{/if}
 				</Card.Content>
@@ -295,9 +381,9 @@
 			<Card.Root class="mt-4">
 				<Card.Header><Card.Title>Final confirmation</Card.Title><Card.Description>This creates a new shard and applies only the exact include set above.</Card.Description></Card.Header>
 				<Card.Content class="grid gap-4">
-					<label class="flex items-start gap-2 text-sm" for="include-confirm"><input id="include-confirm" type="checkbox" bind:checked={confirmInclude} /><span>I reviewed the include list and understand the source must remain stopped.</span></label>
-					<label class="grid gap-1 text-sm font-medium" for="start-choice">After applying<select id="start-choice" bind:value={startChoice} class="h-10 rounded-md border bg-background px-3"><option value="stopped">Leave stopped</option><option value="start">Start and check readiness</option></select></label>
-					<Button onclick={attach} disabled={busy || !confirmInclude}>Create shard and import</Button>
+					<label class="flex items-start gap-2 text-sm" for="include-confirm"><input id="include-confirm" type="checkbox" bind:checked={confirmInclude} /><span>I reviewed the archive contents and understand the source must remain stopped. The new server will run the selected custom JAR.</span></label>
+					<p class="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm" role="alert">All regular files from this archive, including JARs, mods, scripts, and configs, will be imported. Only safe archive paths and file types are accepted.</p>
+					<Button onclick={attach} disabled={busy || !confirmInclude}>Create, import, and start</Button>
 				</Card.Content>
 			</Card.Root>
 		{/if}

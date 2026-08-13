@@ -133,7 +133,7 @@ export function createImportShardHandler(root: string, runtime: ContainerRuntime
 			const restoredRoot = join(opTmp, 'restored-data');
 			mkdirSync(restoredRoot, { recursive: true, mode: 0o700 });
 			updateOperationStage(db, operation.id, 'extract', 'Extracting import data');
-			await extractImportArchive(session.stagingPath, restoredRoot, selectedLayout, undefined, preflight.archiveEntries);
+			await extractImportArchive(session.stagingPath, restoredRoot, preflight.layout, undefined, preflight.archiveEntries, true);
 			const restoredData = join(restoredRoot, 'data');
 			if (!existsSync(restoredData)) throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Import archive has no data directory');
 			walkSafe(restoredRoot);

@@ -29,6 +29,7 @@ export interface MinecraftCreateInput {
 	displayName: string;
 	slug: string;
 	minecraftVersion: string;
+	loaderVersion?: string;
 	javaVersion: JavaVersion;
 	memoryMb: number;
 	initMemoryMb: number;
@@ -75,6 +76,9 @@ function parseMinecraftCreateInput(raw: unknown, driver: DriverId): MinecraftCre
 	if (typeof data.minecraftVersion !== 'string' || data.minecraftVersion.length === 0) {
 		throw new WorldweaverError('VALIDATION_FAILED', 'Minecraft version is required');
 	}
+	if (data.loaderVersion !== undefined && (typeof data.loaderVersion !== 'string' || !/^[A-Za-z0-9._+-]{1,64}$/.test(data.loaderVersion))) {
+		throw new WorldweaverError('VALIDATION_FAILED', 'Loader version is invalid');
+	}
 
 	const javaResult = validateJavaVersion(data.javaVersion ?? 'auto');
 	if (!javaResult.success) {
@@ -105,6 +109,7 @@ function parseMinecraftCreateInput(raw: unknown, driver: DriverId): MinecraftCre
 		displayName: nameResult.value!,
 		slug: slugResult.value!,
 		minecraftVersion: data.minecraftVersion as string,
+		...(data.loaderVersion === undefined ? {} : { loaderVersion: data.loaderVersion as string }),
 		javaVersion: javaResult.value!,
 		memoryMb: memoryResult.value!,
 		initMemoryMb: initMemoryResult.value!,
@@ -153,6 +158,7 @@ function createMinecraftManifest(
 		},
 		game: {
 			version: input.minecraftVersion,
+			...(input.loaderVersion ? { loaderVersion: input.loaderVersion } : {}),
 			onlineMode: input.onlineMode,
 			whitelistEnabled: input.whitelistEnabled
 		}
@@ -179,6 +185,8 @@ function createMinecraftDeployment(
 				manifest.runtime.resources.initMemoryMb ?? defaultInitMemoryMb(config.id, manifest.runtime.resources.memoryMb)
 			),
 			VERSION: mcVersion,
+			...(config.id === 'minecraft.neoforge' && typeof manifest.game.loaderVersion === 'string' ? { NEOFORGE_VERSION: manifest.game.loaderVersion } : {}),
+			...(config.id === 'minecraft.forge' && typeof manifest.game.loaderVersion === 'string' ? { FORGE_VERSION: manifest.game.loaderVersion } : {}),
 			ENABLE_RCON: isPtyTerminalEnabled() ? 'false' : 'true',
 			...(isPtyTerminalEnabled()
 				? {}

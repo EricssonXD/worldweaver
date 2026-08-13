@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import {
+	detectImportRuntimeHints,
 	inspectImportInventory,
 	validateImportArchive,
 	IMPORT_ARCHIVE_SCHEMA_VERSION
@@ -40,19 +41,11 @@ describe('import archive contract', () => {
 		}
 	});
 
-	it('rejects forbidden runtime and Worldweaver artifacts', () => {
-		for (const path of [
-			'data/server.properties',
-			'data/mods/example.jar',
-			'data/libraries/a.jar',
-			'data/logs/latest.log',
-			'data/crash-reports/crash.txt',
-			'data/.env',
-			'data/shard.json',
-			'compose.yaml'
-		]) {
-			expect(() => validateImportArchive(['data', path])).toThrow(WorldweaverError);
+	it('accepts regular runtime files while still rejecting entries outside data', () => {
+		for (const path of ['data/server.properties', 'data/mods/example.jar', 'data/libraries/a.jar', 'data/logs/latest.log', 'data/.env', 'data/shard.json']) {
+			expect(() => validateImportArchive([{ path: 'data', kind: 'directory' }, path])).not.toThrow();
 		}
+		expect(() => validateImportArchive([{ path: 'data', kind: 'directory' }, 'compose.yaml'])).toThrow(WorldweaverError);
 	});
 
 	it('rejects duplicate and case-colliding entries', () => {
@@ -72,5 +65,54 @@ describe('import archive contract', () => {
 		expect(inventory.suggestions.displayName).toMatchObject({ value: 'Source server', verified: false });
 		expect(inventory.suggestions.minecraftVersion).toMatchObject({ value: '1.21.1', verified: false });
 		expect(inventory.suggestions.memoryMb).toMatchObject({ value: 8192, verified: false });
+	});
+
+	it('does not mistake a NeoForge loader version for Minecraft', () => {
+		const hints = detectImportRuntimeHints([
+			{ path: 'Server/libraries/net/neoforged/neoforge/21.1.216/unix_args.txt', kind: 'file' }
+		], { 'Server/manifest.json': 'minecraftVersion: 1.21.1\nmodloader: NeoForge\nmodloaderVersion: 21.1.216' });
+		expect(hints.driver?.value).toBe('minecraft.neoforge');
+		expect(hints.minecraftVersion).toMatchObject({ value: '1.21.1' });
+		expect(hints.loaderVersion?.value).toBe('21.1.216');
+		expect(hints.conflicts).toEqual([]);
+	});
+
+	it('detects a server JAR for the custom runtime', () => {
+		const hints = detectImportRuntimeHints([{ path: 'data/server.jar', kind: 'file', size: 10 }]);
+		expect(hints.customServer?.value).toBe('server.jar');
+		expect(hints.runtimeAvailable).toBe(true);
+	});
+
+	it('leaves the JAR unresolved when runtime metadata is absent', () => {
+		expect(detectImportRuntimeHints([]).customServer).toBeUndefined();
+	});
+
+	it('only detects root-level JARs and asks when multiple remain', () => {
+		expect(detectImportRuntimeHints([
+			{ path: 'data/server.jar', kind: 'file' },
+			{ path: 'data/mods/example.jar', kind: 'file' }
+		]).customServer?.value).toBe('server.jar');
+		expect(detectImportRuntimeHints([
+			{ path: 'data/mods/server.jar', kind: 'file' }
+		]).customServer).toBeUndefined();
+		expect(detectImportRuntimeHints([
+			{ path: 'data/a.jar', kind: 'file' },
+			{ path: 'data/b.jar', kind: 'file' },
+			{ path: 'data/mods/ignored.jar', kind: 'file' }
+		]).customServer).toBeUndefined();
+	});
+
+	it('fails closed on conflicting runtime markers', () => {
+		const hints = detectImportRuntimeHints([
+			{ path: 'paper-1.21.1.jar', kind: 'file' },
+			{ path: 'fabric-server-launch.jar', kind: 'file' },
+			{ path: 'forge-1.20.1.jar', kind: 'file' }
+		]);
+		expect(hints.driver).toBeUndefined();
+		expect(hints.minecraftVersion).toBeUndefined();
+		expect(hints.conflicts).toEqual(expect.arrayContaining([
+			expect.objectContaining({ field: 'driver' }),
+			expect.objectContaining({ field: 'minecraftVersion' })
+		]));
 	});
 });

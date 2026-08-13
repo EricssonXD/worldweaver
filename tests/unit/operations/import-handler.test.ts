@@ -120,4 +120,16 @@ describe('IMPORT_APPLY operation', () => {
 		expect((db.query('SELECT status FROM operations WHERE id = ?').get('apply-1') as any).status).toBe('failed');
 		expect(readFileSync(join(target, 'data', 'existing.txt'), 'utf8')).toBe('existing');
 	});
+
+	it('starts the selected direct runtime and records readiness success', async () => {
+		const archive = await seed(); const target = seedTarget(); setupSession(archive.archive, archive.size, archive.digest);
+		db.run("UPDATE import_sessions SET start_choice = 'start' WHERE id = 'session-1'");
+		let starts = 0;
+		const startingRuntime = { ...runtime(), up: async () => { starts++; } } as ContainerRuntime;
+		await createImportShardHandler(root, startingRuntime, { connect: async () => true })(db, operation());
+		expect(starts).toBe(1);
+		expect((db.query('SELECT status FROM operations WHERE id = ?').get('apply-1') as any).status).toBe('succeeded');
+		expect((db.query('SELECT state FROM import_sessions WHERE id = ?').get('session-1') as any).state).toBe('succeeded');
+		expect(readFileSync(join(target, 'data', 'world', 'level.dat'), 'utf8')).toBe('imported-world');
+	});
 });

@@ -41,4 +41,18 @@ describe('import inspection', () => {
 		expect(result.inventory.worldRoots).toEqual(['world']);
 		expect(result.preflight.entries.some((entry) => entry.path === 'data/world/level.dat' && entry.size === 3)).toBe(true);
 	});
+
+	it('detects a direct driver and version without importing runtime files', async () => {
+		mkdirSync(join(root, 'data', 'world'), { recursive: true });
+		writeFileSync(join(root, 'data', 'world', 'level.dat'), 'world');
+		writeFileSync(join(root, 'paper-1.21.1-123.jar'), 'runtime');
+		writeFileSync(join(root, 'pack.toml'), 'minecraft = "1.21.1"\\nloader = "paper"');
+		const archive = join(root, 'detected.zip');
+		execFileSync('zip', ['-qr', archive, 'data', 'paper-1.21.1-123.jar', 'pack.toml'], { cwd: root });
+		const result = await inspectImport({ archivePath: archive, expectedSize: (await Bun.file(archive).size), diskRoot: root });
+		expect(result.inventory.runtimeHints.driver?.value).toBe('minecraft.paper');
+		expect(result.inventory.runtimeHints.minecraftVersion?.value).toBe('1.21.1');
+		expect(result.inventory.suggestions.driver?.value).toBe('minecraft.paper');
+		expect(result.preflight.entries.some((entry) => entry.path.endsWith('.jar'))).toBe(false);
+	});
 });

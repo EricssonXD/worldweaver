@@ -65,7 +65,7 @@ export interface ImportReviewOptions extends ImportSessionAccessOptions {
 
 export interface ImportAttachOptions extends ImportSessionAccessOptions {
 	registry: DriverRegistry;
-	catalog: Catalog;
+	catalog?: Catalog;
 	root?: string;
 	sourceStopped: boolean;
 	includePaths: unknown;
@@ -235,7 +235,7 @@ function serializeCandidate(value: unknown): Record<string, unknown> | null {
 function serializeLayout(value: Record<string, unknown>): Record<string, unknown> {
 	const result: Record<string, unknown> = {};
 	for (const key of ['kind', 'mode', 'source'] as const) if (value[key] === 'data' || value[key] === 'worlds' || value[key] === 'direct' || value[key] === 'named' || value[key] === 'container' || value[key] === 'root') result[key] = value[key];
-	for (const key of ['rootPath', 'worldsPath'] as const) {
+	for (const key of ['rootPath', 'worldsPath', 'runtimeRootPath'] as const) {
 		const path = boundedPath(value[key]);
 		if (path !== undefined) result[key] = path;
 	}
@@ -249,12 +249,26 @@ function serializeInventory(value: Record<string, unknown> | null): Record<strin
 	const result: Record<string, unknown> = {};
 	for (const key of ['schemaVersion', 'entriesScanned', 'totalBytes'] as const) if (Number.isSafeInteger(value[key]) && (value[key] as number) >= 0) result[key] = value[key];
 	if (value.bounded === true) result.bounded = true;
+	if (Array.isArray(value.includedPaths)) result.includedPaths = value.includedPaths.filter((item): item is string => typeof item === 'string' && boundedPath(item) !== undefined).slice(0, 10_000);
 	if (Array.isArray(value.worldRoots)) result.worldRoots = value.worldRoots.filter((item): item is string => typeof item === 'string' && boundedPath(item) !== undefined).slice(0, 64);
 	if (Array.isArray(value.optionalPaths)) result.optionalPaths = value.optionalPaths.filter((item): item is string => typeof item === 'string' && boundedPath(item) !== undefined).slice(0, 256);
 	if (Array.isArray(value.warnings)) result.warnings = value.warnings.filter((item): item is string => typeof item === 'string' && item.length <= 256).slice(0, 64);
+	if (typeof value.runtimeHints === 'object' && value.runtimeHints !== null && !Array.isArray(value.runtimeHints)) {
+		const hints = value.runtimeHints as Record<string, unknown>;
+		const runtimeHints: Record<string, unknown> = { conflicts: [], ...(hints.runtimeAvailable === true ? { runtimeAvailable: true } : {}) };
+		for (const key of ['driver', 'minecraftVersion', 'loaderVersion', 'customServer'] as const) {
+			const hint = hints[key];
+			if (typeof hint !== 'object' || hint === null || Array.isArray(hint)) continue;
+			const item = hint as Record<string, unknown>;
+			if (typeof item.value !== 'string' || item.confidence !== 'high') continue;
+			runtimeHints[key] = { value: item.value.slice(0, key === 'customServer' ? 256 : 64), confidence: 'high', evidence: Array.isArray(item.evidence) ? item.evidence.filter((e): e is string => typeof e === 'string' && e.length <= 256).slice(0, 8) : [] };
+		}
+		if (Array.isArray(hints.conflicts)) runtimeHints.conflicts = hints.conflicts.filter((conflict): conflict is Record<string, unknown> => typeof conflict === 'object' && conflict !== null && !Array.isArray(conflict)).slice(0, 4).map((conflict) => ({ field: conflict.field === 'driver' || conflict.field === 'minecraftVersion' ? conflict.field : 'driver', values: Array.isArray(conflict.values) ? conflict.values.filter((item): item is string => typeof item === 'string').slice(0, 8) : [], evidence: Array.isArray(conflict.evidence) ? conflict.evidence.filter((item): item is string => typeof item === 'string').slice(0, 16) : [] }));
+		result.runtimeHints = runtimeHints;
+	}
 	if (typeof value.suggestions === 'object' && value.suggestions !== null && !Array.isArray(value.suggestions)) {
 		const suggestions: Record<string, unknown> = {};
-		for (const key of ['displayName', 'slug', 'minecraftVersion', 'modpackProjectId', 'modpackVersionId', 'loader', 'javaVersion', 'memoryMb', 'port']) {
+		for (const key of ['displayName', 'slug', 'driver', 'minecraftVersion', 'loaderVersion', 'customServer', 'modpackProjectId', 'modpackVersionId', 'loader', 'javaVersion', 'memoryMb', 'port']) {
 			const suggestion = (value.suggestions as Record<string, unknown>)[key];
 			if (typeof suggestion !== 'object' || suggestion === null || Array.isArray(suggestion)) continue;
 			const item = suggestion as Record<string, unknown>;
@@ -322,7 +336,11 @@ export function serializeImportSession(session: ImportSession, audience: 'owner'
 		displayName: typeof session.reviewedTargetValues.displayName === 'string' ? session.reviewedTargetValues.displayName.slice(0, 256) : undefined,
 		slug: typeof session.reviewedTargetValues.slug === 'string' ? session.reviewedTargetValues.slug.slice(0, 128) : undefined,
 		driver: typeof session.reviewedTargetValues.driver === 'string' ? session.reviewedTargetValues.driver.slice(0, 128) : undefined,
-		minecraftVersion: typeof session.reviewedTargetValues.minecraftVersion === 'string' ? session.reviewedTargetValues.minecraftVersion.slice(0, 64) : undefined
+		minecraftVersion: typeof session.reviewedTargetValues.minecraftVersion === 'string' ? session.reviewedTargetValues.minecraftVersion.slice(0, 64) : undefined,
+		loaderVersion: typeof session.reviewedTargetValues.loaderVersion === 'string' ? session.reviewedTargetValues.loaderVersion.slice(0, 64) : undefined,
+		customServer: typeof session.reviewedTargetValues.customServer === 'string' ? session.reviewedTargetValues.customServer.slice(0, 256) : undefined,
+		javaVersion: typeof session.reviewedTargetValues.javaVersion === 'string' ? session.reviewedTargetValues.javaVersion.slice(0, 64) : undefined,
+		...(session.reviewedTargetValues.preserveRuntime === true ? { preserveRuntime: true } : {})
 	} : null;
 	result.autoApplyAfterCreate = session.autoApplyAfterCreate;
 	result.startChoice = session.startChoice;
@@ -363,6 +381,8 @@ function asTargetValues(raw: unknown): CreateShardFormInput {
 		slug: value.slug as string,
 		driver: value.driver as string,
 		minecraftVersion: (value.minecraftVersion ?? game.version) as string | undefined,
+		loaderVersion: value.loaderVersion as string | undefined,
+		customServer: value.customServer as string | undefined,
 		javaVersion: value.javaVersion as string | undefined,
 		memoryMb: value.memoryMb as number | undefined,
 		initMemoryMb: value.initMemoryMb as number | undefined,
@@ -383,7 +403,9 @@ function normalizeReviewedTarget(registry: DriverRegistry, raw: unknown): Record
 	const input = asTargetValues(raw);
 	if (typeof input.driver !== 'string' || !input.driver) validation('A target driver is required');
 	const driver = registry.get(input.driver);
-	return driver.parseCreateInput(input) as Record<string, unknown>;
+	const parsed = driver.parseCreateInput(input) as Record<string, unknown>;
+	const preserveRuntime = typeof raw === 'object' && raw !== null && !Array.isArray(raw) && (raw as Record<string, unknown>).preserveRuntime === true;
+	return { ...parsed, driver: input.driver, ...(preserveRuntime ? { preserveRuntime: true } : {}) };
 }
 
 function assertNotExpired(session: ImportSession): void {
@@ -409,18 +431,14 @@ export function reviewImportSession(options: ImportReviewOptions): ImportSession
 export const confirmImportReview = reviewImportSession;
 
 function reviewedTargetManifest(values: Record<string, unknown>): Record<string, unknown> {
-	return {
-		driver: values.driver,
-		game: {
-			version: values.minecraftVersion,
-			modpackProjectId: values.modpackProjectId,
-			modpackVersionId: values.modpackVersionId
-		}
-	};
+	return { driver: values.driver, game: { version: values.minecraftVersion, customServer: values.customServer } };
 }
 
 function expectedIncludes(session: ImportSession): string[] {
 	const inventory = session.detectedInventory ?? {};
+	if (Array.isArray(inventory.includedPaths)) {
+		return [...new Set(inventory.includedPaths.filter((value): value is string => typeof value === 'string').map((value) => value.replace(/^data\//, '')).filter(Boolean))].sort();
+	}
 	const worlds = Array.isArray(inventory.worldRoots) ? inventory.worldRoots.filter((value): value is string => typeof value === 'string').map((value) => value.replace(/^data\//, '')) : [];
 	const optional = Array.isArray(inventory.optionalPaths) ? inventory.optionalPaths.filter((value): value is string => typeof value === 'string').map((value) => value.replace(/^data\//, '')) : [];
 	return [...new Set([...worlds, ...optional])].sort();
@@ -448,15 +466,19 @@ export async function attachImportSession(options: ImportAttachOptions): Promise
 	if (options.confirm !== true) validation('Explicit create-and-import confirmation is required');
 	if (options.sourceStopped !== true || session.sourceStopped !== true) validation('The source-stopped acknowledgement is required');
 	if (!options.includeConfirmed || !exactIncludes(session, options.includePaths)) validation('The exact import include set must be confirmed');
-	if (options.startChoice !== 'start' && options.startChoice !== 'stopped') validation('A start choice is required');
+	if (options.startChoice !== undefined && options.startChoice !== 'start') validation('Imported servers are started automatically');
 	if (!session.reviewedTargetValues) throw new WorldweaverError('IMPORT_STATE_INVALID', 'Reviewed target values are missing');
-	await validateImportCompatibility({ target: reviewedTargetManifest(session.reviewedTargetValues), catalog: options.catalog });
+	await validateImportCompatibility({ target: reviewedTargetManifest(session.reviewedTargetValues), registry: options.registry });
+	if (session.reviewedTargetValues.driver === 'minecraft.custom') {
+		const customServer = String(session.reviewedTargetValues.customServer ?? '').replace(/^data\//, '');
+		if (!expectedIncludes(session).includes(customServer)) validation('The selected custom JAR is not present in the imported archive');
+	}
 
 	const latest = assertOwner(options.db, options.id, options.ownerId);
 	assertNotExpired(latest);
 	if (latest.revision !== session.revision || latest.state !== session.state || !latest.reviewedTargetValues) throw new WorldweaverError('IMPORT_STATE_INVALID', 'Import session changed before attachment');
 	session = latest;
-	const startChoice = options.startChoice;
+	const startChoice = 'start' as const;
 	setFinalConfirmation(options.db, options.id, session.revision, { sourceStopped: true, includePaths: options.includePaths }, startChoice);
 	try {
 		const result = createShardUseCase({ db: options.db, root: resolveRoot(options.root), registry: options.registry, input: session.reviewedTargetValues as unknown as CreateShardFormInput });
