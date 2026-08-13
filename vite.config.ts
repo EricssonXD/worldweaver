@@ -22,6 +22,10 @@ function initializeDevelopmentTerminalSocket(): Plugin {
   };
 }
 
+const hmrClientPort = process.env.WORLDWEAVER_ORIGIN
+  ? Number(new URL(process.env.WORLDWEAVER_ORIGIN).port) || undefined
+  : undefined;
+
 function exposeWebsocketHook(): Plugin {
   return {
     name: "worldweaver-sveltekit-websocket-hook",
@@ -60,9 +64,10 @@ export default defineConfig({
       ignored: ["**/.svelte-kit/**", "**/build/**"],
     },
     hmr: {
-      // Use explicit host for Docker — HMR WebSocket connects from browser to
-      // the Docker-mapped port, but the server is on PORT internally
-      port: Number(process.env.PORT) || 3000,
+      // Keep the HMR server on the internal port; Docker needs the browser to
+      // connect through the published host port instead.
+      port: Number(process.env.PORT) || 5173,
+      ...(hmrClientPort ? { clientPort: hmrClientPort } : {}),
     },
   },
   ssr: {
