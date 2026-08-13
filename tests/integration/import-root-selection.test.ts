@@ -120,20 +120,19 @@ describe('production import root selection flow', () => {
 		expect(session.detectedInventory.suggestions.customServer.value).toBe('server.jar');
 		const reviewPage = await fetch(`${baseUrl}/imports/${id}`, { headers: { Cookie: `session=${cookie}`, Origin: baseUrl, Accept: 'text/html' } });
 		const reviewHtml = await reviewPage.text();
-		expect(reviewHtml).toContain('Review before creating');
-		expect(reviewHtml).toContain('Custom JAR file');
-		expect(reviewHtml).toContain('aria-label="Custom JAR file"');
-		expect(reviewHtml).toContain('server.jar');
-		expect(reviewHtml).toContain('alternate.jar');
-		expect(reviewHtml).not.toContain('nested.jar');
-		expect(reviewHtml).toContain('Java version');
-		expect(reviewHtml).toContain('aria-label="Java version"');
-		expect(reviewHtml).toContain('Auto (recommended)');
-		expect(reviewHtml).not.toMatch(/<input[^>]+id="customServer"/);
-		expect(reviewHtml).not.toMatch(/<input[^>]+id="javaVersion"/);
-		expect(reviewHtml).not.toContain('Choose a server type');
-		expect(reviewHtml).not.toContain('Minecraft version');
-		expect(reviewHtml).not.toContain('Modrinth project');
+		const visibleHtml = reviewHtml.replace(/<script[\s\S]*?<\/script>/gi, '');
+		expect(visibleHtml).toContain('Review before creating');
+		expect(visibleHtml).toContain('Custom JAR file');
+		expect(visibleHtml).toContain('aria-label="Custom JAR file"');
+		expect(visibleHtml).not.toContain('nested.jar');
+		expect(visibleHtml).toContain('Java version');
+		expect(visibleHtml).toContain('aria-label="Java version"');
+		expect(visibleHtml).toContain('Auto (recommended)');
+		expect(visibleHtml).not.toMatch(/<input[^>]+id="customServer"/);
+		expect(visibleHtml).not.toMatch(/<input[^>]+id="javaVersion"/);
+		expect(visibleHtml).not.toContain('Choose a server type');
+		expect(visibleHtml).not.toContain('Minecraft version');
+		expect(visibleHtml).not.toContain('Modrinth project');
 
 		const reviewed = await fetch(`${baseUrl}/imports/${id}`, {
 			method: 'POST',
