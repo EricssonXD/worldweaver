@@ -335,9 +335,9 @@ describe('smoke tests', () => {
 			body: new URLSearchParams({
 				httpsEnabled: 'on',
 				httpsHost: '192.168.50.7',
-				httpsBind: '0.0.0.0',
-				httpsOrigin: 'https://192.168.50.7',
-				httpsOrigins: 'https://192.168.50.7'
+				httpsBind: '192.168.50.7',
+				httpsOrigin: 'https://192.168.50.7:25555',
+				httpsOrigins: 'https://192.168.50.7:25555'
 			})
 		});
 		expect(response.status).toBe(200);
@@ -347,7 +347,7 @@ describe('smoke tests', () => {
 			await Bun.sleep(50);
 		}
 		const settings = JSON.parse(readFileSync(`${TEST_ROOT}/state/https-settings.json`, 'utf8'));
-		expect(settings).toMatchObject({ enabled: true, host: '192.168.50.7', origin: 'https://192.168.50.7' });
+		expect(settings).toMatchObject({ enabled: true, host: '192.168.50.7', origin: 'https://192.168.50.7:25555' });
 	});
 
 	it('requires authentication for HTTPS settings', async () => {
@@ -370,8 +370,8 @@ describe('smoke tests', () => {
 				httpsEnabled: 'on',
 				httpsHost: '192.168.50.7;touch',
 				httpsBind: '0.0.0.0',
-				httpsOrigin: 'https://192.168.50.7',
-				httpsOrigins: 'https://192.168.50.7'
+				httpsOrigin: 'https://192.168.50.7:25555',
+				httpsOrigins: 'https://192.168.50.7:25555'
 			})
 		});
 		expect(response.status).toBe(200);

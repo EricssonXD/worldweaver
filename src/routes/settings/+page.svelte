@@ -101,7 +101,7 @@
 				<Field.FieldGroup class="gap-4">
 					<Field.Field>
 						<Field.FieldLabel for="httpsEnabled">Enable LAN HTTPS</Field.FieldLabel>
-						<label class="flex items-start gap-2 text-sm"><input id="httpsEnabled" name="httpsEnabled" type="checkbox" value="on" checked={httpsSettings.enabled} /><span>Expose the optional HTTPS gateway on port 443.</span></label>
+						<label class="flex items-start gap-2 text-sm"><input id="httpsEnabled" name="httpsEnabled" type="checkbox" value="on" checked={httpsSettings.enabled} /><span>Expose the optional HTTPS gateway on port 25555.</span></label>
 					</Field.Field>
 					<Field.Field>
 						<Field.FieldLabel for="httpsHost">Certificate host or IPv4 address</Field.FieldLabel>
@@ -111,12 +111,12 @@
 					<Field.Field>
 						<Field.FieldLabel for="httpsBind">HTTPS listen address</Field.FieldLabel>
 						<Input id="httpsBind" name="httpsBind" value={httpsSettings.bind} placeholder="0.0.0.0" autocomplete="off" spellcheck="false" />
-						<Field.FieldDescription>Use 0.0.0.0 for LAN access or a specific local IPv4 address.</Field.FieldDescription>
+						<Field.FieldDescription>Use the server's LAN IPv4 address. Localhost:25555 remains the app's HTTP endpoint.</Field.FieldDescription>
 					</Field.Field>
 					<Field.Field>
 						<Field.FieldLabel for="httpsOrigin">Canonical origin</Field.FieldLabel>
-						<Input id="httpsOrigin" name="httpsOrigin" value={httpsSettings.origin} placeholder="https://192.168.50.7" autocomplete="off" spellcheck="false" />
-						<Field.FieldDescription>When HTTPS is enabled, this must be https:// followed by the certificate host.</Field.FieldDescription>
+						<Input id="httpsOrigin" name="httpsOrigin" value={httpsSettings.origin} placeholder="https://192.168.50.7:25555" autocomplete="off" spellcheck="false" />
+						<Field.FieldDescription>When HTTPS is enabled, use https:// followed by the certificate host and :25555.</Field.FieldDescription>
 					</Field.Field>
 					<Field.Field>
 						<Field.FieldLabel for="httpsOrigins">Allowed browser origins</Field.FieldLabel>

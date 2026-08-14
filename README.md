@@ -64,23 +64,25 @@ For browser access from a LAN IP, enable the optional HTTPS gateway. For
 ```dotenv
 COMPOSE_PROFILES=https
 WORLDWEAVER_HTTPS_HOST=192.168.50.7
-WORLDWEAVER_HTTPS_BIND=0.0.0.0
-WORLDWEAVER_ORIGIN=https://192.168.50.7
-WORLDWEAVER_ORIGINS=https://192.168.50.7
+WORLDWEAVER_HTTPS_BIND=192.168.50.7
+WORLDWEAVER_ORIGIN=https://192.168.50.7:25555
+WORLDWEAVER_ORIGINS=https://192.168.50.7:25555
 ```
 
 Start the HTTPS profile with `docker compose --profile https up -d`, then open
-<https://192.168.50.7>. The application creates a persistent self-signed
+<https://192.168.50.7:25555>. The application creates a persistent self-signed
 certificate with the configured IP in its Subject Alternative Name; a browser
 certificate warning is expected and can be accepted for a trusted LAN. This
 provides encrypted transport but does not authenticate the server against an
 active man-in-the-middle. Install/trust the certificate through a managed local
 CA when that protection is required.
 
-The application upstream remains HTTP and should stay bound to localhost. Do
-not set `WORLDWEAVER_BIND=0.0.0.0` unless you intentionally accept a separate
-cleartext management endpoint. After accepting the certificate, confirm the
-browser has the required secure context with:
+The application upstream remains HTTP at `http://127.0.0.1:25555` and the HTTPS
+gateway binds the server LAN IP on that same host port. Set
+`WORLDWEAVER_HTTPS_BIND` to the server LAN IP, not `0.0.0.0`, so both bindings
+can coexist. Do not set `WORLDWEAVER_BIND=0.0.0.0` unless you intentionally
+accept a separate cleartext management endpoint. After accepting the
+certificate, confirm the browser has the required secure context with:
 
 ```js
 window.isSecureContext
@@ -100,7 +102,7 @@ bun install --frozen-lockfile
 bun run dev
 ```
 
-Development is HTTP-only at <http://localhost:25555>; `https://localhost:25555` is not valid because that port does not speak TLS. The LAN HTTPS settings require the production Compose deployment and are served on port 443, for example <https://192.168.50.7>.
+Development is HTTP-only at <http://localhost:25555>; `https://localhost:25555` is not valid because that port does not speak TLS. The LAN HTTPS settings require the production Compose deployment and are served at the server LAN IP on port 25555, for example <https://192.168.50.7:25555>.
 
 For a local production image from a source checkout:
 

@@ -83,9 +83,11 @@ project/version. Direct arbitrary Fabric runtime synthesis is not supported.
   selection itself remains a browser-owner action in v1.
 
 For Cockpit-like LAN access without installing a client certificate, enable the
-HTTPS Compose profile with `WORLDWEAVER_HTTPS_HOST` set to the server IP. The
-application generates a persistent self-signed certificate with that IP in its
-Subject Alternative Name. The browser may show a certificate warning;
+HTTPS Compose profile with `WORLDWEAVER_HTTPS_HOST` and
+`WORLDWEAVER_HTTPS_BIND` set to the server LAN IP. Open
+`https://<server-ip>:25555`; localhost:25555 remains the app's HTTP upstream.
+The application generates a persistent self-signed certificate with that IP in
+its Subject Alternative Name. The browser may show a certificate warning;
 accepting it enables the secure context but does not provide trusted server
 identity against an active man-in-the-middle. Install/trust the certificate
 through a managed local CA for that stronger guarantee. After login, the host,

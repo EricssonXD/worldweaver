@@ -16,6 +16,7 @@ export const DEFAULT_HTTPS_SETTINGS: HttpsDeploymentSettings = {
 	origins: 'http://localhost:25555'
 };
 
+const HTTPS_PORT = 25555;
 const HOSTNAME_PATTERN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
 
 function isIpv4(value: string): boolean {
@@ -36,6 +37,7 @@ export function normalizeHttpsSettings(input: Partial<HttpsDeploymentSettings>):
 
 	if (enabled && !validHost(host)) throw new Error('HTTPS host must be a valid hostname or IPv4 address');
 	if (!isIpv4(bind)) throw new Error('HTTPS bind address must be an IPv4 address');
+	if (enabled && bind === '0.0.0.0') throw new Error('HTTPS bind address must be the server LAN IPv4 address when using port 25555');
 
 	let canonical: string;
 	let allowed: string[];
@@ -49,7 +51,7 @@ export function normalizeHttpsSettings(input: Partial<HttpsDeploymentSettings>):
 	if (!allowed.includes(canonical)) throw new Error('Allowed origins must include the canonical origin');
 	if (!enabled && !canonical.startsWith('http://')) throw new Error('Canonical origin must use http when HTTPS is disabled');
 	if (enabled) {
-		const expected = `https://${host}`;
+		const expected = `https://${host}:${HTTPS_PORT}`;
 		if (canonical !== expected) throw new Error(`Canonical origin must be ${expected}`);
 		if (!allowed.includes(expected)) throw new Error('Allowed origins must include the canonical HTTPS origin');
 	}

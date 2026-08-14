@@ -18,9 +18,9 @@ const roots: string[] = [];
 const enabled: HttpsDeploymentSettings = {
 	enabled: true,
 	host: '192.168.50.7',
-	bind: '0.0.0.0',
-	origin: 'https://192.168.50.7',
-	origins: 'https://192.168.50.7'
+	bind: '192.168.50.7',
+	origin: 'https://192.168.50.7:25555',
+	origins: 'https://192.168.50.7:25555'
 };
 
 function tempRoot(): string {

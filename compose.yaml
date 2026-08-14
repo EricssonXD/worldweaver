@@ -195,7 +195,8 @@ services:
         test -s /srv/worldweaver/state/tls/server.key
         exec nginx -g 'daemon off;'
     ports:
-      - "${WORLDWEAVER_HTTPS_BIND:-0.0.0.0}:443:443"
+      # The app already owns localhost:25555; bind HTTPS to the LAN IP on the same port.
+      - "${WORLDWEAVER_HTTPS_BIND:-127.0.0.1}:25555:443"
     volumes:
       - ./nginx.https.conf:/etc/nginx/nginx.conf:ro
       - type: bind
