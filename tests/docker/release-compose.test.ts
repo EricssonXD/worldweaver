@@ -47,6 +47,7 @@ describe.skipIf(!RUN_DOCKER)('release Compose contract (docker)', () => {
 		expect(output).not.toContain('target: 3000');
 		expect(output).toContain('WORLDWEAVER_HTTPS_HOST is required when the https profile is enabled');
 		expect(readFileSync('nginx.https.conf', 'utf8')).toContain('ssl_certificate /srv/worldweaver/state/tls/server.crt;');
+		expect(readFileSync('nginx.https.conf', 'utf8')).toContain('client_max_body_size 16m;');
 		expect(readFileSync('nginx.https.conf', 'utf8')).toContain('proxy_set_header Host $http_host;');
 		expect(readFileSync('nginx.https.conf', 'utf8')).toContain('proxy_set_header Upgrade $http_upgrade;');
 	});
@@ -82,6 +83,7 @@ describe.skipIf(!RUN_DOCKER)('release Compose contract (docker)', () => {
 		expect(output).toContain('target: 443');
 		expect(output).not.toContain('target: 5173');
 		expect(readFileSync('compose.dev.yaml', 'utf8')).toContain('dev-server.crt');
+		expect(readFileSync('nginx.dev.https.conf', 'utf8')).toContain('client_max_body_size 16m;');
 		expect(readFileSync('nginx.dev.https.conf', 'utf8')).toContain('proxy_pass http://worldweaver:5173;');
 		expect(readFileSync('vite.config.ts', 'utf8')).toContain('const hmrProtocol');
 	});
