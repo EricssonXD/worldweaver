@@ -109,6 +109,7 @@ services:
       BUN_INSTALL_CACHE_DIR: /tmp/bun-cache
       HOST: 0.0.0.0
       PORT: "5173"
+      BODY_SIZE_LIMIT: "${BODY_SIZE_LIMIT:-16M}"
       ORIGIN: "${WORLDWEAVER_DEV_ORIGIN:-https://localhost:25555}"
       WORLDWEAVER_ORIGIN: "${WORLDWEAVER_DEV_ORIGIN:-https://localhost:25555}"
       WORLDWEAVER_ORIGINS: "${WORLDWEAVER_DEV_ORIGINS:-https://localhost:25555}"

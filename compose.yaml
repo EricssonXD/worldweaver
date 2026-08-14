@@ -129,6 +129,7 @@ services:
       HOME: /tmp
       HOST: 0.0.0.0
       PORT: "3000"
+      BODY_SIZE_LIMIT: "${BODY_SIZE_LIMIT:-16M}"
       ORIGIN: "${WORLDWEAVER_ORIGIN:-http://localhost:25555}"
       WORLDWEAVER_ORIGINS: "${WORLDWEAVER_ORIGINS:-http://localhost:25555}"
       WORLDWEAVER_HTTPS_HOST: "${WORLDWEAVER_HTTPS_HOST:-}"

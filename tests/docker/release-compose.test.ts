@@ -25,6 +25,7 @@ describe.skipIf(!RUN_DOCKER)('release Compose contract (docker)', () => {
 		expect(output).toContain(`source: ${root}`);
 		expect(output).toContain(`target: ${root}`);
 		expect(output).toContain(`WORLDWEAVER_ROOT: ${root}`);
+		expect(output).toContain('BODY_SIZE_LIMIT: 16M');
 		expect(output).not.toContain('worldweaver-https:');
 		expect(readFileSync('compose.yaml', 'utf8')).not.toContain('build:');
 		expect(readFileSync('compose.https.yaml', 'utf8')).toContain('ports: !reset []');
@@ -81,6 +82,7 @@ describe.skipIf(!RUN_DOCKER)('release Compose contract (docker)', () => {
 		expect(output).toContain('worldweaver-dev-https:');
 		expect(output).toContain('host_ip: 0.0.0.0');
 		expect(output).toContain('target: 443');
+		expect(output).toContain('BODY_SIZE_LIMIT: 16M');
 		expect(output).not.toContain('target: 5173');
 		expect(readFileSync('compose.dev.yaml', 'utf8')).toContain('dev-server.crt');
 		expect(readFileSync('nginx.dev.https.conf', 'utf8')).toContain('client_max_body_size 16m;');

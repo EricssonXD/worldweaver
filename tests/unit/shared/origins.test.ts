@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { configuredOrigins, parseOrigins, validateRequestOrigin } from '../../../src/lib/shared/origins';
+import { configuredOrigins, parseOrigins, requestOrigin, requestProtocol, validateRequestOrigin } from '../../../src/lib/shared/origins';
 
 describe('origin configuration', () => {
 	it('accepts an exact HTTPS LAN origin', () => {
@@ -15,6 +15,19 @@ describe('origin configuration', () => {
 
 	it('uses ORIGIN when WORLDWEAVER_ORIGINS is unset', () => {
 		expect(configuredOrigins({ ORIGIN: 'https://192.168.50.7' })).toEqual(['https://192.168.50.7']);
+	});
+
+	it('uses forwarded HTTPS for requests behind the gateway', () => {
+		const request = new Request('http://worldweaver:3000/imports', {
+			headers: {
+				Host: 'worldweaver:3000',
+				'X-Forwarded-Host': '192.168.50.7:25555',
+				'X-Forwarded-Proto': 'https'
+			}
+		});
+
+		expect(requestProtocol(request, new URL(request.url))).toBe('https');
+		expect(requestOrigin(request, new URL(request.url))).toBe('https://192.168.50.7:25555');
 	});
 
 	it('allows a configured HTTPS request origin in production', () => {

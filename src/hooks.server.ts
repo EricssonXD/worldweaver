@@ -8,7 +8,7 @@ import { initialize } from '$lib/server/startup/init';
 import type { Handle } from '@sveltejs/kit';
 import { isTerminalSocketEnabled } from '$lib/server/terminal/config';
 import { handleTerminalSocket, initializeTerminalSocket, terminalSocketWebsocket } from '$lib/server/terminal/socket';
-import { validateRequestOrigin } from '$lib/shared/origins';
+import { requestProtocol, validateRequestOrigin } from '$lib/shared/origins';
 
 const PUBLIC_PATHS = ['/health', '/setup', '/login'];
 let initialized = false;
@@ -67,7 +67,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 	if (authorization?.startsWith('Bearer ')) {
 		const sessionId = capabilitySessionId(event.request.method.toUpperCase(), pathname);
 		if (isPublic || !sessionId || event.url.searchParams.size > 0) return capabilityError('Capability is not valid for this route', 403);
-		if (event.url.protocol !== 'https:' && !['localhost', '127.0.0.1', '::1'].includes(event.url.hostname)) return capabilityError('Capability requests require HTTPS', 400);
+		if (requestProtocol(event.request, event.url) !== 'https' && !['localhost', '127.0.0.1', '::1'].includes(event.url.hostname)) return capabilityError('Capability requests require HTTPS', 400);
 		const token = authorization.slice('Bearer '.length).trim();
 		if (!token || token.length > 256) return capabilityError('Capability is invalid');
 		const record = getImportToken(db, hashToken(token), undefined, sessionId);

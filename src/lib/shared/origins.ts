@@ -20,12 +20,14 @@ export function configuredOrigins(env: Record<string, string | undefined> = proc
 	return parseOrigins(env.WORLDWEAVER_ORIGINS, env.ORIGIN ?? DEFAULT_ORIGIN);
 }
 
+export function requestProtocol(request: Request, fallback: URL): string {
+	return request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim() || fallback.protocol.slice(0, -1);
+}
+
 export function requestOrigin(request: Request, fallback: URL): string {
 	const forwardedHost = request.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
 	const host = forwardedHost || request.headers.get('host') || fallback.host;
-	const forwardedProto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim();
-	const protocol = forwardedProto || fallback.protocol.slice(0, -1);
-	return new URL(`${protocol}://${host}`).origin;
+	return new URL(`${requestProtocol(request, fallback)}://${host}`).origin;
 }
 
 export function originError(origin: string | null, _configured: string[], request?: Request): Response {
