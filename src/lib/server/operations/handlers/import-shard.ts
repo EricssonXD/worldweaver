@@ -12,6 +12,7 @@ import { hashFile } from '$lib/server/adapters/backup/archive';
 import { probePublishedPort, type HostTcpConnect } from '$lib/server/adapters/runtime/readiness';
 import { WorldweaverError } from '$lib/server/core/errors';
 import { assertImportMutationLease } from '$lib/server/use-cases/shards/mutation-lock';
+import { shardStorageRoot } from '$lib/server/adapters/filesystem/root';
 import { createMutationLockStore } from '$lib/server/adapters/persistence/mutation-lock-store';
 import { relative, resolve, join } from 'node:path';
 import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
@@ -141,7 +142,7 @@ export function createImportShardHandler(root: string, runtime: ContainerRuntime
 
 			applyStage = 'target-validation';
 			if (!operation.shardType || !operation.shardSlug || !operation.shardId) throw new WorldweaverError('IMPORT_APPLY_FAILED', 'Import target is unavailable');
-			const shardRoot = join(root, 'shards', operation.shardType, operation.shardSlug);
+			const shardRoot = join(shardStorageRoot(root), operation.shardType, operation.shardSlug);
 			const manifest = readManifest(shardRoot);
 			if (!manifest || manifest.id !== operation.shardId || session.targetShardId !== manifest.id) throw new WorldweaverError('IMPORT_APPLY_FAILED', 'Import target is unavailable');
 			manifestForRecovery = manifest;
@@ -229,7 +230,7 @@ export function createImportShardHandler(root: string, runtime: ContainerRuntime
 				try {
 					if (manifestForRecovery) {
 						const observation = await runtime.inspect(manifestForRecovery.runtime.containerName);
-						if (observation?.state === 'running') await runtime.stop(join(root, 'shards', operation.shardType!, operation.shardSlug!, 'compose.yaml'), manifestForRecovery.runtime.projectName, 30);
+						if (observation?.state === 'running') await runtime.stop(join(shardStorageRoot(root), operation.shardType!, operation.shardSlug!, 'compose.yaml'), manifestForRecovery.runtime.projectName, 30);
 					}
 					transitionImportSessionInStore(db, session.id, 'rolling_back');
 					saveImportRecovery(db, session.id, { phase: 'before-rollback', operationId: operation.id }, previousDir, currentData);
@@ -244,13 +245,13 @@ export function createImportShardHandler(root: string, runtime: ContainerRuntime
 				}
 			} else {
 				if (targetWasRunning && manifestForRecovery && !rolledBack) {
-					try { await runtime.up(join(root, 'shards', operation.shardType!, operation.shardSlug!, 'compose.yaml'), manifestForRecovery.runtime.projectName); }
+					try { await runtime.up(join(shardStorageRoot(root), operation.shardType!, operation.shardSlug!, 'compose.yaml'), manifestForRecovery.runtime.projectName); }
 					catch { /* preserve the original failure; the operation remains actionable */ }
 				}
 				try { markSession(db, session.id, 'failed'); } catch { /* preserve operation result */ }
 			}
 			if (targetWasRunning && manifestForRecovery && rolledBack) {
-				try { await runtime.up(join(root, 'shards', operation.shardType!, operation.shardSlug!, 'compose.yaml'), manifestForRecovery.runtime.projectName); }
+				try { await runtime.up(join(shardStorageRoot(root), operation.shardType!, operation.shardSlug!, 'compose.yaml'), manifestForRecovery.runtime.projectName); }
 				catch { /* preserve manual-recovery handling for rollback failures */ }
 			}
 			completeOperation(db, operation.id, 'failed', failure.message, failure.code);

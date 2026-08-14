@@ -41,10 +41,13 @@ services:
         gid="$${WORLDWEAVER_GID}"
 
         mkdir -p \
-          "$${root}/servers" \
-          "$${root}/backups" \
-          "$${root}/templates" \
-          "$${root}/state"
+          "$${root}/shards/minecraft" \
+          "$${root}/shards/corekeeper" \
+          "$${root}/tmp" \
+          "$${root}/imports" \
+          "$${root}/trash" \
+          "$${root}/secrets" \
+          "$${root}/migration-backups"
 
         chown -R "$${uid}:$${gid}" "$${root}"
         chmod -R u+rwX,g+rwX,o-rwx "$${root}"

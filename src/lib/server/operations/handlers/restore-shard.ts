@@ -10,6 +10,7 @@ import { readBackupManifest } from '$lib/server/adapters/backup/archive';
 import { preflightBackupArchive } from '$lib/server/adapters/backup/preflight';
 import { runProcess } from '$lib/server/adapters/runtime/process-runner';
 import { join } from 'node:path';
+import { shardStorageRoot } from '$lib/server/adapters/filesystem/root';
 import { existsSync, mkdirSync, renameSync, readdirSync, lstatSync } from 'node:fs';
 
 /**
@@ -56,7 +57,7 @@ async function executeRestore(
 	root: string,
 	runtime: ContainerRuntime
 ): Promise<void> {
-	const shardRoot = join(root, 'shards', op.shardType!, op.shardSlug!);
+	const shardRoot = join(shardStorageRoot(root), op.shardType!, op.shardSlug!);
 
 	updateOperationStage(db, op.id, 'read-manifest', 'Reading shard manifest');
 	const manifest = readManifest(shardRoot);

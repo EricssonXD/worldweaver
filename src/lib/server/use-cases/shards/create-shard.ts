@@ -5,6 +5,7 @@ import { writeManifest, scanManifests } from '$lib/server/adapters/filesystem/ma
 import { createOperation } from '$lib/server/adapters/persistence/operation-store';
 import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
 import { shardFamily } from '$lib/server/core/shard';
+import { shardStorageRoot } from '$lib/server/adapters/filesystem/root';
 import { join } from 'node:path';
 
 /**
@@ -86,7 +87,7 @@ export function createShardUseCase(options: CreateShardOptions): CreateShardResu
 
 	// Create manifest
 	const family = shardFamily(input.driver as any);
-	const shardRoot = join(root, 'shards', family, parsedInput.slug as string);
+	const shardRoot = join(shardStorageRoot(root), family, parsedInput.slug as string);
 	const manifest = driver.createManifest(parsedInput, { shardRoot });
 
 	// Write manifest atomically

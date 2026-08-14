@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { Database } from 'bun:sqlite';
 import type { ContainerRuntime } from '../../../src/lib/server/contracts/container-runtime';
 import { MANAGED_LABELS } from '../../../src/lib/server/core/reconcile';
-import { removeAbandonedTmpDir, removeOrphanedContainer } from '../../../src/lib/server/use-cases/shards/reconcile';
+import { autoCleanupReconciliation, removeAbandonedTmpDir, removeOrphanedContainer } from '../../../src/lib/server/use-cases/shards/reconcile';
 
 const root = join('/tmp', `worldweaver-reconcile-${process.pid}-${Date.now()}`);
 const db = { query: () => ({ get: () => null }) } as unknown as Database;
@@ -26,6 +26,22 @@ function runtime(containerName = 'ww-orphan') {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 describe('reconciliation repairs', () => {
+	it('automatically removes orphan containers and UUID tmp workspaces', async () => {
+		const fake = runtime();
+		const tmp = '76e9ecb0-eea7-48c2-947b-ee6b785c9e6a';
+		mkdirSync(join(root, 'tmp', tmp), { recursive: true });
+		await autoCleanupReconciliation(root, db, fake);
+		expect(fake.removed).toBe('ww-orphan');
+		expect(existsSync(join(root, 'tmp', tmp))).toBe(false);
+	});
+
+	it('does not clean while an operation is active', async () => {
+		const fake = runtime();
+		const activeDb = { query: () => ({ get: () => ({ status: 'running' }) }) } as unknown as Database;
+		await autoCleanupReconciliation(root, activeDb, fake);
+		expect(fake.removed).toBe('');
+	});
+
 	it('removes a freshly confirmed orphan container', async () => {
 		const fake = runtime();
 		await removeOrphanedContainer(root, db, fake, 'ww-orphan');

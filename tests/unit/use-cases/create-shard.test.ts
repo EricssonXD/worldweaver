@@ -111,7 +111,7 @@ describe('createShardUseCase', () => {
 		expect(op.shard_slug).toBe('my-paper-world');
 
 		// Manifest should be written
-		const shardRoot = join(TEST_ROOT, 'shards/minecraft/my-paper-world');
+		const shardRoot = join(TEST_ROOT, 'servers/minecraft/my-paper-world');
 		expect(existsSync(join(shardRoot, 'shard.json'))).toBe(true);
 	});
 

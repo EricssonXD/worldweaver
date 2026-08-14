@@ -38,7 +38,7 @@ function waitForServer(url: string, maxRetries = 40): Promise<void> {
 }
 
 function shardRoot(): string {
-	return join(TEST_ROOT, 'shards', 'minecraft', SLUG);
+	return join(TEST_ROOT, 'servers', 'minecraft', SLUG);
 }
 
 function readManifest(): Record<string, unknown> {

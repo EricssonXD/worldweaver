@@ -170,7 +170,7 @@ describe('Paper shard persistence across container recreation', () => {
 		const shardsPage = await fetch(`${baseUrl}/shards`, { headers: { Cookie: `session=${session}` } });
 		const shardId = (await shardsPage.text()).match(/href="\/shards\/([0-9a-f-]+)"/)?.[1];
 		expect(shardId).toBeTruthy();
-		const shardRoot = `${TEST_ROOT}/shards/minecraft/${slug}`;
+		const shardRoot = `${TEST_ROOT}/servers/minecraft/${slug}`;
 		const dataDir = `${shardRoot}/data`;
 		const composeFile = `${shardRoot}/compose.yaml`;
 

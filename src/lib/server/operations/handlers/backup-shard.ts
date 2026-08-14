@@ -10,6 +10,7 @@ import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
 import { createBackupArchive } from '$lib/server/adapters/backup/archive';
 import { isPtyTerminalEnabled } from '$lib/server/terminal/config';
 import { join } from 'node:path';
+import { shardStorageRoot } from '$lib/server/adapters/filesystem/root';
 
 /**
  * BACKUP operation handler (WW-071).
@@ -52,7 +53,7 @@ async function executeBackup(
 	registry: DriverRegistry,
 	runtime: ContainerRuntime
 ): Promise<void> {
-	const shardRoot = join(root, 'shards', op.shardType!, op.shardSlug!);
+	const shardRoot = join(shardStorageRoot(root), op.shardType!, op.shardSlug!);
 
 	updateOperationStage(db, op.id, 'read-manifest', 'Reading shard manifest');
 	const manifest = readManifest(shardRoot);

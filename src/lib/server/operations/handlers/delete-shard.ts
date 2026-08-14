@@ -8,6 +8,7 @@ import { updateOperationStage, completeOperation } from '$lib/server/adapters/pe
 import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
 import { getAppServices } from '$lib/server/composition';
 import { join } from 'node:path';
+import { shardStorageRoot } from '$lib/server/adapters/filesystem/root';
 import { existsSync, renameSync } from 'node:fs';
 
 /**
@@ -50,7 +51,7 @@ async function executeDelete(
 	root: string,
 	runtime: ContainerRuntime
 ): Promise<void> {
-	const shardRoot = join(root, 'shards', op.shardType!, op.shardSlug!);
+	const shardRoot = join(shardStorageRoot(root), op.shardType!, op.shardSlug!);
 
 	// Stage: read manifest
 	updateOperationStage(db, op.id, 'read-manifest', 'Reading shard manifest');

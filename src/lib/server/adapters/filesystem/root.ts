@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, chmodSync } from 'node:fs';
+import { existsSync, mkdirSync, chmodSync, readdirSync, renameSync, rmdirSync } from 'node:fs';
 import { realpathSync } from 'node:fs';
+import { join } from 'node:path';
 import { WORLDWEAVER_ROOT_DEFAULT } from '$lib/shared/constants';
 import { WorldweaverError } from '$lib/server/core/errors';
 
@@ -43,12 +44,48 @@ export function resolveRoot(envRoot?: string): string {
 	return root;
 }
 
+export function shardStorageRoot(root: string): string {
+	const servers = join(root, 'servers');
+	return existsSync(servers) ? servers : join(root, 'shards');
+}
+
+/** Move the old /shards tree into the transparent /servers layout without overwriting data. */
+export function migrateShardStorage(root: string): void {
+	const legacy = join(root, 'shards');
+	const current = join(root, 'servers');
+	if (!existsSync(legacy)) return;
+	if (!existsSync(current)) {
+		renameSync(legacy, current);
+		return;
+	}
+
+	for (const entry of readdirSync(legacy, { withFileTypes: true })) {
+		if (!entry.isDirectory()) throw new Error(`Cannot migrate ${legacy}: unexpected entry ${entry.name}`);
+		const from = join(legacy, entry.name);
+		const to = join(current, entry.name);
+		if (!existsSync(to)) renameSync(from, to);
+		else if (entry.isDirectory()) mergeShardDirectory(from, to);
+	}
+	if (readdirSync(legacy).length === 0) rmdirSync(legacy);
+}
+
+function mergeShardDirectory(from: string, to: string): void {
+	for (const entry of readdirSync(from, { withFileTypes: true })) {
+		const source = join(from, entry.name);
+		const target = join(to, entry.name);
+		if (!existsSync(target)) renameSync(source, target);
+		else if (entry.isDirectory()) mergeShardDirectory(source, target);
+		else throw new Error(`Cannot migrate shard data: ${target} already exists`);
+	}
+	if (readdirSync(from).length === 0) rmdirSync(from);
+}
+
 export function ensureDirectories(root: string): void {
 	const dirs = [
 		root,
-		`${root}/shards`,
-		`${root}/shards/minecraft`,
-		`${root}/shards/corekeeper`,
+		`${root}/servers`,
+		`${root}/servers/minecraft`,
+		`${root}/servers/corekeeper`,
 		`${root}/tmp`,
 		`${root}/imports`,
 		`${root}/trash`,

@@ -625,7 +625,7 @@ describe('smoke tests', () => {
 			redirect: 'manual'
 		});
 		expect(create.status).toBe(303);
-		const manifest = JSON.parse(readFileSync(`${TEST_ROOT}/shards/minecraft/u5-ftb-fixture/shard.json`, 'utf8'));
+		const manifest = JSON.parse(readFileSync(`${TEST_ROOT}/servers/minecraft/u5-ftb-fixture/shard.json`, 'utf8'));
 		expect(manifest.game).toMatchObject({ ftbModpackId: '777', ftbVersionId: '9001' });
 
 		const incompleteGenericCreate = await fetch(`${baseUrl}/shards/new`, {
@@ -646,7 +646,7 @@ describe('smoke tests', () => {
 			redirect: 'manual'
 		});
 		expect(genericCreate.status).toBe(303);
-		const genericManifest = JSON.parse(readFileSync(`${TEST_ROOT}/shards/minecraft/generic-ftb-fixture/shard.json`, 'utf8'));
+		const genericManifest = JSON.parse(readFileSync(`${TEST_ROOT}/servers/minecraft/generic-ftb-fixture/shard.json`, 'utf8'));
 		expect(genericManifest.driver).toBe('minecraft.ftb');
 		expect(genericManifest.game).toMatchObject({ ftbModpackId: '777', ftbVersionId: '9001' });
 	});

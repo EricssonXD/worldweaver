@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node:
 import { join } from 'node:path';
 
 // Test subject imports
-import { resolveRoot, ensureDirectories, isTestRoot } from '../../../src/lib/server/adapters/filesystem/root';
+import { resolveRoot, ensureDirectories, isTestRoot, migrateShardStorage } from '../../../src/lib/server/adapters/filesystem/root';
 import { assertInside, assertNoSymlinkComponents, assertRealPathInRoot } from '../../../src/lib/server/adapters/filesystem/path-guard';
 import { writeJsonAtomic, writeTextAtomic, readJsonFile } from '../../../src/lib/server/adapters/filesystem/atomic';
 import { WorldweaverError } from '../../../src/lib/server/core/errors';
@@ -68,9 +68,9 @@ describe('resolveRoot', () => {
 describe('ensureDirectories', () => {
 	it('creates expected subdirectories', () => {
 		ensureDirectories(TEST_ROOT);
-		expect(existsSync(join(TEST_ROOT, 'shards'))).toBe(true);
-		expect(existsSync(join(TEST_ROOT, 'shards/minecraft'))).toBe(true);
-		expect(existsSync(join(TEST_ROOT, 'shards/corekeeper'))).toBe(true);
+		expect(existsSync(join(TEST_ROOT, 'servers'))).toBe(true);
+		expect(existsSync(join(TEST_ROOT, 'servers/minecraft'))).toBe(true);
+		expect(existsSync(join(TEST_ROOT, 'servers/corekeeper'))).toBe(true);
 		expect(existsSync(join(TEST_ROOT, 'tmp'))).toBe(true);
 		expect(existsSync(join(TEST_ROOT, 'trash'))).toBe(true);
 		expect(existsSync(join(TEST_ROOT, 'secrets'))).toBe(true);
@@ -80,6 +80,19 @@ describe('ensureDirectories', () => {
 	it('is idempotent', () => {
 		ensureDirectories(TEST_ROOT);
 		ensureDirectories(TEST_ROOT); // should not throw
+	});
+});
+
+describe('migrateShardStorage', () => {
+	it('moves legacy shard data into servers without overwriting it', () => {
+		const legacy = join(TEST_ROOT, 'shards', 'minecraft', 'paper');
+		mkdirSync(legacy, { recursive: true });
+		writeFileSync(join(legacy, 'shard.json'), '{}');
+
+		migrateShardStorage(TEST_ROOT);
+
+		expect(existsSync(join(TEST_ROOT, 'servers', 'minecraft', 'paper', 'shard.json'))).toBe(true);
+		expect(existsSync(join(TEST_ROOT, 'shards'))).toBe(false);
 	});
 });
 

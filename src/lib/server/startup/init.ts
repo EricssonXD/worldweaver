@@ -1,11 +1,13 @@
 import type { Database } from 'bun:sqlite';
 import { getDatabase } from '$lib/server/adapters/persistence/database';
-import { resolveRoot, ensureDirectories } from '$lib/server/adapters/filesystem/root';
+import { resolveRoot, ensureDirectories, migrateShardStorage } from '$lib/server/adapters/filesystem/root';
 import { readCurseforgeApiKey, writeCurseforgeApiKey } from '$lib/server/adapters/filesystem/curseforge-secret';
 import { markWorldweaverUpdateReady } from '$lib/server/adapters/runtime/worldweaver-update';
 import { interruptRunningOperations } from '$lib/server/adapters/persistence/operation-store';
 import { classifyImportSessionsOnStartup, cleanupExpiredImportSessions } from '$lib/server/adapters/persistence/import-store';
 import { createAppServices } from '$lib/server/composition';
+import { DockerCliRuntime } from '$lib/server/adapters/runtime/docker-cli';
+import { autoCleanupReconciliation } from '$lib/server/use-cases/shards/reconcile';
 
 let initialized = false;
 
@@ -14,6 +16,7 @@ export function initialize(): void {
 	initialized = true;
 
 	const root = resolveRoot();
+	migrateShardStorage(root);
 	ensureDirectories(root);
 	markWorldweaverUpdateReady(root);
 
@@ -30,6 +33,11 @@ export function initialize(): void {
 
 	// Start background operation worker
 	createAppServices(db, root);
+
+	// Remove only unambiguously stale managed resources; Docker may be unavailable.
+	void autoCleanupReconciliation(root, db, new DockerCliRuntime()).catch((error) => {
+		console.warn('[reconcile] automatic cleanup skipped:', error instanceof Error ? error.message : error);
+	});
 }
 
 function hasColumn(db: Database, table: string, column: string): boolean {

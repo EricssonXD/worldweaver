@@ -15,6 +15,7 @@ import { WorldweaverError } from '$lib/server/core/errors';
 import { minecraftImage } from '$lib/server/core/policies/validation';
 import type { ShardManifestV1 } from '$lib/server/core/shard';
 import { join } from 'node:path';
+import { shardStorageRoot } from '$lib/server/adapters/filesystem/root';
 
 /**
  * UPDATE_SHARD operation handler (WW-084).
@@ -70,7 +71,7 @@ async function executeUpdate(
 	catalog: Catalog,
 	readinessTimeoutMs: number
 ): Promise<void> {
-	const shardRoot = join(root, 'shards', op.shardType!, op.shardSlug!);
+	const shardRoot = join(shardStorageRoot(root), op.shardType!, op.shardSlug!);
 
 	// Stage: read manifest
 	updateOperationStage(db, op.id, 'read-manifest', 'Reading shard manifest');

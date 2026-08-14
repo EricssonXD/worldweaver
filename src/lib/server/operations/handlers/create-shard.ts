@@ -16,6 +16,7 @@ import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
 import { getSettings } from '$lib/server/adapters/persistence/settings-store';
 import { continueImportAfterCreate, getImportSessionByCreateOperation, markImportTargetCreateFailed } from '$lib/server/adapters/persistence/import-store';
 import { join } from 'node:path';
+import { shardStorageRoot } from '$lib/server/adapters/filesystem/root';
 import { existsSync, mkdirSync } from 'node:fs';
 
 /**
@@ -65,7 +66,7 @@ async function executeCreate(
 	registry: DriverRegistry,
 	runtime: ContainerRuntime
 ): Promise<void> {
-	const shardRoot = join(root, 'shards', op.shardType!, op.shardSlug!);
+	const shardRoot = join(shardStorageRoot(root), op.shardType!, op.shardSlug!);
 
 	// Stage: read manifest
 	updateOperationStage(db, op.id, 'read-manifest', 'Reading shard manifest');

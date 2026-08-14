@@ -127,7 +127,7 @@ describe('shard file browser (read-only)', () => {
 		expect(shardId).toBeTruthy();
 
 		// Seed the data dir: real files, a subdir, a symlink pointing outside.
-		const dataDir = join(TEST_ROOT, 'shards', 'minecraft', 'files-test', 'data');
+		const dataDir = join(TEST_ROOT, 'servers', 'minecraft', 'files-test', 'data');
 		mkdirSync(join(dataDir, 'world'), { recursive: true });
 		writeFileSync(join(dataDir, 'server.properties'), 'motd=Integration Test\n');
 		writeFileSync(join(dataDir, 'world', 'level.dat'), Buffer.from([0xff, 0xfe, 0x00, 0x01]));
@@ -193,10 +193,10 @@ describe('shard file browser (read-only)', () => {
 			body: new URLSearchParams({ javaVersion: '17' })
 		});
 		expect(updateJava.status).toBe(200);
-		const manifest = JSON.parse(readFileSync(join(TEST_ROOT, 'shards', 'minecraft', 'files-test', 'shard.json'), 'utf8'));
+		const manifest = JSON.parse(readFileSync(join(TEST_ROOT, 'servers', 'minecraft', 'files-test', 'shard.json'), 'utf8'));
 		expect(manifest.runtime.javaVersion).toBe('17');
 		expect(manifest.runtime.image).toBe('itzg/minecraft-server:java17');
-		expect(readFileSync(join(TEST_ROOT, 'shards', 'minecraft', 'files-test', 'compose.yaml'), 'utf8')).toContain('image: itzg/minecraft-server:java17');
+		expect(readFileSync(join(TEST_ROOT, 'servers', 'minecraft', 'files-test', 'compose.yaml'), 'utf8')).toContain('image: itzg/minecraft-server:java17');
 	});
 
 	it('navigates into a subdirectory', async () => {
@@ -299,7 +299,7 @@ describe('shard file browser (read-only)', () => {
 		expect(res.status).toBe(200);
 
 		// Side effect on disk
-		const dataDir = join(TEST_ROOT, 'shards', 'minecraft', 'files-test', 'data');
+		const dataDir = join(TEST_ROOT, 'servers', 'minecraft', 'files-test', 'data');
 		expect(existsSync(join(dataDir, 'renamed.properties'))).toBe(true);
 		expect(existsSync(join(dataDir, 'server.properties'))).toBe(false);
 

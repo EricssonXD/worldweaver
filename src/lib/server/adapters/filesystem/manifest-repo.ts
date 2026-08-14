@@ -1,5 +1,6 @@
 import { readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { shardStorageRoot } from './root';
 import type { ShardManifestV1 } from '$lib/server/core/shard';
 import { WorldweaverError } from '$lib/server/core/errors';
 import { validateSlug, validateDriver, validateJavaVersion } from '$lib/server/core/policies/validation';
@@ -141,7 +142,7 @@ export interface ScanResult {
 }
 
 /**
- * Scan the entire shards directory tree under root.
+ * Scan the entire servers directory tree under root.
  *
  * Reads every <family>/<slug>/shard.json and validates it.
  * Detects duplicate IDs and duplicate slugs and marks those as invalid.
@@ -149,7 +150,7 @@ export interface ScanResult {
  * v0.1 uses O(number of shards) scan — acceptable for the single-host scale.
  */
 export function scanManifests(root: string): ScanResult {
-	const shardsDir = join(root, 'shards');
+	const shardsDir = shardStorageRoot(root);
 	if (!existsSync(shardsDir)) {
 		return { valid: [], invalid: [] };
 	}

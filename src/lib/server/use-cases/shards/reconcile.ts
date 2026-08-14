@@ -24,7 +24,9 @@ function findAbandonedTmpDirs(root: string, db: Database): string[] {
 
 	const abandoned: string[] = [];
 	for (const entry of readdirSync(tmpRoot, { withFileTypes: true })) {
-		if (!entry.isDirectory()) continue;
+		// Only operation workspaces are safe for generic cleanup. Named roots such
+		// as `imports` have their own lifecycle and must not be deleted here.
+		if (!entry.isDirectory() || !/^[0-9a-f-]{36}$/i.test(entry.name)) continue;
 		const workspace = join(tmpRoot, entry.name);
 		// Import sessions own their staging/recovery paths across restarts.
 		// Do not offer those directories to generic operation cleanup.
@@ -55,6 +57,7 @@ export async function removeOrphanedContainer(
 	runtime: ContainerRuntime,
 	containerName: string
 ): Promise<void> {
+	if (hasRunningOperation(db)) throw new Error('Cannot clean up while an operation is running');
 	const report = await reconcileShards(root, db, runtime);
 	if (!report.shards.orphaned.some((entry) => entry.containerName === containerName)) {
 		throw new Error('Container is no longer an orphaned Worldweaver container');
@@ -78,11 +81,30 @@ export function removeAbandonedTmpDir(root: string, db: Database, directoryName:
 	rmSync(path, { recursive: true, force: true });
 }
 
+/** Clean only stale resources that are unambiguously owned by Worldweaver. */
+export async function autoCleanupReconciliation(
+	root: string,
+	db: Database,
+	runtime: ContainerRuntime
+): Promise<void> {
+	// A queued/running operation may be between writing its manifest and creating
+	// its container. Do not race it; the next startup/page will retry cleanup.
+	if (hasRunningOperation(db)) return;
+
+	const report = await reconcileShards(root, db, runtime);
+	for (const orphan of report.shards.orphaned) {
+		await removeOrphanedContainer(root, db, runtime, orphan.containerName);
+	}
+	for (const directory of report.abandonedTmpDirs) {
+		removeAbandonedTmpDir(root, db, basename(directory));
+	}
+}
+
 /**
  * Produce the reconciliation report: manifests correlated with labeled
  * containers, plus invalid manifests and abandoned tmp workspaces.
  *
- * Read-only — never deletes or recreates anything automatically.
+ * Read-only — callers that want mutation must explicitly use autoCleanupReconciliation.
  */
 export async function reconcileShards(
 	root: string,
