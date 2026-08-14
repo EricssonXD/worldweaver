@@ -144,7 +144,9 @@
 			case 'rollback_interrupted': return 'Rollback was interrupted. Do not retry until recovery is complete.';
 			case 'manual_recovery_required': return 'Manual recovery is required before this shard can be used again.';
 			case 'succeeded': return 'The import completed and the server is ready.';
-			case 'applied_unverified': return 'The import was applied while the server remains stopped.';
+			case 'applied_unverified': return session.readinessFailed
+				? 'The import was applied, but the server readiness check failed. Imported files remain in /data; check the server logs.'
+				: 'The import was applied while the server remains stopped.';
 			case 'failed': return 'The import could not be completed.';
 			case 'cancelled': return 'This import was cancelled.';
 			case 'expired': return 'This import session expired.';

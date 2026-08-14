@@ -3,7 +3,7 @@ import type { OperationRecord } from '$lib/server/core/operation';
 import type { ContainerRuntime } from '$lib/server/contracts/container-runtime';
 import type { MutationLockStore } from '$lib/server/contracts/mutation-lock';
 import type { ShardManifestV1 } from '$lib/server/core/shard';
-import { getImportSessionByApplyOperation, getImportReservation, saveImportRecovery, transitionImportSessionInStore, releaseImportReservation } from '$lib/server/adapters/persistence/import-store';
+import { getImportSessionByApplyOperation, getImportReservation, markImportReadinessFailed, saveImportRecovery, transitionImportSessionInStore, releaseImportReservation } from '$lib/server/adapters/persistence/import-store';
 import { completeOperation, updateOperationStage } from '$lib/server/adapters/persistence/operation-store';
 import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
 import { readManifest } from '$lib/server/adapters/filesystem/manifest-repo';
@@ -179,24 +179,41 @@ export function createImportShardHandler(root: string, runtime: ContainerRuntime
 			renameSync(restoredData, currentData);
 			swapped = true;
 
+			let successMessage = 'Import applied; server remains stopped';
+			let readinessFailureCode: string | undefined;
 			if (session.startChoice === 'start') {
 				applyStage = 'start';
 				updateOperationStage(db, operation.id, 'start', 'Starting server');
 				await runtime.up(join(shardRoot, 'compose.yaml'), manifest.runtime.projectName);
-				const readiness = readinessFor(manifest);
-				if (readiness.hostPort === undefined) throw new WorldweaverError('READINESS_FAILED', 'Published readiness port is not configured');
 				applyStage = 'readiness';
 				updateOperationStage(db, operation.id, 'readiness', 'Checking server readiness');
-				await probePublishedPort({ hostPort: readiness.hostPort, timeoutMs: readiness.timeoutMs, connect: options.connect });
-				markSession(db, session.id, 'succeeded');
-				completeOperation(db, operation.id, 'succeeded', 'Import applied and server is ready');
+				try {
+					const readiness = readinessFor(manifest);
+					if (readiness.hostPort === undefined) throw new WorldweaverError('READINESS_FAILED', 'Published readiness port is not configured');
+					await probePublishedPort({ hostPort: readiness.hostPort, timeoutMs: readiness.timeoutMs, connect: options.connect });
+				} catch (error) {
+					readinessFailureCode = error instanceof WorldweaverError ? error.code : 'READINESS_FAILED';
+				}
+				if (readinessFailureCode) {
+					console.warn('[import] readiness-failed', { operationId: operation.id, sessionId: session.id, code: readinessFailureCode });
+					markImportReadinessFailed(db, session.id);
+					markSession(db, session.id, 'applied_unverified');
+					successMessage = 'Import applied, but server readiness check failed';
+				} else {
+					markSession(db, session.id, 'succeeded');
+					successMessage = 'Import applied and server is ready';
+				}
 			} else {
 				markSession(db, session.id, 'applied_unverified');
-				completeOperation(db, operation.id, 'succeeded', 'Import applied; server remains stopped');
 			}
+			completeOperation(db, operation.id, 'succeeded', successMessage);
 			mutationLocks.release(session.targetShardId!, session.id);
 			cleanupTerminalImport(db, root, session);
-			writeAuditEvent(db, 'shard.import.succeeded', manifest.slug, { shardId: manifest.id, operationId: operation.id });
+			writeAuditEvent(db, 'shard.import.succeeded', manifest.slug, {
+				shardId: manifest.id,
+				operationId: operation.id,
+				...(readinessFailureCode ? { readinessFailed: true, readinessCode: readinessFailureCode } : {})
+			});
 		} catch (error) {
 			const failure = safeFailure(error);
 			console.warn('[import] apply-failed', {

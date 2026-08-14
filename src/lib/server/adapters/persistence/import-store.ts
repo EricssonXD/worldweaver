@@ -168,6 +168,16 @@ export function markImportTargetCreateFailed(db: Database, id: string): ImportSe
 	return transitionImportSessionInStore(db, id, 'target_create_failed');
 }
 
+export function markImportReadinessFailed(db: Database, id: string): ImportSession {
+	const row = getImportSession(db, id);
+	if (!row || row.state !== 'applying') throw new WorldweaverError('IMPORT_STATE_INVALID', 'Import is not being applied');
+	const now = new Date().toISOString();
+	const recoveryMetadata = { ...(row.recoveryMetadata ?? {}), readinessFailed: true };
+	const result = db.run('UPDATE import_sessions SET recovery_metadata_json = ?, revision = revision + 1, updated_at = ? WHERE id = ? AND state = ? AND revision = ?', [JSON.stringify(recoveryMetadata), now, id, row.state, row.revision]);
+	if (result.changes !== 1) throw new WorldweaverError('IMPORT_STATE_INVALID', 'Import changed while readiness was being recorded');
+	return getImportSession(db, id)!;
+}
+
 export function markImportTargetReadyToAttach(db: Database, id: string, createOperationId: string): ImportSession {
 	const row = getImportSession(db, id);
 	if (!row || row.createOperationId !== createOperationId) throw new WorldweaverError('IMPORT_NOT_FOUND', 'Import session not found');

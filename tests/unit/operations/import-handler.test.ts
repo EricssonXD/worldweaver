@@ -130,6 +130,17 @@ describe('IMPORT_APPLY operation', () => {
 		expect(readFileSync(join(target, 'data', 'existing.txt'), 'utf8')).toBe('existing');
 	});
 
+	it('keeps imported data when readiness fails', async () => {
+		const archive = await seed(); const target = seedTarget(); setupSession(archive.archive, archive.size, archive.digest);
+		db.run("UPDATE import_sessions SET start_choice = 'start' WHERE id = 'session-1'");
+		await createImportShardHandler(root, runtime(), { connect: async () => { throw new Error('server is not listening'); } })(db, operation());
+		const completed = db.query('SELECT status, message, error_code FROM operations WHERE id = ?').get('apply-1') as any;
+		expect(completed).toEqual({ status: 'succeeded', message: 'Import applied, but server readiness check failed', error_code: null });
+		expect((db.query('SELECT state, recovery_metadata_json FROM import_sessions WHERE id = ?').get('session-1') as any).state).toBe('applied_unverified');
+		expect(JSON.parse((db.query('SELECT recovery_metadata_json FROM import_sessions WHERE id = ?').get('session-1') as any).recovery_metadata_json).readinessFailed).toBe(true);
+		expect(readFileSync(join(target, 'data', 'world', 'level.dat'), 'utf8')).toBe('imported-world');
+	});
+
 	it('starts the selected direct runtime and records readiness success', async () => {
 		const archive = await seed(); const target = seedTarget(); setupSession(archive.archive, archive.size, archive.digest);
 		db.run("UPDATE import_sessions SET start_choice = 'start' WHERE id = 'session-1'");

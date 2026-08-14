@@ -118,9 +118,10 @@ another archive or cancel the session; there is no unbounded retry loop.
 Expired sessions cannot be selected. Interrupted transfer/apply/rollback
 sessions remain visible with finite recovery guidance, and
 `manual_recovery_required` must be resolved before retrying. A failed readiness
-or swap enters rollback; if rollback cannot be proven safe, recovery paths are
-retained. Do not delete retained recovery directories manually until the session
-has been resolved.
+check leaves imported data in place, marks the import `applied_unverified`, and
+tells the operator to inspect server logs. A failed data swap enters rollback;
+if rollback cannot be proven safe, recovery paths are retained. Do not delete
+retained recovery directories manually until the session has been resolved.
 
 Plan for the compressed archive, expanded data, and a retained rollback copy to
 coexist. The staged archive is rechecked for regular-file type, size, and digest

@@ -309,6 +309,7 @@ export interface ImportSessionDto {
 	reviewedTargetValues?: Record<string, unknown> | null;
 	autoApplyAfterCreate?: boolean;
 	startChoice?: 'start' | 'stopped' | null;
+	readinessFailed: boolean;
 }
 
 export function serializeImportSession(session: ImportSession, audience: 'owner' | 'capability' = 'owner'): ImportSessionDto {
@@ -318,7 +319,8 @@ export function serializeImportSession(session: ImportSession, audience: 'owner'
 		expectedDigest: typeof session.expectedDigest === 'string' && /^[0-9a-f]{64}$/.test(session.expectedDigest) ? session.expectedDigest : null,
 		receivedOffset: session.receivedOffset, expiresAt: session.expiresAt, expiry: session.expiry,
 		verifyOperationId: session.verifyOperationId, createOperationId: session.createOperationId, applyOperationId: session.applyOperationId,
-		state: session.state, revision: session.revision, createdAt: session.createdAt, updatedAt: session.updatedAt
+		state: session.state, revision: session.revision, createdAt: session.createdAt, updatedAt: session.updatedAt,
+		readinessFailed: session.recoveryMetadata?.readinessFailed === true
 	};
 	if (audience === 'capability') return result;
 	result.detectedInventory = serializeInventory(session.detectedInventory);
