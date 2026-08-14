@@ -13,6 +13,23 @@ describe('published host readiness probe', () => {
 		expect(actual).toEqual(['127.0.0.1', 25565, 100]);
 	});
 
+	it('retries connection refusal while the server starts', async () => {
+		let attempts = 0;
+		await probePublishedPort({
+			hostPort: 25565,
+			timeoutMs: 1000,
+			connect: async () => {
+				attempts++;
+				if (attempts < 3) {
+					const error = new Error('connection refused') as NodeJS.ErrnoException;
+					error.code = 'ECONNREFUSED';
+					throw error;
+				}
+			}
+		});
+		expect(attempts).toBe(3);
+	});
+
 	it('returns stable timeout and failure errors', async () => {
 		await expect(probePublishedPort({ hostPort: 25565, timeoutMs: 5, connect: async () => new Promise(() => {}) }))
 			.rejects.toMatchObject({ code: 'READINESS_TIMEOUT' });

@@ -134,9 +134,20 @@ describe('IMPORT_APPLY operation', () => {
 		const archive = await seed(); const target = seedTarget(); setupSession(archive.archive, archive.size, archive.digest);
 		db.run("UPDATE import_sessions SET start_choice = 'start' WHERE id = 'session-1'");
 		let starts = 0;
+		let attempts = 0;
 		const startingRuntime = { ...runtime(), up: async () => { starts++; } } as ContainerRuntime;
-		await createImportShardHandler(root, startingRuntime, { connect: async () => true })(db, operation());
+		await createImportShardHandler(root, startingRuntime, {
+			connect: async () => {
+				attempts++;
+				if (attempts < 3) {
+					const error = new Error('connection refused') as NodeJS.ErrnoException;
+					error.code = 'ECONNREFUSED';
+					throw error;
+				}
+			}
+		})(db, operation());
 		expect(starts).toBe(1);
+		expect(attempts).toBe(3);
 		expect((db.query('SELECT status FROM operations WHERE id = ?').get('apply-1') as any).status).toBe('succeeded');
 		expect((db.query('SELECT state FROM import_sessions WHERE id = ?').get('session-1') as any).state).toBe('succeeded');
 		expect(readFileSync(join(target, 'data', 'world', 'level.dat'), 'utf8')).toBe('imported-world');
