@@ -1,6 +1,21 @@
 #!/usr/bin/env sh
 set -eu
 
+read_existing_env() {
+  sed -n "s/^$1=//p" .env | tail -n 1 | sed 's/^"//; s/"$//'
+}
+
+if [ -f .env ]; then
+  [ "${WORLDWEAVER_HOST_ROOT+x}" ] || WORLDWEAVER_HOST_ROOT=$(read_existing_env WORLDWEAVER_HOST_ROOT)
+  [ "${WORLDWEAVER_BIND+x}" ] || WORLDWEAVER_BIND=$(read_existing_env WORLDWEAVER_BIND)
+  [ "${WORLDWEAVER_ORIGIN+x}" ] || WORLDWEAVER_ORIGIN=$(read_existing_env WORLDWEAVER_ORIGIN)
+  [ "${WORLDWEAVER_ORIGINS+x}" ] || WORLDWEAVER_ORIGINS=$(read_existing_env WORLDWEAVER_ORIGINS)
+  [ "${COMPOSE_PROFILES+x}" ] || COMPOSE_PROFILES=$(read_existing_env COMPOSE_PROFILES)
+  [ "${WORLDWEAVER_HTTPS_HOST+x}" ] || WORLDWEAVER_HTTPS_HOST=$(read_existing_env WORLDWEAVER_HTTPS_HOST)
+  [ "${WORLDWEAVER_HTTPS_BIND+x}" ] || WORLDWEAVER_HTTPS_BIND=$(read_existing_env WORLDWEAVER_HTTPS_BIND)
+  [ "${TZ+x}" ] || TZ=$(read_existing_env TZ)
+fi
+
 WW_UID="${WORLDWEAVER_UID:-$(id -u)}"
 WW_GID="${WORLDWEAVER_GID:-$(id -g)}"
 WW_ROOT="${WORLDWEAVER_HOST_ROOT:-/srv/worldweaver}"
@@ -32,6 +47,15 @@ case "$WW_ROOT" in
     ;;
 esac
 
+# Local production/dev containers mount the data root, while Compose files
+# remain in this checkout. Copy the deployment files into the mounted root so
+# server-side settings and updates can find them.
+if [ "$WW_ROOT" != "$PWD" ] && [ -f compose.yaml ]; then
+  cp compose.yaml "$WW_ROOT/compose.yaml"
+  [ -f compose.local.yaml ] && cp compose.local.yaml "$WW_ROOT/compose.local.yaml"
+  [ -f nginx.https.conf ] && cp nginx.https.conf "$WW_ROOT/nginx.https.conf"
+fi
+
 sudo chown -R "$WW_UID:$WW_GID" "$WW_ROOT"
 sudo chmod -R u+rwX,g+rwX,o-rwx "$WW_ROOT"
 sudo find "$WW_ROOT" -type d -exec chmod g+s {} +
@@ -44,6 +68,9 @@ WORLDWEAVER_HOST_ROOT="${WW_ROOT}"
 WORLDWEAVER_BIND=${WORLDWEAVER_BIND:-127.0.0.1}
 WORLDWEAVER_ORIGIN=${WORLDWEAVER_ORIGIN:-http://localhost:25555}
 WORLDWEAVER_ORIGINS=${WORLDWEAVER_ORIGINS:-${WORLDWEAVER_ORIGIN:-http://localhost:25555}}
+COMPOSE_PROFILES=${COMPOSE_PROFILES:-}
+WORLDWEAVER_HTTPS_HOST=${WORLDWEAVER_HTTPS_HOST:-}
+WORLDWEAVER_HTTPS_BIND=${WORLDWEAVER_HTTPS_BIND:-0.0.0.0}
 TZ=${TZ:-Asia/Singapore}
 EOF_ENV
 

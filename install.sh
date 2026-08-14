@@ -1,8 +1,25 @@
 #!/usr/bin/env sh
 set -eu
 
-RELEASE_URL="${WORLDWEAVER_RELEASE_URL:-https://github.com/EricssonXD/worldweaver/releases/latest/download/compose.yaml}"
+RELEASE_BASE_URL="${WORLDWEAVER_RELEASE_BASE_URL:-https://github.com/EricssonXD/worldweaver/releases/latest/download}"
+RELEASE_URL="${WORLDWEAVER_RELEASE_URL:-$RELEASE_BASE_URL/compose.yaml}"
+HTTPS_CONFIG_URL="${WORLDWEAVER_HTTPS_CONFIG_URL:-$RELEASE_BASE_URL/nginx.https.conf}"
 INSTALL_DIR=$PWD
+
+read_existing_env() {
+  sed -n "s/^$1=//p" "$INSTALL_DIR/.env" | tail -n 1 | sed 's/^"//; s/"$//'
+}
+
+if [ -f "$INSTALL_DIR/.env" ]; then
+  [ "${WORLDWEAVER_HOST_ROOT+x}" ] || WORLDWEAVER_HOST_ROOT=$(read_existing_env WORLDWEAVER_HOST_ROOT)
+  [ "${WORLDWEAVER_BIND+x}" ] || WORLDWEAVER_BIND=$(read_existing_env WORLDWEAVER_BIND)
+  [ "${WORLDWEAVER_ORIGIN+x}" ] || WORLDWEAVER_ORIGIN=$(read_existing_env WORLDWEAVER_ORIGIN)
+  [ "${WORLDWEAVER_ORIGINS+x}" ] || WORLDWEAVER_ORIGINS=$(read_existing_env WORLDWEAVER_ORIGINS)
+  [ "${COMPOSE_PROFILES+x}" ] || COMPOSE_PROFILES=$(read_existing_env COMPOSE_PROFILES)
+  [ "${WORLDWEAVER_HTTPS_HOST+x}" ] || WORLDWEAVER_HTTPS_HOST=$(read_existing_env WORLDWEAVER_HTTPS_HOST)
+  [ "${WORLDWEAVER_HTTPS_BIND+x}" ] || WORLDWEAVER_HTTPS_BIND=$(read_existing_env WORLDWEAVER_HTTPS_BIND)
+  [ "${TZ+x}" ] || TZ=$(read_existing_env TZ)
+fi
 
 fail() {
   echo "Error: $*" >&2
@@ -44,9 +61,38 @@ docker_gid=$(stat -c '%g' /var/run/docker.sock 2>/dev/null) || fail "GNU stat is
 
 compose_file="$INSTALL_DIR/compose.yaml"
 tmp_file="$compose_file.tmp.$$"
-trap 'rm -f "$tmp_file"' EXIT
+https_config="$INSTALL_DIR/nginx.https.conf"
+https_config_tmp="$https_config.tmp.$$"
+trap 'rm -f "$tmp_file" "$https_config_tmp"' EXIT
 curl -fsSL "$RELEASE_URL" -o "$tmp_file"
 mv "$tmp_file" "$compose_file"
+
+curl -fsSL "$HTTPS_CONFIG_URL" -o "$https_config_tmp"
+mv "$https_config_tmp" "$https_config"
+
+# The manager runs inside a container that can see the data root, not the
+# directory where the installer was launched. Keep deployment files there too
+# so in-app updates and HTTPS settings work when those roots differ.
+if [ "$root" != "$INSTALL_DIR" ]; then
+  cp "$compose_file" "$root/compose.yaml"
+  cp "$https_config" "$root/nginx.https.conf"
+fi
+
+case ",${COMPOSE_PROFILES:-}," in
+  *,https,*)
+    [ -n "${WORLDWEAVER_HTTPS_HOST:-}" ] || fail "WORLDWEAVER_HTTPS_HOST is required when COMPOSE_PROFILES includes https"
+    worldweaver_origin="${WORLDWEAVER_ORIGIN:-https://$WORLDWEAVER_HTTPS_HOST}"
+    case "$worldweaver_origin" in
+      https://*) ;;
+      *) fail "WORLDWEAVER_ORIGIN must use https when COMPOSE_PROFILES includes https" ;;
+    esac
+    worldweaver_origins="${WORLDWEAVER_ORIGINS:-$worldweaver_origin}"
+    ;;
+  *)
+    worldweaver_origin="${WORLDWEAVER_ORIGIN:-http://localhost:25555}"
+    worldweaver_origins="${WORLDWEAVER_ORIGINS:-$worldweaver_origin}"
+    ;;
+esac
 
 if [ -f "$INSTALL_DIR/.env" ]; then
   backup="$INSTALL_DIR/.env.worldweaver-backup.$(date +%s)"
@@ -60,8 +106,11 @@ WORLDWEAVER_GID=$gid
 DOCKER_GID=$docker_gid
 WORLDWEAVER_HOST_ROOT="$root"
 WORLDWEAVER_BIND=${WORLDWEAVER_BIND:-127.0.0.1}
-WORLDWEAVER_ORIGIN=${WORLDWEAVER_ORIGIN:-http://localhost:25555}
-WORLDWEAVER_ORIGINS=${WORLDWEAVER_ORIGINS:-${WORLDWEAVER_ORIGIN:-http://localhost:25555}}
+WORLDWEAVER_ORIGIN=$worldweaver_origin
+WORLDWEAVER_ORIGINS=$worldweaver_origins
+COMPOSE_PROFILES=${COMPOSE_PROFILES:-}
+WORLDWEAVER_HTTPS_HOST=${WORLDWEAVER_HTTPS_HOST:-}
+WORLDWEAVER_HTTPS_BIND=${WORLDWEAVER_HTTPS_BIND:-0.0.0.0}
 TZ=${TZ:-UTC}
 EOF_ENV
 
@@ -69,4 +118,7 @@ docker compose --env-file "$INSTALL_DIR/.env" -f "$compose_file" up -d
 
 printf '\nWorldweaver is running in %s\n' "$INSTALL_DIR"
 printf 'Data root: %s\n' "$root"
-printf 'Open: http://localhost:25555\n'
+case ",${COMPOSE_PROFILES:-}," in
+  *,https,*) printf 'Open: https://%s\n' "$WORLDWEAVER_HTTPS_HOST" ;;
+  *) printf 'Open: http://localhost:25555\n' ;;
+esac

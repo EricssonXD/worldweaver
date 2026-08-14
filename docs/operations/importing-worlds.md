@@ -66,11 +66,8 @@ project/version. Direct arbitrary Fabric runtime synthesis is not supported.
 
 ## Transfer modes
 
-- **Same host:** place the prebuilt archive in the service-owned `imports/`
-  directory and choose it from `/imports`.
-- **Browser:** choose an archive in the import page. Uploads are resumable
-  chunks; the capability is sent in an Authorization header and is never a URL
-  parameter.
+- **Same host:** place the prebuilt `.tar.zst`, `.tar`, or `.zip` archive in the service-owned `imports/` directory and choose it from `/imports`.
+- **Browser:** choose a `.tar.zst`, `.tar`, or `.zip` archive in the import page. Uploads are resumable chunks; the capability is sent in an Authorization header and is never a URL parameter. For a LAN IP, use the optional HTTPS gateway and configure the exact HTTPS origin in `WORLDWEAVER_ORIGIN` and `WORLDWEAVER_ORIGINS`; HTTP LAN pages do not expose `crypto.subtle`.
 - **Remote CLI:** create a remote import session in the web UI, then run:
 
   ```sh
@@ -84,6 +81,16 @@ project/version. Direct arbitrary Fabric runtime synthesis is not supported.
   Use HTTPS except for local development. The CLI creates the archive from the
   explicit source directory and sends only the allowlisted data roots. Root
   selection itself remains a browser-owner action in v1.
+
+For Cockpit-like LAN access without installing a client certificate, enable the
+HTTPS Compose profile with `WORLDWEAVER_HTTPS_HOST` set to the server IP. The
+application generates a persistent self-signed certificate with that IP in its
+Subject Alternative Name. The browser may show a certificate warning;
+accepting it enables the secure context but does not provide trusted server
+identity against an active man-in-the-middle. Install/trust the certificate
+through a managed local CA for that stronger guarantee. After login, the host,
+bind address, canonical origin, and exact allowlist can also be edited under
+**Settings → LAN HTTPS access**; applying changes recreates the Compose services.
 
 ## Review and apply
 

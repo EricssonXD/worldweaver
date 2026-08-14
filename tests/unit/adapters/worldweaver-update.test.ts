@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
 	makeWorldweaverPullArgs,
@@ -20,6 +20,14 @@ describe('Worldweaver updater', () => {
 		expect(makeWorldweaverUpArgs(root)).toEqual([
 			'compose', '--project-name', 'worldweaver', '--project-directory', root, '--file', join(root, 'compose.yaml'), 'up', '-d', '--no-deps', 'worldweaver'
 		]);
+	});
+
+	it('includes the local production override when present', () => {
+		const root = tempRoot();
+		mkdirSync(root, { recursive: true });
+		writeFileSync(join(root, 'compose.local.yaml'), 'services: {}\n');
+		expect(makeWorldweaverUpArgs(root)).toContain(join(root, 'compose.local.yaml'));
+		rmSync(root, { recursive: true, force: true });
 	});
 
 	it('pulls, restarts, and records completion', async () => {

@@ -50,6 +50,10 @@ beforeAll(async () => {
 state_dir="${FAKE_STATE_DIR}"
 case "$1" in
   inspect)
+    if [ "$2" = "--format" ]; then
+      printf 'fake-worldweaver-image\n'
+      exit 0
+    fi
     container="$2"
     if [ -f "$state_dir/$container" ]; then
       printf '[{"Name":"/%s","State":{"Status":"running"},"Config":{"Labels":{}}}]\\n' "$container"
@@ -70,6 +74,20 @@ case "$1" in
       *" up "*) sleep 1; touch "$state_dir/$container" ;;
       *" down "*) rm -f "$state_dir/$container" ;;
     esac
+    ;;
+  run)
+    previous=""
+    root=""
+    for arg in "$@"; do
+      if [ "$previous" = "--volume" ]; then
+        case "$arg" in
+          ${TEST_ROOT}:*) root="\${arg%%:*}" ;;
+        esac
+      fi
+      previous="$arg"
+    done
+    mkdir -p "$root/state"
+    printf '{"state":"complete","message":"HTTPS settings applied."}\\n' > "$root/state/https-settings-status.json"
     ;;
   exec)
     [ "$4" = "stop" ] && rm -f "$state_dir/$2"
@@ -304,6 +322,60 @@ describe('smoke tests', () => {
 		expect(html).toContain('cf-s••••3456');
 		expect(html).not.toContain(key);
 		expect(readFileSync(`${TEST_ROOT}/secrets/curseforge-api-key`, 'utf8').trim()).toBe(key);
+	});
+
+	it('saves and applies HTTPS settings from Settings', async () => {
+		writeFileSync(`${TEST_ROOT}/compose.yaml`, 'name: worldweaver\nservices:\n  worldweaver:\n    container_name: worldweaver\n');
+		writeFileSync(`${TEST_ROOT}/nginx.https.conf`, 'events {}\n');
+		const login = await loginPost('username=admin&password=admin');
+		const session = login.headers.get('set-cookie')?.match(/session=([^;]+)/)?.[1];
+		const response = await fetch(`${baseUrl}/settings?/saveHttps`, {
+			method: 'POST',
+			headers: { Cookie: `session=${session}`, Origin: baseUrl, 'Content-Type': 'application/x-www-form-urlencoded' },
+			body: new URLSearchParams({
+				httpsEnabled: 'on',
+				httpsHost: '192.168.50.7',
+				httpsBind: '0.0.0.0',
+				httpsOrigin: 'https://192.168.50.7',
+				httpsOrigins: 'https://192.168.50.7'
+			})
+		});
+		expect(response.status).toBe(200);
+		for (let attempt = 0; attempt < 30; attempt++) {
+			const status = JSON.parse(readFileSync(`${TEST_ROOT}/state/https-settings-status.json`, 'utf8'));
+			if (status.state === 'complete') break;
+			await Bun.sleep(50);
+		}
+		const settings = JSON.parse(readFileSync(`${TEST_ROOT}/state/https-settings.json`, 'utf8'));
+		expect(settings).toMatchObject({ enabled: true, host: '192.168.50.7', origin: 'https://192.168.50.7' });
+	});
+
+	it('requires authentication for HTTPS settings', async () => {
+		const response = await fetch(`${baseUrl}/settings?/saveHttps`, {
+			method: 'POST',
+			headers: { Origin: baseUrl, 'Content-Type': 'application/x-www-form-urlencoded' },
+			body: new URLSearchParams({ httpsEnabled: 'on' }),
+			redirect: 'manual'
+		});
+		expect(response.status).toBe(303);
+	});
+
+	it('rejects unsafe HTTPS settings from Settings', async () => {
+		const login = await loginPost('username=admin&password=admin');
+		const session = login.headers.get('set-cookie')?.match(/session=([^;]+)/)?.[1];
+		const response = await fetch(`${baseUrl}/settings?/saveHttps`, {
+			method: 'POST',
+			headers: { Cookie: `session=${session}`, Origin: baseUrl, 'Content-Type': 'application/x-www-form-urlencoded' },
+			body: new URLSearchParams({
+				httpsEnabled: 'on',
+				httpsHost: '192.168.50.7;touch',
+				httpsBind: '0.0.0.0',
+				httpsOrigin: 'https://192.168.50.7',
+				httpsOrigins: 'https://192.168.50.7'
+			})
+		});
+		expect(response.status).toBe(200);
+		expect((await response.json()).type).toBe('failure');
 	});
 
 	it('starts the Worldweaver update from Settings', async () => {

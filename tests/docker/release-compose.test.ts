@@ -24,7 +24,25 @@ describe.skipIf(!RUN_DOCKER)('release Compose contract (docker)', () => {
 		expect(output).toContain(`source: ${root}`);
 		expect(output).toContain(`target: ${root}`);
 		expect(output).toContain(`WORLDWEAVER_ROOT: ${root}`);
+		expect(output).not.toContain('worldweaver-https:');
 		expect(readFileSync('compose.yaml', 'utf8')).not.toContain('build:');
+	});
+
+	it('validates the optional HTTPS gateway for a LAN IP', () => {
+		const result = compose(['-f', 'compose.yaml', '--profile', 'https', 'config'], {
+			WORLDWEAVER_HOST_ROOT: `/tmp/worldweaver-compose-${process.pid}`,
+			WORLDWEAVER_HTTPS_HOST: '192.168.50.7'
+		});
+		const output = result.stdout.toString();
+
+		expect(result.exitCode).toBe(0);
+		expect(output).toContain('worldweaver-https:');
+		expect(output).toContain('nginx:alpine');
+		expect(output).toContain('192.168.50.7');
+		expect(output).toContain('WORLDWEAVER_HTTPS_HOST is required when the https profile is enabled');
+		expect(readFileSync('nginx.https.conf', 'utf8')).toContain('ssl_certificate /srv/worldweaver/state/tls/server.crt;');
+		expect(readFileSync('nginx.https.conf', 'utf8')).toContain('proxy_set_header Host $http_host;');
+		expect(readFileSync('nginx.https.conf', 'utf8')).toContain('proxy_set_header Upgrade $http_upgrade;');
 	});
 
 	it('keeps the local production build override working', () => {

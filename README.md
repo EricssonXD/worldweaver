@@ -56,12 +56,51 @@ WORLDWEAVER_ORIGINS=https://worldweaver.example.com,https://worldweaver.internal
 
 Requests from an origin outside that list receive a clear configuration error.
 
+### LAN HTTPS access
+
+For browser access from a LAN IP, enable the optional HTTPS gateway. For
+`192.168.50.7`, set these values in `.env`:
+
+```dotenv
+COMPOSE_PROFILES=https
+WORLDWEAVER_HTTPS_HOST=192.168.50.7
+WORLDWEAVER_HTTPS_BIND=0.0.0.0
+WORLDWEAVER_ORIGIN=https://192.168.50.7
+WORLDWEAVER_ORIGINS=https://192.168.50.7
+```
+
+Start the HTTPS profile with `docker compose --profile https up -d`, then open
+<https://192.168.50.7>. The application creates a persistent self-signed
+certificate with the configured IP in its Subject Alternative Name; a browser
+certificate warning is expected and can be accepted for a trusted LAN. This
+provides encrypted transport but does not authenticate the server against an
+active man-in-the-middle. Install/trust the certificate through a managed local
+CA when that protection is required.
+
+The application upstream remains HTTP and should stay bound to localhost. Do
+not set `WORLDWEAVER_BIND=0.0.0.0` unless you intentionally accept a separate
+cleartext management endpoint. After accepting the certificate, confirm the
+browser has the required secure context with:
+
+```js
+window.isSecureContext
+!!window.crypto?.subtle
+```
+
+The release installer downloads the HTTPS gateway configuration for later use.
+After the first login, the same values can be edited under **Settings → LAN HTTPS
+access**. Saving validates the exact origins, writes the deployment configuration,
+and recreates the Worldweaver Compose services; the current browser session may
+briefly reconnect.
+
 ## Development
 
 ```sh
 bun install --frozen-lockfile
 bun run dev
 ```
+
+Development is HTTP-only at <http://localhost:25555>; `https://localhost:25555` is not valid because that port does not speak TLS. The LAN HTTPS settings require the production Compose deployment and are served on port 443, for example <https://192.168.50.7>.
 
 For a local production image from a source checkout:
 
@@ -84,8 +123,8 @@ Do not merge the development and production Compose files.
 
 Publish releases with `vMAJOR.MINOR.PATCH` tags, for example `v0.1.0`. The
 release workflow builds `Dockerfile`, publishes the version tag and `latest` to
-GHCR, attests image provenance, and uploads both `compose.yaml` and `install.sh`
-to the GitHub Release.
+GHCR, attests image provenance, and uploads `compose.yaml`, `nginx.https.conf`,
+and `install.sh` to the GitHub Release.
 
 The first published package is private by default. Before announcing the
 installer:
