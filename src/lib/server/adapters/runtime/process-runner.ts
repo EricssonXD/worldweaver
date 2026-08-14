@@ -47,11 +47,13 @@ export interface ProcessFileOptions {
 	maxOutputBytes: number;
 	timeoutMs?: number;
 	signal?: AbortSignal;
+	env?: NodeJS.ProcessEnv;
 }
 
 export interface ProcessFileResult {
 	exitCode: number;
 	bytes: number;
+	stderr: string;
 }
 
 /**
@@ -228,9 +230,14 @@ export function runProcessToFile(options: ProcessFileOptions): Promise<ProcessFi
 	return new Promise((resolve, reject) => {
 		try { assertAllowed(options.executable); assertNoShellChars(options.args); }
 		catch (error) { reject(error); return; }
-		const child = spawn(options.executable, options.args, { stdio: ['ignore', 'pipe', 'pipe'], shell: false });
+		const child = spawn(options.executable, options.args, {
+			stdio: ['ignore', 'pipe', 'pipe'],
+			shell: false,
+			env: { ...process.env, ...options.env }
+		});
 		const output = createWriteStream(options.outputPath, { flags: 'wx', mode: 0o600 });
 		let bytes = 0;
+		let stderr = Buffer.alloc(0);
 		let killed = false;
 		let settled = false;
 		const timeout = options.timeoutMs === undefined ? undefined : setTimeout(() => { killed = true; child.kill('SIGTERM'); }, options.timeoutMs);
@@ -260,7 +267,10 @@ export function runProcessToFile(options: ProcessFileOptions): Promise<ProcessFi
 			if (!output.write(chunk)) child.stdout?.pause();
 		});
 		output.on('drain', () => child.stdout?.resume());
-		child.stderr?.resume();
+		child.stderr?.on('data', (chunk: Buffer) => {
+			const remaining = 8192 - stderr.length;
+			if (remaining > 0) stderr = Buffer.concat([stderr, chunk.subarray(0, remaining)]);
+		});
 		child.on('close', (exitCode) => {
 			if (settled) return;
 			output.end(() => {
@@ -270,8 +280,8 @@ export function runProcessToFile(options: ProcessFileOptions): Promise<ProcessFi
 				if (options.signal) options.signal.removeEventListener('abort', abort);
 				if (killed || exitCode !== 0) {
 					try { rmSync(options.outputPath, { force: true }); } catch {}
-					reject(new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Archive entry extraction failed'));
-				} else resolve({ exitCode: exitCode ?? -1, bytes });
+					resolve({ exitCode: exitCode ?? -1, bytes, stderr: stderr.toString('utf-8') });
+				} else resolve({ exitCode: exitCode ?? -1, bytes, stderr: '' });
 			});
 		});
 	});

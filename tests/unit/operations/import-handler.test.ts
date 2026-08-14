@@ -90,7 +90,16 @@ describe('IMPORT_APPLY operation', () => {
 			stop: async () => { writeFileSync(archive.archive, 'not-an-archive'); },
 			up: async () => { restartCount++; }
 		} as ContainerRuntime;
-		await createImportShardHandler(root, failingRuntime)(db, operation());
+		const warnings: unknown[][] = [];
+		const originalWarn = console.warn;
+		console.warn = (...args: unknown[]) => { warnings.push(args); };
+		try {
+			await createImportShardHandler(root, failingRuntime)(db, operation());
+		} finally {
+			console.warn = originalWarn;
+		}
+		expect(warnings.find(([event]) => event === '[import] extract-failed')?.[1]).toMatchObject({ phase: 'detect-format' });
+		expect(warnings.find(([event]) => event === '[import] apply-failed')?.[1]).toMatchObject({ stage: 'extract', internalMessage: 'Unsupported archive format; expected .tar.zst, .tar, or .zip' });
 		expect(restartCount).toBe(1);
 		expect((db.query('SELECT status FROM operations WHERE id = ?').get('apply-1') as any).status).toBe('failed');
 		expect(existsSync(join(target, 'data', 'world', 'level.dat'))).toBe(false);

@@ -26,6 +26,24 @@ for (const format of ['tar', 'zip'] as const) {
 	});
 }
 
+it('extracts ZIP entries with pattern characters in their names', async () => {
+	const root = mkdtempSync(join(tmpdir(), 'worldweaver-import-pattern-name-'));
+	try {
+		const entries = ['[1.21.1] SecurityCraft v1.10.2.1.jar', 'mod*name.jar', 'mod?name.jar', 'mod]name.jar'];
+		mkdirSync(join(root, 'data', 'world', 'mods'), { recursive: true });
+		for (const entry of entries) writeFileSync(join(root, 'data', 'world', 'mods', entry), 'securitycraft');
+		const archive = join(root, 'pattern-name.zip');
+		execFileSync('zip', ['-qr', archive, 'data'], { cwd: root });
+		const result = await preflightImportArchive({ archivePath: archive, diskRoot: root });
+		if (!result.ok) throw new Error('expected canonical preflight');
+		const destination = join(root, 'out');
+		await extractImportArchive(archive, destination, result.layout, undefined, result.archiveEntries);
+		for (const entry of entries) expect(readFileSync(join(destination, 'data', 'world', 'mods', entry), 'utf8')).toBe('securitycraft');
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
 for (const wrapper of ['', 'server']) {
 	it(`normalizes ${wrapper ? 'server/worlds' : 'worlds'} ZIP imports`, async () => {
 		const root = mkdtempSync(join(tmpdir(), 'worldweaver-import-layout-'));
@@ -75,19 +93,49 @@ it('preserves the entire trusted runtime, including launch scripts', async () =>
 		writeFileSync(join(root, 'Server', 'start.sh'), 'never execute');
 		const archive = join(root, 'runtime.zip');
 		execFileSync('zip', ['-qr', archive, 'Server'], { cwd: root });
-		const layout = { kind: 'worlds' as const, rootPath: 'Server/saves/Creative Co-Operation', worldsPath: 'Server/saves/Creative Co-Operation', mode: 'direct' as const, source: 'root' as const };
-		const result = await preflightImportArchive({ archivePath: archive, diskRoot: root, selectedLayout: layout });
+		const result = await preflightImportArchive({ archivePath: archive, diskRoot: root });
 		if (!result.ok) throw new Error('expected selected layout');
 		const destination = join(root, 'out');
 		await extractImportArchive(archive, destination, result.layout, undefined, result.archiveEntries, true);
 		expect(result.layout).toMatchObject({ runtimeRootPath: 'Server' });
+		expect(result.runtimeHints.customServer?.value).toBe('server.jar');
 		expect(result.runtimeHints.loaderVersion?.value).toBe('21.1.216');
 		expect(readFileSync(join(destination, 'data', 'world', 'level.dat'), 'utf8')).toBe('world');
 		expect(readFileSync(join(destination, 'data', 'mods', 'create.jar'), 'utf8')).toBe('mod');
 		expect(readFileSync(join(destination, 'data', 'libraries', 'runtime.jar'), 'utf8')).toBe('library');
-		expect(readFileSync(join(destination, 'data', 'server.properties'), 'utf8')).toContain('level-name=saves/Creative Co-Operation');
+		expect(readFileSync(join(destination, 'data', 'server.properties'), 'utf8')).toContain('level-name=world');
 		expect(readFileSync(join(destination, 'data', 'start.sh'), 'utf8')).toBe('never execute');
 	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+it('extracts UTF-8 ZIP names when the process locale is C', async () => {
+	const root = mkdtempSync(join(tmpdir(), 'worldweaver-import-unicode-'));
+	const previousLocale = process.env.LC_ALL;
+	const previousLanguage = process.env.LANG;
+	try {
+		const server = join(root, 'Server');
+		const world = join(server, 'saves', 'Creative Co-Operation');
+		const resource = join(server, 'config', '§cCreative §9Co-Op §fResources', 'assets');
+		mkdirSync(world, { recursive: true });
+		mkdirSync(resource, { recursive: true });
+		writeFileSync(join(world, 'level.dat'), 'world');
+		writeFileSync(join(server, 'server.properties'), 'level-name=saves/Creative Co-Operation\\n');
+		writeFileSync(join(server, 'server.jar'), 'jar');
+		writeFileSync(join(resource, 'marker.json'), 'unicode');
+		const archive = join(root, 'unicode.zip');
+		execFileSync('zip', ['-qr', archive, 'Server'], { cwd: root });
+		process.env.LC_ALL = 'C';
+		process.env.LANG = 'C';
+		const result = await preflightImportArchive({ archivePath: archive, diskRoot: root });
+		if (!result.ok) throw new Error(`expected ready preflight, got ${result.status}`);
+		const destination = join(root, 'out');
+		await extractImportArchive(archive, destination, result.layout, undefined, result.archiveEntries);
+		expect(readFileSync(join(destination, 'data', 'config', '§cCreative §9Co-Op §fResources', 'assets', 'marker.json'), 'utf8')).toBe('unicode');
+	} finally {
+		if (previousLocale === undefined) delete process.env.LC_ALL; else process.env.LC_ALL = previousLocale;
+		if (previousLanguage === undefined) delete process.env.LANG; else process.env.LANG = previousLanguage;
 		rmSync(root, { recursive: true, force: true });
 	}
 });
