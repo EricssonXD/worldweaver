@@ -6,6 +6,8 @@ umask 077
 
 COMPOSE_FILE=${COMPOSE_FILE:-compose.yaml}
 RELEASE_URL=${WORLDWEAVER_RELEASE_URL:-https://github.com/EricssonXD/worldweaver/releases/latest/download/compose.yaml}
+HTTPS_COMPOSE_URL=${WORLDWEAVER_HTTPS_COMPOSE_URL:-https://github.com/EricssonXD/worldweaver/releases/latest/download/compose.https.yaml}
+HTTPS_CONFIG_URL=${WORLDWEAVER_HTTPS_CONFIG_URL:-https://github.com/EricssonXD/worldweaver/releases/latest/download/nginx.https.conf}
 
 fail() {
   echo "Error: $*" >&2
@@ -34,9 +36,37 @@ fi
 
 WORLDWEAVER_HOST_ROOT=${WORLDWEAVER_HOST_ROOT:-/srv/worldweaver}
 WORLDWEAVER_ORIGIN=${WORLDWEAVER_ORIGIN:-http://localhost:25555}
+WORLDWEAVER_ORIGINS=${WORLDWEAVER_ORIGINS:-$WORLDWEAVER_ORIGIN}
+
+https_enabled=0
+case ",${COMPOSE_PROFILES:-}," in
+  *,https,*)
+    https_enabled=1
+    [ -n "${WORLDWEAVER_HTTPS_HOST:-}" ] || fail "WORLDWEAVER_HTTPS_HOST is required when COMPOSE_PROFILES includes https"
+    case "$WORLDWEAVER_ORIGIN" in https://*) ;; *) fail "WORLDWEAVER_ORIGIN must use https when COMPOSE_PROFILES includes https" ;; esac
+    ;;
+  *)
+    case "$WORLDWEAVER_ORIGIN,$WORLDWEAVER_ORIGINS" in
+      *https://*) WORLDWEAVER_ORIGIN=http://localhost:25555; WORLDWEAVER_ORIGINS=http://localhost:25555 ;;
+    esac
+    WORLDWEAVER_BIND=127.0.0.1
+    ;;
+esac
+export WORLDWEAVER_BIND WORLDWEAVER_ORIGIN WORLDWEAVER_ORIGINS
 
 compose_tmp=$(mktemp "${TMPDIR:-/tmp}/worldweaver-compose.XXXXXX")
-trap 'rm -f "$compose_tmp"' EXIT
+https_compose_file="$(dirname "$COMPOSE_FILE")/compose.https.yaml"
+https_config_file="$(dirname "$COMPOSE_FILE")/nginx.https.conf"
+https_compose_tmp=$(mktemp "${TMPDIR:-/tmp}/worldweaver-https-compose.XXXXXX")
+trap 'rm -f "$compose_tmp" "$https_compose_tmp"' EXIT
+
+compose() {
+  if [ "$https_enabled" -eq 1 ]; then
+    docker compose -f "$COMPOSE_FILE" -f "$https_compose_file" --profile https "$@"
+  else
+    docker compose -f "$COMPOSE_FILE" "$@"
+  fi
+}
 
 if [ -f "$COMPOSE_FILE" ]; then
   if curl -fsSL "$RELEASE_URL" -o "$compose_tmp"; then
@@ -56,15 +86,28 @@ else
   echo "Downloaded $COMPOSE_FILE"
 fi
 
-running_container=$(docker compose -f "$COMPOSE_FILE" ps -q worldweaver 2>/dev/null || true)
+if [ "$https_enabled" -eq 1 ]; then
+  curl -fsSL "$HTTPS_COMPOSE_URL" -o "$https_compose_tmp" || fail "could not download compose.https.yaml"
+  mv "$https_compose_tmp" "$https_compose_file"
+  [ -s "$https_config_file" ] || curl -fsSL "$HTTPS_CONFIG_URL" -o "$https_config_file" || fail "could not download nginx.https.conf"
+  [ -s "$https_compose_file" ] || fail "compose.https.yaml is empty"
+fi
+
+if [ "$https_enabled" -eq 1 ]; then
+  compose config --quiet || fail "HTTPS mode requires a Docker Compose plugin with !reset merge support"
+else
+  compose config --quiet || fail "Invalid Worldweaver Compose configuration"
+fi
+
+running_container=$(compose ps -q worldweaver 2>/dev/null || true)
 running_image_id=''
 if [ -n "$running_container" ]; then
   running_image_id=$(docker inspect -f '{{.Image}}' "$running_container" 2>/dev/null || true)
 fi
 
-docker compose -f "$COMPOSE_FILE" pull
+compose pull
 
-image_name=$(docker compose -f "$COMPOSE_FILE" config \
+image_name=$(compose config \
   | awk '/^  worldweaver:$/ { in_service=1; next } in_service && /^  [^ ]/ { exit } in_service && /^    image:/ { print $2; exit }')
 local_image_id=''
 if [ -n "$image_name" ]; then
@@ -81,17 +124,36 @@ if [ -n "$running_image_id" ] && [ -n "$local_image_id" ] && [ "$running_image_i
   fi
 fi
 
-if [ -n "$use_no_recreate" ]; then
-  docker compose -f "$COMPOSE_FILE" up -d --no-recreate
+if [ "$https_enabled" -eq 1 ]; then
+  # Topology changes must recreate the app so a stale cleartext port cannot survive.
+  compose up -d --force-recreate
+elif [ -n "$use_no_recreate" ]; then
+  compose up -d --no-recreate
 else
-  docker compose -f "$COMPOSE_FILE" up -d
+  compose up -d
 fi
 
-# Wait until the public setup route is ready. 200 means no owner; 403 means done.
+container_status() {
+  compose exec -T worldweaver bun -e "fetch('http://127.0.0.1:3000$1').then((response) => console.log(response.status)).catch(() => process.exit(1))" 2>/dev/null
+}
+
+# Readiness stays inside the Compose network; it does not trust a user-controlled
+# URL or a self-signed browser certificate.
 status=''
 i=0
 while [ "$i" -lt 30 ]; do
-  status=$(curl -sS -o /dev/null -w '%{http_code}' "$WORLDWEAVER_ORIGIN/setup" 2>/dev/null || true)
+  status=$(container_status /health || true)
+  [ "$status" = "200" ] && break
+  i=$((i + 1))
+  sleep 1
+done
+[ "$status" = "200" ] || fail "Worldweaver did not become healthy"
+
+# 200 means no owner; 403 means setup is complete.
+status=''
+i=0
+while [ "$i" -lt 30 ]; do
+  status=$(container_status /setup || true)
   case "$status" in
     200|403) break ;;
   esac

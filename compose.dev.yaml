@@ -1,4 +1,4 @@
-# Standalone development composition. Do not merge this file with compose.yaml.
+# Standalone HTTPS development composition. Do not merge this file with compose.yaml.
 # Initial setup: ./setup.sh
 # Usage: docker compose -f compose.dev.yaml up --build
 
@@ -34,6 +34,7 @@ services:
         mkdir -p \
           /srv/worldweaver/shards/minecraft \
           /srv/worldweaver/shards/corekeeper \
+          /srv/worldweaver/state/tls \
           /srv/worldweaver/tmp \
           /srv/worldweaver/imports \
           /srv/worldweaver/trash \
@@ -73,6 +74,33 @@ services:
       - -c
       - |
         umask 0002
+        tls_dir="$${WORLDWEAVER_ROOT}/state/tls"
+        cert="$${tls_dir}/dev-server.crt"
+        key="$${tls_dir}/dev-server.key"
+        host_file="$${tls_dir}/dev-host"
+        case "$${WORLDWEAVER_DEV_HTTPS_HOST}" in
+          ''|*[!A-Za-z0-9.-]*) echo "WORLDWEAVER_DEV_HTTPS_HOST must be a hostname or IPv4 address" >&2; exit 1 ;;
+        esac
+        if [ ! -s "$${cert}" ] || [ ! -s "$${key}" ] || [ "$$(cat "$${host_file}" 2>/dev/null || true)" != "$${WORLDWEAVER_DEV_HTTPS_HOST}" ]; then
+          case "$${WORLDWEAVER_DEV_HTTPS_HOST}" in
+            *[!0-9.]*) san="DNS:$${WORLDWEAVER_DEV_HTTPS_HOST}" ;;
+            *) san="IP:$${WORLDWEAVER_DEV_HTTPS_HOST}" ;;
+          esac
+          tmp=$$(mktemp "$${tls_dir}/.dev-server.XXXXXX")
+          if ! openssl req -x509 -nodes -newkey rsa:2048 -days 825 \
+            -keyout "$${tmp}.key" -out "$${tmp}.crt" \
+            -subj "/CN=$${WORLDWEAVER_DEV_HTTPS_HOST}" \
+            -addext "subjectAltName=$${san}"; then
+            rm -f "$${tmp}.key" "$${tmp}.crt"
+            exit 1
+          fi
+          chmod 640 "$${tmp}.key"
+          printf '%s' "$${WORLDWEAVER_DEV_HTTPS_HOST}" > "$${tmp}.host"
+          mv "$${tmp}.key" "$${key}"
+          mv "$${tmp}.crt" "$${cert}"
+          mv "$${tmp}.host" "$${host_file}"
+        fi
+        chmod 640 "$${key}"
         bun install --frozen-lockfile
         exec env NODE_ENV=development bun run dev --host 0.0.0.0
 
@@ -81,16 +109,18 @@ services:
       BUN_INSTALL_CACHE_DIR: /tmp/bun-cache
       HOST: 0.0.0.0
       PORT: "5173"
-      ORIGIN: "${WORLDWEAVER_ORIGIN:-http://localhost:25555}"
-      WORLDWEAVER_ORIGINS: "${WORLDWEAVER_ORIGINS:-http://localhost:25555}"
+      ORIGIN: "${WORLDWEAVER_DEV_ORIGIN:-https://localhost:25555}"
+      WORLDWEAVER_ORIGIN: "${WORLDWEAVER_DEV_ORIGIN:-https://localhost:25555}"
+      WORLDWEAVER_ORIGINS: "${WORLDWEAVER_DEV_ORIGINS:-https://localhost:25555}"
+      WORLDWEAVER_DEV_HTTPS_HOST: "${WORLDWEAVER_DEV_HTTPS_HOST:-localhost}"
+      WORLDWEAVER_DEV_BEHIND_HTTPS_PROXY: "1"
+      WORLDWEAVER_DEV_HTTPS_KEY: /srv/worldweaver/state/tls/dev-server.key
+      WORLDWEAVER_DEV_HTTPS_CERT: /srv/worldweaver/state/tls/dev-server.crt
       TZ: "${TZ:-UTC}"
       WORLDWEAVER_ROOT: /srv/worldweaver
       WORLDWEAVER_DEV_MODE: "1"
       WORLDWEAVER_UID: "${WORLDWEAVER_UID:-1000}"
       WORLDWEAVER_GID: "${WORLDWEAVER_GID:-1000}"
-
-    ports:
-      - "${WORLDWEAVER_BIND:-0.0.0.0}:25555:5173"
 
     volumes:
       - .:/app
@@ -109,6 +139,43 @@ services:
     working_dir: /app
     init: true
     restart: "no"
+
+  worldweaver-dev-https:
+    image: nginx:alpine
+    container_name: worldweaver-dev-https
+    restart: unless-stopped
+    depends_on:
+      worldweaver:
+        condition: service_started
+    user: "${WORLDWEAVER_UID:-1000}:${WORLDWEAVER_GID:-1000}"
+    command:
+      - sh
+      - -euc
+      - |
+        attempts=0
+        while [ "$${attempts}" -lt 60 ] && { [ ! -s /srv/worldweaver/state/tls/dev-server.crt ] || [ ! -s /srv/worldweaver/state/tls/dev-server.key ]; }; do
+          attempts=$$((attempts + 1))
+          sleep 1
+        done
+        test -s /srv/worldweaver/state/tls/dev-server.crt
+        test -s /srv/worldweaver/state/tls/dev-server.key
+        exec nginx -g 'daemon off;'
+    ports:
+      - "0.0.0.0:25555:443"
+    volumes:
+      - ./nginx.dev.https.conf:/etc/nginx/nginx.conf:ro
+      - type: bind
+        source: "${WORLDWEAVER_HOST_ROOT:-/srv/worldweaver}/state"
+        target: /srv/worldweaver/state
+        read_only: true
+        bind:
+          create_host_path: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
 
 volumes:
   worldweaver_node_modules:

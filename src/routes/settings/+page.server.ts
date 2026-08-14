@@ -43,7 +43,7 @@ export const actions = {
 			settings = normalizeHttpsSettings({
 				enabled: data.get('httpsEnabled') === 'on',
 				host: String(data.get('httpsHost') ?? ''),
-				bind: String(data.get('httpsBind') ?? ''),
+				bind: '0.0.0.0',
 				origin: String(data.get('httpsOrigin') ?? ''),
 				origins: String(data.get('httpsOrigins') ?? '')
 			});

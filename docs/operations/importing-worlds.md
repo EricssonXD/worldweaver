@@ -83,16 +83,37 @@ project/version. Direct arbitrary Fabric runtime synthesis is not supported.
   selection itself remains a browser-owner action in v1.
 
 For Cockpit-like LAN access without installing a client certificate, enable the
-HTTPS Compose profile with `WORLDWEAVER_HTTPS_HOST` and
-`WORLDWEAVER_HTTPS_BIND` set to the server LAN IP. Open
-`https://<server-ip>:25555`; localhost:25555 remains the app's HTTP upstream.
-The application generates a persistent self-signed certificate with that IP in
-its Subject Alternative Name. The browser may show a certificate warning;
-accepting it enables the secure context but does not provide trusted server
-identity against an active man-in-the-middle. Install/trust the certificate
-through a managed local CA for that stronger guarantee. After login, the host,
-bind address, canonical origin, and exact allowlist can also be edited under
-**Settings → LAN HTTPS access**; applying changes recreates the Compose services.
+HTTPS Compose profile and keep `compose.https.yaml` beside `compose.yaml`:
+
+```dotenv
+COMPOSE_PROFILES=https
+WORLDWEAVER_HTTPS_HOST=192.168.50.7
+WORLDWEAVER_HTTPS_BIND=0.0.0.0 # compatibility value; listener is wildcard IPv4
+WORLDWEAVER_ORIGIN=https://192.168.50.7:25555
+WORLDWEAVER_ORIGINS=https://192.168.50.7:25555,https://192.168.50.8:25555
+```
+
+Validate and start with `docker compose -f compose.yaml -f compose.https.yaml
+--profile https config --quiet` followed by `up -d`. The gateway owns
+`0.0.0.0:25555`; the app has no host-published HTTP port in this mode, while
+its health endpoint remains internal. Open `https://<listed-server-ip>:25555`
+for each IPv4 interface you intend to use. IPv6 is unchanged, and every
+browser origin must be listed exactly; network reachability does not expand the
+origin allowlist.
+
+The application generates a persistent self-signed certificate using the
+configured host as its identity. Another IP may show a warning or name
+mismatch. Verify the fingerprint out of band before entering credentials, or
+use a trusted certificate from a managed local CA. A browser exception gives
+encrypted transport but not authenticated server identity. Apply a host/Docker
+firewall policy because wildcard binding covers every interface; Worldweaver
+does not mutate firewall rules. After login, the host, canonical origin, and
+exact allowlist can also be edited under **Settings → LAN HTTPS access**;
+applying changes recreates the Compose services.
+
+To roll back, remove `https` from `COMPOSE_PROFILES` and run `./run.sh`. This
+force-recreates the HTTP-only topology, restores loopback-only
+`http://localhost:25555`, and preserves application and TLS state.
 
 ## Review and apply
 

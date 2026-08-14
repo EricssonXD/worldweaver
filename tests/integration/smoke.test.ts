@@ -326,6 +326,7 @@ describe('smoke tests', () => {
 
 	it('saves and applies HTTPS settings from Settings', async () => {
 		writeFileSync(`${TEST_ROOT}/compose.yaml`, 'name: worldweaver\nservices:\n  worldweaver:\n    container_name: worldweaver\n');
+		writeFileSync(`${TEST_ROOT}/compose.https.yaml`, 'services: {}\n');
 		writeFileSync(`${TEST_ROOT}/nginx.https.conf`, 'events {}\n');
 		const login = await loginPost('username=admin&password=admin');
 		const session = login.headers.get('set-cookie')?.match(/session=([^;]+)/)?.[1];

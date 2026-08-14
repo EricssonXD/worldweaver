@@ -8,17 +8,21 @@ then writes them to `.env`.
 
 ```sh
 ./setup.sh
-docker compose -f compose.yaml -f compose.local.yaml up --build -d
+bun run docker:prod:build
 ```
 
+When `COMPOSE_PROFILES=https`, the production command also includes
+`compose.https.yaml`; validate the merged files before starting so the app has
+no host-published cleartext port.
 ## Start development
 
 ```sh
 ./setup.sh
-docker compose -f compose.dev.yaml up --build
+bun run docker:dev
 ```
 
-Do not merge `compose.dev.yaml` with `compose.yaml`.
+Development serves HTTPS at `https://localhost:25555` with a persisted
+self-signed certificate. Do not merge `compose.dev.yaml` with `compose.yaml`.
 
 ## Generated server directories
 
@@ -33,9 +37,10 @@ The manager runs as `WORLDWEAVER_UID:WORLDWEAVER_GID` with umask `0002`, so
 new files are group-writable. The permissions service repairs existing
 root-owned files and applies the setgid bit to directories.
 
-The Compose bind source and target must be the same absolute path. Child
-Compose projects then use that same host-valid path for their bind mounts. Child
-images that expose UID/GID, PUID/PGID, or equivalent settings must receive the
+The Compose bind source and target must be the same absolute path. Production
+HTTPS deployments additionally require `compose.https.yaml` beside
+`compose.yaml`; child Compose projects then use that same host-valid path for
+their bind mounts. Child images that expose UID/GID, PUID/PGID, or equivalent settings must receive the
 values from `.env`.
 
 For `itzg/minecraft-server`, set `UID` and `GID`, but do not force Compose's

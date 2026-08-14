@@ -48,12 +48,11 @@ function fromEnvironment(env: Record<string, string | undefined>): HttpsDeployme
 }
 
 export function readHttpsSettings(root = resolveRoot(), env: Record<string, string | undefined> = process.env): HttpsDeploymentSettings {
-	try {
+	if (existsSync(settingsPath(root))) {
 		return normalizeHttpsSettings(readJsonFile<Partial<HttpsDeploymentSettings>>(settingsPath(root)));
-	} catch {
-		const current = fromEnvironment(env);
-		try { return normalizeHttpsSettings(current); } catch { return current; }
 	}
+	const current = fromEnvironment(env);
+	try { return normalizeHttpsSettings(current); } catch { return current; }
 }
 
 export function writeHttpsSettings(root: string, settings: HttpsDeploymentSettings): void {
@@ -87,7 +86,7 @@ export function writeHttpsComposeEnv(root: string, settings: HttpsDeploymentSett
 		envLine('WORLDWEAVER_GID', env.WORLDWEAVER_GID ?? '1000'),
 		envLine('DOCKER_GID', env.DOCKER_GID ?? '998'),
 		envLine('WORLDWEAVER_HOST_ROOT', root),
-		envLine('WORLDWEAVER_BIND', env.WORLDWEAVER_BIND ?? '127.0.0.1'),
+		envLine('WORLDWEAVER_BIND', '127.0.0.1'),
 		envLine('WORLDWEAVER_ORIGIN', normalized.origin),
 		envLine('WORLDWEAVER_ORIGINS', normalized.origins),
 		envLine('COMPOSE_PROFILES', normalized.enabled ? 'https' : ''),
@@ -100,7 +99,7 @@ export function writeHttpsComposeEnv(root: string, settings: HttpsDeploymentSett
 	return path;
 }
 
-function composeBaseArgs(root: string, envFile: string): string[] {
+function composeBaseArgs(root: string, envFile: string, includeHttpsOverride = false): string[] {
 	const args = [
 		'compose',
 		'--project-name', PROJECT_NAME,
@@ -109,12 +108,13 @@ function composeBaseArgs(root: string, envFile: string): string[] {
 		'--file', join(root, 'compose.yaml')
 	];
 	if (existsSync(join(root, 'compose.local.yaml'))) args.push('--file', join(root, 'compose.local.yaml'));
+	if (includeHttpsOverride) args.push('--file', join(root, 'compose.https.yaml'));
 	return args;
 }
 
 export function makeHttpsComposeConfigArgs(root: string, settings: HttpsDeploymentSettings, envFile: string): string[] {
 	return [
-		...composeBaseArgs(root, envFile),
+		...composeBaseArgs(root, envFile, settings.enabled),
 		...(settings.enabled ? ['--profile', 'https'] : []),
 		'config', '--quiet'
 	];
@@ -122,14 +122,14 @@ export function makeHttpsComposeConfigArgs(root: string, settings: HttpsDeployme
 
 export function makeHttpsComposeUpArgs(root: string, settings: HttpsDeploymentSettings, envFile: string): string[] {
 	return [
-		...composeBaseArgs(root, envFile),
+		...composeBaseArgs(root, envFile, settings.enabled),
 		...(settings.enabled ? ['--profile', 'https'] : []),
-		'up', '-d', ...(settings.enabled ? [] : ['--no-deps', 'worldweaver'])
+		'up', '-d', '--force-recreate', ...(settings.enabled ? [] : ['--no-deps', 'worldweaver'])
 	];
 }
 
 export function makeHttpsComposeRemoveArgs(root: string, envFile: string): string[] {
-	return [...composeBaseArgs(root, envFile), '--profile', 'https', 'rm', '--stop', '--force', 'worldweaver-https'];
+	return [...composeBaseArgs(root, envFile, true), '--profile', 'https', 'rm', '--stop', '--force', 'worldweaver-https'];
 }
 
 function shellQuote(value: string): string {
@@ -147,10 +147,11 @@ export function makeHttpsSettingsApplyArgs(
 	image: string,
 	uid = process.env.WORLDWEAVER_UID ?? '1000',
 	gid = process.env.WORLDWEAVER_GID ?? '1000',
-	dockerGid = process.env.DOCKER_GID ?? '998'
+	dockerGid = process.env.DOCKER_GID ?? '998',
+	removeHttps = true
 ): string[] {
 	const commands = [composeCommand(makeHttpsComposeConfigArgs(root, settings, envFile))];
-	if (!settings.enabled) commands.push(composeCommand(makeHttpsComposeRemoveArgs(root, envFile)));
+	if (!settings.enabled && removeHttps) commands.push(composeCommand(makeHttpsComposeRemoveArgs(root, envFile)));
 	commands.push(composeCommand(makeHttpsComposeUpArgs(root, settings, envFile)));
 	const status = shellQuote(statusPath(root));
 	const script = [
@@ -176,19 +177,36 @@ export function makeHttpsSettingsApplyArgs(
 	];
 }
 
+function assertComposeAssets(root: string, needsHttps: boolean): void {
+	for (const file of ['compose.yaml', ...(needsHttps ? ['compose.https.yaml', 'nginx.https.conf'] : [])]) {
+		if (!existsSync(join(root, file))) {
+			throw new WorldweaverError('DEPLOYMENT_SETTINGS_FAILED', `${file} was not found in the Worldweaver installation directory`);
+		}
+	}
+}
+
 async function runChecked(args: string[], execute: ProcessRunner): Promise<void> {
 	const result = await execute({ executable: 'docker', args, timeoutMs: 600_000 });
-	if (result.exitCode !== 0) throw new WorldweaverError('DEPLOYMENT_SETTINGS_FAILED', result.stderr || result.stdout || 'Docker Compose command failed');
+	if (result.exitCode !== 0) {
+		const output = result.stderr || result.stdout || 'Docker Compose command failed';
+		const message = args.includes('https') || args.includes('compose.https.yaml')
+			? `${output} HTTPS mode requires a Docker Compose plugin with !reset merge support.`
+			: output;
+		throw new WorldweaverError('DEPLOYMENT_SETTINGS_FAILED', message);
+	}
 }
 
 export async function performHttpsSettingsApply(root: string, settings: HttpsDeploymentSettings, execute: ProcessRunner = runProcess): Promise<void> {
 	const startedAt = new Date().toISOString();
-	const envFile = writeHttpsComposeEnv(root, settings);
+	const normalized = normalizeHttpsSettings(settings);
+	const current = readHttpsSettings(root);
+	assertComposeAssets(root, normalized.enabled || current.enabled);
+	const envFile = writeHttpsComposeEnv(root, normalized);
 	try {
 		writeStatus(root, { state: 'applying', message: 'Validating HTTPS deployment settings…', startedAt });
-		await runChecked(makeHttpsComposeConfigArgs(root, settings, envFile), execute);
-		if (!settings.enabled) await runChecked(makeHttpsComposeRemoveArgs(root, envFile), execute);
-		await runChecked(makeHttpsComposeUpArgs(root, settings, envFile), execute);
+		await runChecked(makeHttpsComposeConfigArgs(root, normalized, envFile), execute);
+		if (!normalized.enabled && current.enabled) await runChecked(makeHttpsComposeRemoveArgs(root, envFile), execute);
+		await runChecked(makeHttpsComposeUpArgs(root, normalized, envFile), execute);
 		writeStatus(root, { state: 'complete', message: 'HTTPS settings applied.', startedAt, finishedAt: new Date().toISOString() });
 	} catch (error) {
 		writeStatus(root, {
@@ -201,12 +219,12 @@ export async function performHttpsSettingsApply(root: string, settings: HttpsDep
 	}
 }
 
-async function launchHttpsSettingsApply(root: string, settings: HttpsDeploymentSettings, envFile: string, execute: ProcessRunner): Promise<void> {
+async function launchHttpsSettingsApply(root: string, settings: HttpsDeploymentSettings, envFile: string, execute: ProcessRunner, removeHttps: boolean): Promise<void> {
 	try {
 		const imageResult = await execute({ executable: 'docker', args: ['inspect', '--format', '{{.Config.Image}}', 'worldweaver'], timeoutMs: 30_000 });
 		const image = imageResult.stdout.trim();
 		if (imageResult.exitCode !== 0 || !image || /\s/.test(image)) throw new WorldweaverError('DEPLOYMENT_SETTINGS_FAILED', 'Could not determine the current Worldweaver image');
-		const result = await execute({ executable: 'docker', args: makeHttpsSettingsApplyArgs(root, settings, envFile, image), timeoutMs: 30_000 });
+		const result = await execute({ executable: 'docker', args: makeHttpsSettingsApplyArgs(root, settings, envFile, image, undefined, undefined, undefined, removeHttps), timeoutMs: 30_000 });
 		if (result.exitCode !== 0) throw new WorldweaverError('DEPLOYMENT_SETTINGS_FAILED', result.stderr || result.stdout || 'Could not start the HTTPS settings apply job');
 	} catch (error) {
 		writeStatus(root, {
@@ -227,15 +245,17 @@ export function requestHttpsSettingsApply(root: string, settings: HttpsDeploymen
 			: 'Worldweaver Compose file was not found';
 		throw new WorldweaverError('DEPLOYMENT_SETTINGS_FAILED', message);
 	}
-	if (settings.enabled && !existsSync(join(root, 'nginx.https.conf'))) throw new WorldweaverError('DEPLOYMENT_SETTINGS_FAILED', 'nginx.https.conf was not found in the Worldweaver installation directory');
+	const normalized = normalizeHttpsSettings(settings);
+	const currentSettings = readHttpsSettings(root);
+	assertComposeAssets(root, normalized.enabled || currentSettings.enabled);
 	const current = readHttpsSettingsApplyStatus(root);
 	if (current.state === 'applying') throw new WorldweaverError('DEPLOYMENT_SETTINGS_IN_PROGRESS', 'HTTPS settings are already being applied.');
 
 	const startedAt = new Date().toISOString();
-	writeHttpsSettings(root, settings);
-	const envFile = writeHttpsComposeEnv(root, settings);
+	writeHttpsSettings(root, normalized);
+	const envFile = writeHttpsComposeEnv(root, normalized);
 	const status: HttpsSettingsApplyStatus = { state: 'applying', message: 'Starting HTTPS settings apply…', startedAt };
 	writeStatus(root, status);
-	setTimeout(() => { void launchHttpsSettingsApply(root, settings, envFile, execute); }, 0);
+	setTimeout(() => { void launchHttpsSettingsApply(root, normalized, envFile, execute, currentSettings.enabled); }, 0);
 	return status;
 }

@@ -1,11 +1,13 @@
 ---
 title: "feat: Add optional LAN HTTPS access"
 type: feat
-status: completed
+status: superseded
 date: 2026-08-08
 ---
 
 # Add Optional LAN HTTPS Access
+
+> Superseded by [Match Cockpit-Style Wildcard LAN HTTPS](2026-08-14-001-fix-cockpit-style-lan-https-plan.md), which keeps the exact-origin and certificate model while moving the gateway to a wildcard IPv4 socket and removing the app host port in HTTPS mode.
 
 ## Overview
 

@@ -20,6 +20,7 @@ Thumbs.db
 /secrets/
 
 # Vite
+/.dev/
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 

@@ -74,7 +74,8 @@ jobs:
           WORLDWEAVER_HTTPS_HOST: 192.168.50.7
         run: |
           docker compose -f compose.yaml config --quiet
-          docker compose -f compose.yaml --profile https config --quiet
+          docker compose -f compose.yaml -f compose.https.yaml --profile https config --quiet
+          test -s compose.https.yaml
           test -s nginx.https.conf
           sh -n install.sh
 
@@ -91,8 +92,8 @@ jobs:
             echo "- Release tag: \`${{ github.event.release.tag_name }}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload release installer, Compose file, and HTTPS gateway config
+      - name: Upload release installer, Compose files, and HTTPS gateway config
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$RELEASE_TAG" compose.yaml nginx.https.conf install.sh --clobber
+        run: gh release upload "$RELEASE_TAG" compose.yaml compose.https.yaml nginx.https.conf install.sh --clobber

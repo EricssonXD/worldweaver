@@ -54,11 +54,26 @@ if [ "$WW_ROOT" != "$PWD" ] && [ -f compose.yaml ]; then
   cp compose.yaml "$WW_ROOT/compose.yaml"
   [ -f compose.local.yaml ] && cp compose.local.yaml "$WW_ROOT/compose.local.yaml"
   [ -f nginx.https.conf ] && cp nginx.https.conf "$WW_ROOT/nginx.https.conf"
+  [ -f compose.https.yaml ] && cp compose.https.yaml "$WW_ROOT/compose.https.yaml"
 fi
 
 sudo chown -R "$WW_UID:$WW_GID" "$WW_ROOT"
 sudo chmod -R u+rwX,g+rwX,o-rwx "$WW_ROOT"
 sudo find "$WW_ROOT" -type d -exec chmod g+s {} +
+
+case ",${COMPOSE_PROFILES:-}," in
+  *,https,*)
+    [ -n "${WORLDWEAVER_HTTPS_HOST:-}" ] || { echo "Error: WORLDWEAVER_HTTPS_HOST is required when COMPOSE_PROFILES includes https." >&2; exit 1; }
+    WORLDWEAVER_BIND=127.0.0.1
+    WORLDWEAVER_ORIGIN=${WORLDWEAVER_ORIGIN:-https://${WORLDWEAVER_HTTPS_HOST}:25555}
+    case "$WORLDWEAVER_ORIGIN" in https://*) ;; *) echo "Error: WORLDWEAVER_ORIGIN must use https when COMPOSE_PROFILES includes https." >&2; exit 1 ;; esac
+    WORLDWEAVER_ORIGINS=${WORLDWEAVER_ORIGINS:-$WORLDWEAVER_ORIGIN}
+    ;;
+  *)
+    WORLDWEAVER_ORIGIN=${WORLDWEAVER_ORIGIN:-http://localhost:25555}
+    WORLDWEAVER_ORIGINS=${WORLDWEAVER_ORIGINS:-$WORLDWEAVER_ORIGIN}
+    ;;
+esac
 
 cat > .env <<EOF_ENV
 WORLDWEAVER_UID=${WW_UID}
@@ -66,11 +81,11 @@ WORLDWEAVER_GID=${WW_GID}
 DOCKER_GID=${DOCKER_SOCKET_GID}
 WORLDWEAVER_HOST_ROOT="${WW_ROOT}"
 WORLDWEAVER_BIND=${WORLDWEAVER_BIND:-127.0.0.1}
-WORLDWEAVER_ORIGIN=${WORLDWEAVER_ORIGIN:-http://localhost:25555}
-WORLDWEAVER_ORIGINS=${WORLDWEAVER_ORIGINS:-${WORLDWEAVER_ORIGIN:-http://localhost:25555}}
+WORLDWEAVER_ORIGIN=${WORLDWEAVER_ORIGIN}
+WORLDWEAVER_ORIGINS=${WORLDWEAVER_ORIGINS}
 COMPOSE_PROFILES=${COMPOSE_PROFILES:-}
 WORLDWEAVER_HTTPS_HOST=${WORLDWEAVER_HTTPS_HOST:-}
-WORLDWEAVER_HTTPS_BIND=${WORLDWEAVER_HTTPS_BIND:-127.0.0.1}
+WORLDWEAVER_HTTPS_BIND=${WORLDWEAVER_HTTPS_BIND:-0.0.0.0}
 TZ=${TZ:-Asia/Singapore}
 EOF_ENV
 

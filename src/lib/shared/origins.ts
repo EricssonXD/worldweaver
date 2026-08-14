@@ -28,12 +28,12 @@ export function requestOrigin(request: Request, fallback: URL): string {
 	return new URL(`${protocol}://${host}`).origin;
 }
 
-export function originError(origin: string | null, configured: string[], request?: Request): Response {
+export function originError(origin: string | null, _configured: string[], request?: Request): Response {
 	const message = origin
 		? `This Worldweaver origin is not supported: ${origin}. Add it to WORLDWEAVER_ORIGINS as a comma-separated URL list, then restart Worldweaver.`
 		: `Worldweaver could not verify this request origin. Configure WORLDWEAVER_ORIGINS as a comma-separated URL list, then restart Worldweaver.`;
 	const wantsJson = request?.headers.get('accept')?.includes('application/json');
-	const body = wantsJson ? JSON.stringify({ code: 'ORIGIN_UNSUPPORTED', message, configuredOrigins: configured }) : message;
+	const body = wantsJson ? JSON.stringify({ code: 'ORIGIN_UNSUPPORTED', message }) : message;
 	return new Response(body, {
 		status: 403,
 		headers: { 'content-type': wantsJson ? 'application/json' : 'text/plain; charset=utf-8' }

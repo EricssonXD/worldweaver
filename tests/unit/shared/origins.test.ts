@@ -48,6 +48,8 @@ describe('origin configuration', () => {
 		});
 
 		expect(response?.status).toBe(403);
-		expect(await response?.json()).toMatchObject({ code: 'ORIGIN_UNSUPPORTED' });
+		const body = await response?.json();
+		expect(body).toMatchObject({ code: 'ORIGIN_UNSUPPORTED' });
+		expect(body.configuredOrigins).toBeUndefined();
 	});
 });

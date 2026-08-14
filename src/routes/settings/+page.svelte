@@ -101,17 +101,12 @@
 				<Field.FieldGroup class="gap-4">
 					<Field.Field>
 						<Field.FieldLabel for="httpsEnabled">Enable LAN HTTPS</Field.FieldLabel>
-						<label class="flex items-start gap-2 text-sm"><input id="httpsEnabled" name="httpsEnabled" type="checkbox" value="on" checked={httpsSettings.enabled} /><span>Expose the optional HTTPS gateway on port 25555.</span></label>
+						<label class="flex items-start gap-2 text-sm"><input id="httpsEnabled" name="httpsEnabled" type="checkbox" value="on" checked={httpsSettings.enabled} /><span>Expose the optional HTTPS gateway on port 25555 on every IPv4 host interface.</span></label>
 					</Field.Field>
 					<Field.Field>
 						<Field.FieldLabel for="httpsHost">Certificate host or IPv4 address</Field.FieldLabel>
 						<Input id="httpsHost" name="httpsHost" value={httpsSettings.host} placeholder="192.168.50.7" autocomplete="off" spellcheck="false" />
-						<Field.FieldDescription>The generated certificate includes this host as its Subject Alternative Name.</Field.FieldDescription>
-					</Field.Field>
-					<Field.Field>
-						<Field.FieldLabel for="httpsBind">HTTPS listen address</Field.FieldLabel>
-						<Input id="httpsBind" name="httpsBind" value={httpsSettings.bind} placeholder="0.0.0.0" autocomplete="off" spellcheck="false" />
-						<Field.FieldDescription>Use the server's LAN IPv4 address. Localhost:25555 remains the app's HTTP endpoint.</Field.FieldDescription>
+						<Field.FieldDescription>The generated certificate includes this host as its Subject Alternative Name. The gateway listens on every IPv4 host interface; list each browser URL explicitly below.</Field.FieldDescription>
 					</Field.Field>
 					<Field.Field>
 						<Field.FieldLabel for="httpsOrigin">Canonical origin</Field.FieldLabel>

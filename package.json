@@ -11,8 +11,8 @@
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --config ./svelte.config.js",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --config ./svelte.config.js --watch",
 		"docker:dev": "docker compose -f compose.dev.yaml up --build",
-		"docker:prod": "docker compose -f compose.yaml -f compose.local.yaml up",
-		"docker:prod:build": "docker compose -f compose.yaml -f compose.local.yaml up --build",
+		"docker:prod": "sh scripts/docker-prod.sh",
+		"docker:prod:build": "sh scripts/docker-prod.sh --build",
 		"setup:dev": "bun run scripts/setup-dev.ts",
 		"test": "bun test",
 		"test:docker": "RUN_DOCKER_TESTS=1 bun test tests/docker"

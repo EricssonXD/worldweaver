@@ -15,6 +15,7 @@ describe.skipIf(!RUN_DOCKER)('release Compose contract (docker)', () => {
 	it('validates the release file without a build context', () => {
 		const root = `/tmp/worldweaver-compose-${process.pid}`;
 		const result = compose(['-f', 'compose.yaml', 'config'], {
+			COMPOSE_PROFILES: '',
 			WORLDWEAVER_HOST_ROOT: root
 		});
 		const output = result.stdout.toString();
@@ -26,10 +27,11 @@ describe.skipIf(!RUN_DOCKER)('release Compose contract (docker)', () => {
 		expect(output).toContain(`WORLDWEAVER_ROOT: ${root}`);
 		expect(output).not.toContain('worldweaver-https:');
 		expect(readFileSync('compose.yaml', 'utf8')).not.toContain('build:');
+		expect(readFileSync('compose.https.yaml', 'utf8')).toContain('ports: !reset []');
 	});
 
 	it('validates the optional HTTPS gateway for a LAN IP', () => {
-		const result = compose(['-f', 'compose.yaml', '--profile', 'https', 'config'], {
+		const result = compose(['-f', 'compose.yaml', '-f', 'compose.https.yaml', '--profile', 'https', 'config'], {
 			WORLDWEAVER_HOST_ROOT: `/tmp/worldweaver-compose-${process.pid}`,
 			WORLDWEAVER_HTTPS_HOST: '192.168.50.7',
 			WORLDWEAVER_HTTPS_BIND: '192.168.50.7'
@@ -40,7 +42,9 @@ describe.skipIf(!RUN_DOCKER)('release Compose contract (docker)', () => {
 		expect(output).toContain('worldweaver-https:');
 		expect(output).toContain('nginx:alpine');
 		expect(output).toContain('192.168.50.7');
+		expect(output).toContain('host_ip: 0.0.0.0');
 		expect(output).toContain('published: "25555"');
+		expect(output).not.toContain('target: 3000');
 		expect(output).toContain('WORLDWEAVER_HTTPS_HOST is required when the https profile is enabled');
 		expect(readFileSync('nginx.https.conf', 'utf8')).toContain('ssl_certificate /srv/worldweaver/state/tls/server.crt;');
 		expect(readFileSync('nginx.https.conf', 'utf8')).toContain('proxy_set_header Host $http_host;');
@@ -54,10 +58,31 @@ describe.skipIf(!RUN_DOCKER)('release Compose contract (docker)', () => {
 			'config',
 			'--images'
 		], {
+			COMPOSE_PROFILES: '',
 			WORLDWEAVER_HOST_ROOT: `/tmp/worldweaver-compose-${process.pid}`
 		});
 
 		expect(result.exitCode).toBe(0);
 		expect(result.stdout.toString()).toContain('worldweaver:local');
+	});
+
+	it('validates HTTPS development with an internal app and gateway', () => {
+		const result = compose(['-f', 'compose.dev.yaml', 'config'], {
+			COMPOSE_PROFILES: '',
+			WORLDWEAVER_HOST_ROOT: `/tmp/worldweaver-dev-compose-${process.pid}`,
+			WORLDWEAVER_DEV_HTTPS_HOST: 'localhost',
+			WORLDWEAVER_DEV_ORIGIN: 'https://localhost:25555',
+			WORLDWEAVER_DEV_ORIGINS: 'https://localhost:25555'
+		});
+		const output = result.stdout.toString();
+
+		expect(result.exitCode).toBe(0);
+		expect(output).toContain('worldweaver-dev-https:');
+		expect(output).toContain('host_ip: 0.0.0.0');
+		expect(output).toContain('target: 443');
+		expect(output).not.toContain('target: 5173');
+		expect(readFileSync('compose.dev.yaml', 'utf8')).toContain('dev-server.crt');
+		expect(readFileSync('nginx.dev.https.conf', 'utf8')).toContain('proxy_pass http://worldweaver:5173;');
+		expect(readFileSync('vite.config.ts', 'utf8')).toContain('const hmrProtocol');
 	});
 });

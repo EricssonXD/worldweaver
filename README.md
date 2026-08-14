@@ -33,15 +33,12 @@ do not select `/`, `/etc`, `/var`, `/home`, `/root`, `/dev`, `/proc`, or `/sys`.
 
 ## Upgrade and rollback
 
-Run these commands from the directory containing the downloaded Compose file:
-
-```sh
-docker compose pull
-docker compose up -d
-```
+Run `./run.sh` from the directory containing the downloaded Compose files. It
+keeps the active HTTP/HTTPS Compose topology, validates it before startup, and
+forces recreation when HTTPS is enabled.
 
 To roll back, edit `compose.yaml` and replace `:latest` with an immutable
-release tag such as `:v0.1.0`, then run `docker compose up -d`.
+release tag such as `:v0.1.0`, then run `./run.sh`.
 
 The SQLite database, shard files, and backups remain in the selected data root.
 The default bind is `127.0.0.1`; exposing the UI beyond localhost is an explicit
@@ -58,42 +55,50 @@ Requests from an origin outside that list receive a clear configuration error.
 
 ### LAN HTTPS access
 
-For browser access from a LAN IP, enable the optional HTTPS gateway. For
-`192.168.50.7`, set these values in `.env`:
+For Cockpit-style access on every IPv4 host interface, enable the HTTPS
+Compose profile and list each browser origin exactly. IPv6 behavior is
+unchanged and wildcard reachability does not create browser trust:
 
 ```dotenv
 COMPOSE_PROFILES=https
 WORLDWEAVER_HTTPS_HOST=192.168.50.7
-WORLDWEAVER_HTTPS_BIND=192.168.50.7
+WORLDWEAVER_HTTPS_BIND=0.0.0.0 # compatibility value; the listener is fixed
 WORLDWEAVER_ORIGIN=https://192.168.50.7:25555
-WORLDWEAVER_ORIGINS=https://192.168.50.7:25555
+WORLDWEAVER_ORIGINS=https://192.168.50.7:25555,https://192.168.50.8:25555
 ```
 
-Start the HTTPS profile with `docker compose --profile https up -d`, then open
-<https://192.168.50.7:25555>. The application creates a persistent self-signed
-certificate with the configured IP in its Subject Alternative Name; a browser
-certificate warning is expected and can be accepted for a trusted LAN. This
-provides encrypted transport but does not authenticate the server against an
-active man-in-the-middle. Install/trust the certificate through a managed local
-CA when that protection is required.
+The HTTPS override publishes only `0.0.0.0:25555` through Nginx and removes
+the application's host-published cleartext port. Start it with:
 
-The application upstream remains HTTP at `http://127.0.0.1:25555` and the HTTPS
-gateway binds the server LAN IP on that same host port. Set
-`WORLDWEAVER_HTTPS_BIND` to the server LAN IP, not `0.0.0.0`, so both bindings
-can coexist. Do not set `WORLDWEAVER_BIND=0.0.0.0` unless you intentionally
-accept a separate cleartext management endpoint. After accepting the
-certificate, confirm the browser has the required secure context with:
+```sh
+docker compose -f compose.yaml -f compose.https.yaml --profile https config --quiet
+docker compose -f compose.yaml -f compose.https.yaml --profile https up -d
+```
+
+Open `https://<any-listed-lan-ip>:25555`. The persistent self-signed
+certificate uses `WORLDWEAVER_HTTPS_HOST` as its identity, so another IP may
+show a warning or name mismatch. Verify its fingerprint out of band before
+entering credentials, or install a trusted certificate from a managed local
+CA. Encryption after accepting a warning is not authenticated server identity.
+Because wildcard binding covers every host interface, apply a host/Docker
+firewall policy for the intended trusted LAN; Worldweaver does not change
+firewall rules. After accepting the certificate, confirm the browser has the
+required secure context with:
 
 ```js
 window.isSecureContext
 !!window.crypto?.subtle
 ```
 
-The release installer downloads the HTTPS gateway configuration for later use.
-After the first login, the same values can be edited under **Settings → LAN HTTPS
-access**. Saving validates the exact origins, writes the deployment configuration,
-and recreates the Worldweaver Compose services; the current browser session may
-briefly reconnect.
+To roll back, remove `https` from `COMPOSE_PROFILES` and run `./run.sh`; this
+force-recreates the app with the base Compose file, restores loopback-only HTTP
+at `http://localhost:25555`, and keeps application/TLS data.
+
+The release installer downloads the HTTPS gateway and override files for later
+use. After the first login, the same values can be edited under **Settings → LAN
+HTTPS access**. Saving validates the exact origins, writes the deployment
+configuration, and recreates the Worldweaver Compose services; the current
+browser session may briefly reconnect.
 
 ## Development
 
@@ -102,7 +107,7 @@ bun install --frozen-lockfile
 bun run dev
 ```
 
-Development is HTTP-only at <http://localhost:25555>; `https://localhost:25555` is not valid because that port does not speak TLS. The LAN HTTPS settings require the production Compose deployment and are served at the server LAN IP on port 25555, for example <https://192.168.50.7:25555>.
+Direct `bun run dev` serves HTTPS at <https://localhost:5173>; Docker development serves HTTPS at <https://localhost:25555> through the same Nginx WebSocket proxy used by production. A self-signed certificate warning is expected; the Docker development certificate is persisted under the configured data root. To test from another LAN interface, set `WORLDWEAVER_DEV_HTTPS_HOST`, `WORLDWEAVER_DEV_ORIGIN`, and `WORLDWEAVER_DEV_ORIGINS` in `.env` before starting. The LAN HTTPS Settings page still requires a production Compose deployment.
 
 For a local production image from a source checkout:
 
@@ -111,7 +116,8 @@ For a local production image from a source checkout:
 bun run docker:prod:build
 ```
 
-The local production scripts use `compose.local.yaml` as a build override.
+The local production scripts use `compose.local.yaml` as a build override and
+include `compose.https.yaml` automatically when `COMPOSE_PROFILES=https`.
 Development Docker uses the separate `compose.dev.yaml` composition:
 
 ```sh
@@ -119,14 +125,15 @@ Development Docker uses the separate `compose.dev.yaml` composition:
 bun run docker:dev
 ```
 
-Do not merge the development and production Compose files.
+Open `https://localhost:25555`; do not use the production Compose files for
+this flow. The development gateway also forwards terminal WebSocket upgrades.
 
 ## Release operations
 
 Publish releases with `vMAJOR.MINOR.PATCH` tags, for example `v0.1.0`. The
 release workflow builds `Dockerfile`, publishes the version tag and `latest` to
-GHCR, attests image provenance, and uploads `compose.yaml`, `nginx.https.conf`,
-and `install.sh` to the GitHub Release.
+GHCR, attests image provenance, and uploads `compose.yaml`, `compose.https.yaml`,
+`nginx.https.conf`, and `install.sh` to the GitHub Release.
 
 The first published package is private by default. Before announcing the
 installer:

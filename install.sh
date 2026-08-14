@@ -4,6 +4,7 @@ set -eu
 RELEASE_BASE_URL="${WORLDWEAVER_RELEASE_BASE_URL:-https://github.com/EricssonXD/worldweaver/releases/latest/download}"
 RELEASE_URL="${WORLDWEAVER_RELEASE_URL:-$RELEASE_BASE_URL/compose.yaml}"
 HTTPS_CONFIG_URL="${WORLDWEAVER_HTTPS_CONFIG_URL:-$RELEASE_BASE_URL/nginx.https.conf}"
+HTTPS_COMPOSE_URL="${WORLDWEAVER_HTTPS_COMPOSE_URL:-$RELEASE_BASE_URL/compose.https.yaml}"
 INSTALL_DIR=$PWD
 
 read_existing_env() {
@@ -63,12 +64,17 @@ compose_file="$INSTALL_DIR/compose.yaml"
 tmp_file="$compose_file.tmp.$$"
 https_config="$INSTALL_DIR/nginx.https.conf"
 https_config_tmp="$https_config.tmp.$$"
-trap 'rm -f "$tmp_file" "$https_config_tmp"' EXIT
+https_compose="$INSTALL_DIR/compose.https.yaml"
+https_compose_tmp="$https_compose.tmp.$$"
+trap 'rm -f "$tmp_file" "$https_config_tmp" "$https_compose_tmp"' EXIT
 curl -fsSL "$RELEASE_URL" -o "$tmp_file"
 mv "$tmp_file" "$compose_file"
 
 curl -fsSL "$HTTPS_CONFIG_URL" -o "$https_config_tmp"
 mv "$https_config_tmp" "$https_config"
+
+curl -fsSL "$HTTPS_COMPOSE_URL" -o "$https_compose_tmp"
+mv "$https_compose_tmp" "$https_compose"
 
 # The manager runs inside a container that can see the data root, not the
 # directory where the installer was launched. Keep deployment files there too
@@ -76,21 +82,24 @@ mv "$https_config_tmp" "$https_config"
 if [ "$root" != "$INSTALL_DIR" ]; then
   cp "$compose_file" "$root/compose.yaml"
   cp "$https_config" "$root/nginx.https.conf"
+  cp "$https_compose" "$root/compose.https.yaml"
 fi
 
 case ",${COMPOSE_PROFILES:-}," in
   *,https,*)
     [ -n "${WORLDWEAVER_HTTPS_HOST:-}" ] || fail "WORLDWEAVER_HTTPS_HOST is required when COMPOSE_PROFILES includes https"
-    worldweaver_origin="${WORLDWEAVER_ORIGIN:-https://$WORLDWEAVER_HTTPS_HOST}"
+    worldweaver_origin="${WORLDWEAVER_ORIGIN:-https://$WORLDWEAVER_HTTPS_HOST:25555}"
     case "$worldweaver_origin" in
       https://*) ;;
       *) fail "WORLDWEAVER_ORIGIN must use https when COMPOSE_PROFILES includes https" ;;
     esac
     worldweaver_origins="${WORLDWEAVER_ORIGINS:-$worldweaver_origin}"
+    worldweaver_bind=127.0.0.1
     ;;
   *)
     worldweaver_origin="${WORLDWEAVER_ORIGIN:-http://localhost:25555}"
     worldweaver_origins="${WORLDWEAVER_ORIGINS:-$worldweaver_origin}"
+    worldweaver_bind="${WORLDWEAVER_BIND:-127.0.0.1}"
     ;;
 esac
 
@@ -105,7 +114,7 @@ WORLDWEAVER_UID=$uid
 WORLDWEAVER_GID=$gid
 DOCKER_GID=$docker_gid
 WORLDWEAVER_HOST_ROOT="$root"
-WORLDWEAVER_BIND=${WORLDWEAVER_BIND:-127.0.0.1}
+WORLDWEAVER_BIND=$worldweaver_bind
 WORLDWEAVER_ORIGIN=$worldweaver_origin
 WORLDWEAVER_ORIGINS=$worldweaver_origins
 COMPOSE_PROFILES=${COMPOSE_PROFILES:-}
@@ -114,11 +123,20 @@ WORLDWEAVER_HTTPS_BIND=${WORLDWEAVER_HTTPS_BIND:-0.0.0.0}
 TZ=${TZ:-UTC}
 EOF_ENV
 
-docker compose --env-file "$INSTALL_DIR/.env" -f "$compose_file" up -d
+case ",${COMPOSE_PROFILES:-}," in
+  *,https,*)
+    docker compose --env-file "$INSTALL_DIR/.env" -f "$compose_file" -f "$https_compose" --profile https config --quiet || fail "HTTPS mode requires a Docker Compose plugin with !reset merge support"
+    docker compose --env-file "$INSTALL_DIR/.env" -f "$compose_file" -f "$https_compose" --profile https up -d
+    ;;
+  *)
+    docker compose --env-file "$INSTALL_DIR/.env" -f "$compose_file" config --quiet || fail "Invalid Worldweaver Compose configuration"
+    docker compose --env-file "$INSTALL_DIR/.env" -f "$compose_file" up -d
+    ;;
+esac
 
 printf '\nWorldweaver is running in %s\n' "$INSTALL_DIR"
 printf 'Data root: %s\n' "$root"
 case ",${COMPOSE_PROFILES:-}," in
-  *,https,*) printf 'Open: https://%s\n' "$WORLDWEAVER_HTTPS_HOST" ;;
+  *,https,*) printf 'Open: https://%s:25555\n' "$WORLDWEAVER_HTTPS_HOST" ;;
   *) printf 'Open: http://localhost:25555\n' ;;
 esac

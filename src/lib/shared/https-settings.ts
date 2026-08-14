@@ -17,6 +17,8 @@ export const DEFAULT_HTTPS_SETTINGS: HttpsDeploymentSettings = {
 };
 
 const HTTPS_PORT = 25555;
+const WILDCARD_BIND = '0.0.0.0';
+const HTTP_DEFAULT_ORIGIN = 'http://localhost:25555';
 const HOSTNAME_PATTERN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
 
 function isIpv4(value: string): boolean {
@@ -31,30 +33,41 @@ function validHost(value: string): boolean {
 export function normalizeHttpsSettings(input: Partial<HttpsDeploymentSettings>): HttpsDeploymentSettings {
 	const enabled = input.enabled === true;
 	const host = String(input.host ?? '').trim().toLowerCase();
-	const bind = String(input.bind ?? DEFAULT_HTTPS_SETTINGS.bind).trim();
 	const origin = String(input.origin ?? '').trim();
 	const origins = String(input.origins ?? '').trim();
 
 	if (enabled && !validHost(host)) throw new Error('HTTPS host must be a valid hostname or IPv4 address');
-	if (!isIpv4(bind)) throw new Error('HTTPS bind address must be an IPv4 address');
-	if (enabled && bind === '0.0.0.0') throw new Error('HTTPS bind address must be the server LAN IPv4 address when using port 25555');
+
+	if (!enabled) {
+		try {
+			const allowed = parseOrigins(origins);
+			const canonicalOrigins = parseOrigins(origin);
+			const canonical = canonicalOrigins[0] ?? '';
+			const validHttp = canonicalOrigins.length === 1 && allowed.includes(canonical) &&
+				canonical.startsWith('http://') && allowed.every((value) => value.startsWith('http://'));
+			if (validHttp) return { enabled, host, bind: WILDCARD_BIND, origin: canonical, origins: allowed.join(',') };
+		} catch {
+			// Disabling HTTPS restores the safe HTTP defaults for stale or invalid HTTPS values.
+		}
+		return { enabled, host, bind: WILDCARD_BIND, origin: HTTP_DEFAULT_ORIGIN, origins: HTTP_DEFAULT_ORIGIN };
+	}
 
 	let canonical: string;
 	let allowed: string[];
 	try {
-		canonical = parseOrigins(origin)[0] ?? '';
+		const canonicalOrigins = parseOrigins(origin);
+		canonical = canonicalOrigins[0] ?? '';
+		if (canonicalOrigins.length !== 1) throw new Error('Canonical origin must contain exactly one origin');
 		allowed = parseOrigins(origins);
 	} catch (error) {
 		throw new Error(error instanceof Error ? error.message : 'HTTPS origins are invalid');
 	}
-	if (!canonical || parseOrigins(origin).length !== 1) throw new Error('Canonical origin must contain exactly one origin');
-	if (!allowed.includes(canonical)) throw new Error('Allowed origins must include the canonical origin');
-	if (!enabled && !canonical.startsWith('http://')) throw new Error('Canonical origin must use http when HTTPS is disabled');
-	if (enabled) {
-		const expected = `https://${host}:${HTTPS_PORT}`;
-		if (canonical !== expected) throw new Error(`Canonical origin must be ${expected}`);
-		if (!allowed.includes(expected)) throw new Error('Allowed origins must include the canonical HTTPS origin');
+	const expected = `https://${host}:${HTTPS_PORT}`;
+	if (canonical !== expected) throw new Error(`Canonical origin must be ${expected}`);
+	if (!allowed.includes(canonical)) throw new Error('Allowed origins must include the canonical HTTPS origin');
+	if (!allowed.every((value) => value.startsWith('https://') && new URL(value).port === String(HTTPS_PORT))) {
+		throw new Error('HTTPS allowed origins must use https and port 25555');
 	}
 
-	return { enabled, host, bind, origin: canonical, origins: allowed.join(',') };
+	return { enabled, host, bind: WILDCARD_BIND, origin: canonical, origins: allowed.join(',') };
 }

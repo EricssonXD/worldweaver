@@ -132,6 +132,7 @@ services:
       ORIGIN: "${WORLDWEAVER_ORIGIN:-http://localhost:25555}"
       WORLDWEAVER_ORIGINS: "${WORLDWEAVER_ORIGINS:-http://localhost:25555}"
       WORLDWEAVER_HTTPS_HOST: "${WORLDWEAVER_HTTPS_HOST:-}"
+      COMPOSE_PROFILES: "${COMPOSE_PROFILES:-}"
       TZ: "${TZ:-UTC}"
       WORLDWEAVER_ROOT: *worldweaver-root
       WORLDWEAVER_HOST_ROOT: *worldweaver-root
@@ -195,8 +196,8 @@ services:
         test -s /srv/worldweaver/state/tls/server.key
         exec nginx -g 'daemon off;'
     ports:
-      # The app already owns localhost:25555; bind HTTPS to the LAN IP on the same port.
-      - "${WORLDWEAVER_HTTPS_BIND:-127.0.0.1}:25555:443"
+      # HTTPS is the only host-published service in the HTTPS override.
+      - "0.0.0.0:25555:443"
     volumes:
       - ./nginx.https.conf:/etc/nginx/nginx.conf:ro
       - type: bind

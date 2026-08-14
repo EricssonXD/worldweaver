@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
 	makeHttpsComposeConfigArgs,
@@ -49,6 +49,13 @@ describe('HTTPS deployment runtime', () => {
 		expect(readHttpsSettings(root, { ORIGIN: 'http://127.0.0.1:5217' }).origin).toBe('http://127.0.0.1:5217');
 	});
 
+	it('treats the persisted settings file as authoritative', () => {
+		const root = tempRoot();
+		mkdirSync(join(root, 'state'));
+		writeFileSync(join(root, 'state/https-settings.json'), JSON.stringify({ ...enabled, enabled: false, origin: 'http://localhost:25555', origins: 'http://localhost:25555' }));
+		expect(readHttpsSettings(root, { COMPOSE_PROFILES: 'https', WORLDWEAVER_ORIGIN: enabled.origin }).enabled).toBe(false);
+	});
+
 	it('builds profile-aware Compose commands', () => {
 		const root = '/srv/worldweaver';
 		expect(makeHttpsComposeConfigArgs(root, enabled, '/srv/worldweaver/state/https-settings.env')).toContain('--profile');
@@ -63,11 +70,13 @@ describe('HTTPS deployment runtime', () => {
 		writeFileSync(join(root, 'compose.local.yaml'), 'services: {}\n');
 		const args = makeHttpsComposeConfigArgs(root, enabled, join(root, 'state/https-settings.env'));
 		expect(args).toContain(join(root, 'compose.local.yaml'));
+		expect(args).toContain(join(root, 'compose.https.yaml'));
 	});
 
 	it('applies settings and records completion', async () => {
 		const root = tempRoot();
 		writeFileSync(join(root, 'compose.yaml'), 'name: worldweaver\n');
+		writeFileSync(join(root, 'compose.https.yaml'), 'services: {}\n');
 		writeFileSync(join(root, 'nginx.https.conf'), '');
 		const commands: string[][] = [];
 		await performHttpsSettingsApply(root, enabled, async ({ args }) => {
@@ -77,6 +86,14 @@ describe('HTTPS deployment runtime', () => {
 		expect(commands.length).toBe(2);
 		expect(readHttpsSettingsApplyStatus(root).state).toBe('complete');
 		expect(existsSync(join(root, 'state/https-settings.env'))).toBe(true);
+	});
+
+	it('fails before persisting when the HTTPS override is missing', () => {
+		const root = tempRoot();
+		writeFileSync(join(root, 'compose.yaml'), 'name: worldweaver\n');
+		writeFileSync(join(root, 'nginx.https.conf'), '');
+		expect(() => requestHttpsSettingsApply(root, enabled)).toThrow('compose.https.yaml was not found');
+		expect(existsSync(join(root, 'state/https-settings.json'))).toBe(false);
 	});
 
 	it('explains that the development Compose stack is HTTP-only', () => {

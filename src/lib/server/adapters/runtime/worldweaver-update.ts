@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeJsonAtomic, readJsonFile } from '$lib/server/adapters/filesystem/atomic';
+import { readHttpsSettings } from './https-settings';
 import { WorldweaverError } from '$lib/server/core/errors';
 import { runProcess } from './process-runner';
 
@@ -40,8 +41,16 @@ function writeStatus(root: string, status: WorldweaverUpdateStatus): void {
 }
 
 function composeArgs(root: string): string[] {
-	const args = ['compose', '--project-name', PROJECT_NAME, '--project-directory', root, '--file', join(root, 'compose.yaml')];
+	const httpsEnabled = readHttpsSettings(root).enabled;
+	if (httpsEnabled && !existsSync(join(root, 'compose.https.yaml'))) {
+		throw new WorldweaverError('UPDATE_FAILED', 'compose.https.yaml was not found in the Worldweaver installation directory');
+	}
+	const args = ['compose', '--project-name', PROJECT_NAME, '--project-directory', root];
+	const settingsEnv = join(root, 'state/https-settings.env');
+	if (existsSync(settingsEnv)) args.push('--env-file', settingsEnv);
+	args.push('--file', join(root, 'compose.yaml'));
 	if (existsSync(join(root, 'compose.local.yaml'))) args.push('--file', join(root, 'compose.local.yaml'));
+	if (httpsEnabled) args.push('--file', join(root, 'compose.https.yaml'), '--profile', 'https');
 	return args;
 }
 
@@ -60,15 +69,16 @@ export async function performWorldweaverUpdate(root: string, execute: ProcessRun
 		if (!existsSync(composePath)) {
 			throw new WorldweaverError('UPDATE_FAILED', 'Worldweaver Compose file was not found');
 		}
+		const compose = composeArgs(root);
 
 		writeStatus(root, { state: 'updating', message: 'Downloading the latest Worldweaver image…', startedAt });
-		const pull = await execute({ executable: DOCKER, args: makeWorldweaverPullArgs(root), timeoutMs: 600_000 });
+		const pull = await execute({ executable: DOCKER, args: [...compose, 'pull', 'worldweaver'], timeoutMs: 600_000 });
 		if (pull.exitCode !== 0) {
 			throw new WorldweaverError('UPDATE_FAILED', `Worldweaver image pull failed: ${pull.stderr || pull.stdout}`);
 		}
 
 		writeStatus(root, { state: 'restarting', message: 'Restarting Worldweaver with the updated image…', startedAt });
-		const up = await execute({ executable: DOCKER, args: makeWorldweaverUpArgs(root), timeoutMs: 600_000 });
+		const up = await execute({ executable: DOCKER, args: [...compose, 'up', '-d', '--no-deps', 'worldweaver'], timeoutMs: 600_000 });
 		if (up.exitCode !== 0) {
 			throw new WorldweaverError('UPDATE_FAILED', `Worldweaver restart failed: ${up.stderr || up.stdout}`);
 		}
@@ -96,6 +106,7 @@ export function requestWorldweaverUpdate(root: string, execute: ProcessRunner = 
 	if (!existsSync(join(root, 'compose.yaml'))) {
 		throw new WorldweaverError('UPDATE_FAILED', 'Worldweaver Compose file was not found');
 	}
+	composeArgs(root);
 	const current = readWorldweaverUpdateStatus(root);
 	if (current.state === 'updating' || current.state === 'restarting') {
 		throw new WorldweaverError('UPDATE_IN_PROGRESS', 'A Worldweaver update is already in progress.');

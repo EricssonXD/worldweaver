@@ -1,0 +1,4 @@
+services:
+  worldweaver:
+    # HTTPS mode exposes only the Nginx gateway; the app stays on the Compose network.
+    ports: !reset []
