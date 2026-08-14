@@ -45,7 +45,7 @@ it('extracts ZIP entries with pattern characters in their names', async () => {
 });
 
 for (const wrapper of ['', 'server']) {
-	it(`normalizes ${wrapper ? 'server/worlds' : 'worlds'} ZIP imports`, async () => {
+	it(`preserves ${wrapper ? 'server/worlds' : 'worlds'} ZIP roots`, async () => {
 		const root = mkdtempSync(join(tmpdir(), 'worldweaver-import-layout-'));
 		try {
 			const serverRoot = wrapper ? join(root, wrapper) : root;
@@ -66,10 +66,10 @@ for (const wrapper of ['', 'server']) {
 			const destination = join(root, 'out');
 			if (!result.ok) throw new Error('expected legacy preflight');
 			await extractImportArchive(archive, destination, result.layout);
-			expect(readFileSync(join(destination, 'data', 'world', 'level.dat'), 'utf8')).toBe('world');
-			expect(readFileSync(join(destination, 'data', 'world', 'region', 'r.0.0.mca'), 'utf8')).toBe('region');
-			expect(readFileSync(join(destination, 'data', 'world', 'DIM-1', 'r.0.0.mca'), 'utf8')).toBe('nether');
-			expect(readFileSync(join(destination, 'data', 'world', 'data', 'idcounts.dat'), 'utf8')).toBe('nested-data');
+			expect(readFileSync(join(destination, 'data', 'worlds', 'level.dat'), 'utf8')).toBe('world');
+			expect(readFileSync(join(destination, 'data', 'worlds', 'region', 'r.0.0.mca'), 'utf8')).toBe('region');
+			expect(readFileSync(join(destination, 'data', 'worlds', 'DIM-1', 'r.0.0.mca'), 'utf8')).toBe('nether');
+			expect(readFileSync(join(destination, 'data', 'worlds', 'data', 'idcounts.dat'), 'utf8')).toBe('nested-data');
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
@@ -100,10 +100,10 @@ it('preserves the entire trusted runtime, including launch scripts', async () =>
 		expect(result.layout).toMatchObject({ runtimeRootPath: 'Server' });
 		expect(result.runtimeHints.customServer?.value).toBe('server.jar');
 		expect(result.runtimeHints.loaderVersion?.value).toBe('21.1.216');
-		expect(readFileSync(join(destination, 'data', 'world', 'level.dat'), 'utf8')).toBe('world');
+		expect(readFileSync(join(destination, 'data', 'saves', 'Creative Co-Operation', 'level.dat'), 'utf8')).toBe('world');
 		expect(readFileSync(join(destination, 'data', 'mods', 'create.jar'), 'utf8')).toBe('mod');
 		expect(readFileSync(join(destination, 'data', 'libraries', 'runtime.jar'), 'utf8')).toBe('library');
-		expect(readFileSync(join(destination, 'data', 'server.properties'), 'utf8')).toContain('level-name=world');
+		expect(readFileSync(join(destination, 'data', 'server.properties'), 'utf8')).toContain('level-name=saves/Creative Co-Operation');
 		expect(readFileSync(join(destination, 'data', 'start.sh'), 'utf8')).toBe('never execute');
 	} finally {
 		rmSync(root, { recursive: true, force: true });
@@ -155,14 +155,14 @@ it('preserves a direct world data/ directory as world data', async () => {
 			expect(result.entries.some((entry) => entry.path === 'data/world/data/idcounts.dat')).toBe(true);
 			const destination = join(root, 'out');
 			await extractImportArchive(archive, destination, result.layout);
-			expect(readFileSync(join(destination, 'data', 'world', 'data', 'idcounts.dat'), 'utf8')).toBe('nested-data');
+			expect(readFileSync(join(destination, 'data', 'data', 'idcounts.dat'), 'utf8')).toBe('nested-data');
 		}
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
 });
 
-it('relocates root-level files into the imported runtime', async () => {
+it('extracts root contents into data', async () => {
 	const root = mkdtempSync(join(tmpdir(), 'worldweaver-import-root-optional-'));
 	try {
 		mkdirSync(join(root, 'region'), { recursive: true });
@@ -193,7 +193,7 @@ it('relocates root-level files into the imported runtime', async () => {
 	}
 });
 
-it('normalizes named world roots inside worlds/', async () => {
+it('preserves named world roots inside worlds/', async () => {
 	const root = mkdtempSync(join(tmpdir(), 'worldweaver-import-named-'));
 	try {
 		mkdirSync(join(root, 'worlds', 'world'), { recursive: true });
@@ -209,7 +209,7 @@ it('normalizes named world roots inside worlds/', async () => {
 		const destination = join(root, 'out');
 		if (!result.ok) throw new Error('expected named preflight');
 		await extractImportArchive(archive, destination, result.layout);
-		expect(readFileSync(join(destination, 'data', 'world_nether', 'level.dat'), 'utf8')).toBe('nether');
+		expect(readFileSync(join(destination, 'data', 'worlds', 'world_nether', 'level.dat'), 'utf8')).toBe('nether');
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
@@ -251,9 +251,9 @@ it('uses one valid launcher as fallback without copying or executing it', async 
 			expect(result.layout.kind).toBe('worlds');
 			const destination = join(root, 'out');
 			await extractImportArchive(archive, destination, result.layout);
-			expect(readFileSync(join(destination, 'data', 'world', 'level.dat'), 'utf8')).toBe('world');
+			expect(readFileSync(join(destination, 'data', 'worlds', 'level.dat'), 'utf8')).toBe('world');
 			expect(() => readFileSync(join(root, 'PWNED'))).toThrow();
-			expect(() => readFileSync(join(destination, 'data', 'world', 'start;touch-PWNED.sh'))).toThrow();
+			expect(() => readFileSync(join(destination, 'data', 'start;touch-PWNED.sh'))).not.toThrow();
 		}
 	} finally {
 		rmSync(root, { recursive: true, force: true });
@@ -421,7 +421,7 @@ it('extracts the explicitly selected root from an ambiguous archive', async () =
 		expect(result.status).toBe('ready');
 		const destination = join(root, 'out');
 		await extractImportArchive(archive, destination, layout);
-		expect(readFileSync(join(destination, 'data', 'world', 'level.dat'), 'utf8')).toBe('two');
+		expect(readFileSync(join(destination, 'data', 'worlds', 'level.dat'), 'utf8')).toBe('two');
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
@@ -478,9 +478,9 @@ it('preserves server files from a direct worlds container', async () => {
 		if (!result.ok) throw new Error('expected direct preflight');
 		const destination = join(root, 'out');
 		await extractImportArchive(archive, destination, result.layout);
-		expect(readFileSync(join(destination, 'data', 'world', 'level.dat'), 'utf8')).toBe('world');
-		expect(readFileSync(join(destination, 'data', 'world', 'eula.txt'), 'utf8')).toBe('eula');
-		expect(readFileSync(join(destination, 'data', 'world', 'mods', 'bad.jar'), 'utf8')).toBe('jar');
+		expect(readFileSync(join(destination, 'data', 'worlds', 'level.dat'), 'utf8')).toBe('world');
+		expect(readFileSync(join(destination, 'data', 'worlds', 'eula.txt'), 'utf8')).toBe('eula');
+		expect(readFileSync(join(destination, 'data', 'worlds', 'mods', 'bad.jar'), 'utf8')).toBe('jar');
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}

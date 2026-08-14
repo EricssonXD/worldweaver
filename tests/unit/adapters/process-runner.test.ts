@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'bun:test';
-import { mkdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
-import { runProcess, runProcessToFile, spawnProcess } from '../../../src/lib/server/adapters/runtime/process-runner';
+import { runProcess, spawnProcess } from '../../../src/lib/server/adapters/runtime/process-runner';
 import { WorldweaverError } from '../../../src/lib/server/core/errors';
 
 describe('runProcess — executable allowlist', () => {
@@ -152,24 +151,6 @@ describe('runProcess — output capture', () => {
 			maxOutputBytes: 10
 		});
 		expect(result.stdout.length).toBeLessThanOrEqual(10);
-	});
-});
-
-describe('runProcessToFile — diagnostics', () => {
-	it('returns stderr when archive extraction fails', async () => {
-		const root = `/tmp/worldweaver-process-file-${process.pid}`;
-		mkdirSync(root, { recursive: true });
-		const archive = `${root}/invalid.tar`;
-		const output = `${root}/entry`;
-		writeFileSync(archive, 'not a tar');
-		try {
-			const result = await runProcessToFile({ executable: 'tar', args: ['-xf', archive, '-C', root], outputPath: output, maxOutputBytes: 1024, timeoutMs: 5000 });
-			expect(result.exitCode).not.toBe(0);
-			expect(result.stderr.length).toBeGreaterThan(0);
-			expect(existsSync(output)).toBe(false);
-		} finally {
-			rmSync(root, { recursive: true, force: true });
-		}
 	});
 });
 

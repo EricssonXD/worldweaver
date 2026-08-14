@@ -1,7 +1,7 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, statfsSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, statfsSync, rmSync } from 'node:fs';
 import { open, stat } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
-import { runProcess, runProcessToFile } from '$lib/server/adapters/runtime/process-runner';
+import { join } from 'node:path';
+import { runProcess } from '$lib/server/adapters/runtime/process-runner';
 import { WorldweaverError } from '$lib/server/core/errors';
 import { detectImportRuntimeHints, normalizeImportArchivePath, validateImportArchive, type ImportArchiveEntry, type ImportRuntimeHints } from '$lib/server/use-cases/imports/contract';
 
@@ -281,8 +281,6 @@ const LEGACY_DIRECT_MARKERS = new Set(['level.dat', 'region', 'playerdata', 'dat
 function isLegacyDirectMarker(name: string): boolean {
 	return LEGACY_DIRECT_MARKERS.has(name.toLocaleLowerCase('en-US'));
 }
-const LEGACY_OPTIONAL_ROOTS = new Set(['config', 'defaultconfigs', 'kubejs']);
-const LEGACY_OPTIONAL_FILES = new Set(['ops.json', 'whitelist.json']);
 const MAX_IMPORT_CANDIDATES = 64;
 const MAX_IMPORT_CANDIDATE_DEPTH = 32;
 
@@ -707,102 +705,27 @@ function removeExcludedImportEntries(root: string): void {
 	}
 }
 
-function preserveRuntimeFiles(destination: string, layout: ImportArchiveLayout): void {
-	if (layout.kind === 'data' || layout.runtimeRootPath === undefined) return;
-	const runtimeRoot = layout.runtimeRootPath ? join(destination, layout.runtimeRootPath) : destination;
+function extractRootIntoData(destination: string, extractionRoot: string, layout: ImportArchiveLayout, preserveRuntime = true): void {
 	const data = join(destination, 'data');
-	if (!existsSync(runtimeRoot)) throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Preserved runtime root is missing from the archive');
+	const rootPath = layout.kind === 'data' ? 'data' : layout.runtimeRootPath ?? layout.rootPath;
+	const source = rootPath ? join(extractionRoot, rootPath) : extractionRoot;
+	if (!existsSync(source) || !lstatSync(source).isDirectory()) throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Import archive root is missing');
 	mkdirSync(data, { recursive: true, mode: 0o700 });
-	const source = layout.source === 'root' ? null : join(destination, layout.worldsPath);
-	for (const entry of readdirSync(runtimeRoot, { withFileTypes: true })) {
-		const sourcePath = join(runtimeRoot, entry.name);
-		if (sourcePath === source || sourcePath === data) continue;
+	for (const entry of readdirSync(source, { withFileTypes: true })) {
 		const target = join(data, entry.name);
-		if (existsSync(target)) continue;
-		renameSync(sourcePath, target);
+		if (existsSync(target)) throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Import archive contains a competing data root');
+		renameSync(join(source, entry.name), target);
 	}
-}
-
-function normalizeImportedServerProperties(destination: string): void {
-	const path = join(destination, 'data', 'server.properties');
-	if (!existsSync(path)) return;
-	const source = readFileSync(path, 'utf8');
-	const newline = source.includes('\r\n') ? '\r\n' : '\n';
-	const normalized = source.split(/\r?\n/).map((line) => /^\s*level-name\s*=/.test(line) ? line.replace(/^(\s*level-name\s*=\s*).*$/, '$1world') : line).join(newline);
-	if (normalized !== source) writeFileSync(path, normalized, { mode: 0o600 });
-}
-
-function normalizeExtractedImport(destination: string, layout: ImportArchiveLayout, preserveRuntime = true): void {
-	if (layout.kind === 'data') {
-		const data = join(destination, 'data');
-		if (!preserveRuntime && existsSync(data)) removeExcludedImportEntries(data);
-		if (preserveRuntime) normalizeImportedServerProperties(destination);
-		return;
-	}
-	const data = join(destination, 'data');
-	const root = layout.rootPath ? join(destination, layout.rootPath) : destination;
-	const source = layout.source === 'root' ? root : join(destination, layout.worldsPath);
-	const rawDataName = '.worldweaver-source-data';
-	const rawData = join(destination, rawDataName);
-	if (existsSync(data) && source !== data) {
-		if (source !== destination || existsSync(rawData)) throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Extracted import has a competing data/ root');
-		renameSync(data, rawData);
-	}
-	const children = readdirSync(source, { withFileTypes: true });
-	mkdirSync(data, { recursive: true, mode: 0o700 });
-	const moveOptional = (): void => {
-		if (source === data) return;
-		for (const name of [...LEGACY_OPTIONAL_ROOTS, ...LEGACY_OPTIONAL_FILES]) {
-			const optional = join(root, name);
-			if (existsSync(optional)) renameSync(optional, join(data, name));
-		}
-	};
-	if (layout.mode === 'direct') {
-		const world = join(data, 'world');
-		mkdirSync(world, { recursive: true, mode: 0o700 });
-		for (const child of children) {
-			const sourceName = child.name === rawDataName ? 'data' : child.name;
-			if (isLegacyDirectMarker(sourceName)) renameSync(join(source, child.name), join(world, sourceName));
-			else if (preserveRuntime) renameSync(join(source, child.name), join(layout.source === 'container' ? world : data, child.name));
-		}
-		if (layout.source === 'container') rmSync(source, { recursive: true, force: true });
-	} else {
-		for (const child of children) {
-			if (LEGACY_WORLD_ROOTS.has(child.name)) renameSync(join(source, child.name), join(data, child.name));
-			else if (preserveRuntime) renameSync(join(source, child.name), join(data, child.name));
-		}
-		if (layout.source === 'container') rmSync(source, { recursive: true, force: true });
-	}
-	moveOptional();
 	if (!preserveRuntime) removeExcludedImportEntries(data);
-	if (preserveRuntime) {
-		preserveRuntimeFiles(destination, layout);
-		normalizeImportedServerProperties(destination);
-	}
 }
 
-async function extractZipEntries(
-	archivePath: string,
-	destination: string,
-	entries: ImportPreflightEntry[],
-	timeoutMs: number,
-	context: ImportExtractionContext
-): Promise<void> {
+function validateExtractedEntries(extractionRoot: string, entries: ImportPreflightEntry[]): void {
 	for (const entry of entries) {
 		if (entry.kind !== 'file') continue;
-		const outputPath = join(destination, entry.path);
-		mkdirSync(dirname(outputPath), { recursive: true, mode: 0o700 });
-		const result = await runProcessToFile({ executable: 'unzip', args: ['-p', archivePath, entry.path.replace(/[\\*?\[\]]/g, '\\$&')], outputPath, maxOutputBytes: entry.size, timeoutMs, env: { LC_ALL: 'C.UTF-8', LANG: 'C.UTF-8' } });
-		if (result.exitCode !== 0 || result.bytes !== entry.size) {
-			console.warn('[import] extract-entry-failed', {
-				...context,
-				executable: 'unzip',
-				entryPath: entry.path,
-				exitCode: result.exitCode,
-				expectedBytes: entry.size,
-				receivedBytes: result.bytes,
-				stderr: outputTail(result.stderr)
-			});
+		try {
+			const actual = lstatSync(join(extractionRoot, entry.path));
+			if (!actual.isFile() || actual.size !== entry.size) throw new Error('size mismatch');
+		} catch {
 			throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Archive entry size does not match its verified metadata');
 		}
 	}
@@ -821,12 +744,15 @@ export async function extractImportArchive(
 	let phase = 'validate-layout';
 	let format: ArchiveFormat | undefined;
 	let layout: ImportArchiveLayout | undefined;
+	let extractionRoot = '';
+	let verifiedEntries = archiveEntries;
 	let extractedBytes = 0;
 	try {
 		if (typeof layoutOrTimeout === 'number') throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'A verified import layout is required for extraction');
 		layout = validateImportLayout(layoutOrTimeout);
 		const timeoutMs = timeoutArg;
 		mkdirSync(destination, { recursive: true, mode: 0o700 });
+		extractionRoot = mkdtempSync(join(destination, '.worldweaver-archive-'));
 		phase = 'detect-format';
 		format = await detectArchiveFormat(archivePath);
 		console.info('[import] extract-start', {
@@ -855,12 +781,23 @@ export async function extractImportArchive(
 				});
 				throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'ZIP integrity check failed');
 			}
-			phase = 'zip-entries';
-			const rawEntries = archiveEntries ?? (await preflightImportArchive({ archivePath, diskRoot: destination, selectedLayout: layout })).archiveEntries;
-			await extractZipEntries(archivePath, destination, rawEntries, timeoutMs, context);
+			phase = 'archive-extract';
+			verifiedEntries = archiveEntries ?? (await preflightImportArchive({ archivePath, diskRoot: destination, selectedLayout: layout })).archiveEntries;
+			const result = await runProcess({ executable: 'unzip', args: ['-q', archivePath, '-d', extractionRoot], timeoutMs, maxOutputBytes: 4096, env: { LC_ALL: 'C.UTF-8', LANG: 'C.UTF-8' } });
+			if (result.exitCode !== 0) {
+				console.warn('[import] extract-process-failed', {
+					...context,
+					executable: 'unzip',
+					format,
+					exitCode: result.exitCode,
+					stderr: outputTail(result.stderr),
+					stdout: outputTail(result.stdout)
+				});
+				throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Import archive extraction failed');
+			}
 		} else {
 			phase = 'archive-process';
-			const result = await runProcess({ executable: 'tar', args: format === 'tar.zst' ? ['--zstd', '-xf', archivePath, '-C', destination, '--no-same-owner', '--no-same-permissions', '--keep-old-files'] : ['-xf', archivePath, '-C', destination, '--no-same-owner', '--no-same-permissions', '--keep-old-files'], timeoutMs, maxOutputBytes: 1024 });
+			const result = await runProcess({ executable: 'tar', args: format === 'tar.zst' ? ['--zstd', '-xf', archivePath, '-C', extractionRoot, '--no-same-owner', '--no-same-permissions', '--keep-old-files'] : ['-xf', archivePath, '-C', extractionRoot, '--no-same-owner', '--no-same-permissions', '--keep-old-files'], timeoutMs, maxOutputBytes: 1024 });
 			if (result.exitCode !== 0) {
 				console.warn('[import] extract-process-failed', {
 					...context,
@@ -875,7 +812,7 @@ export async function extractImportArchive(
 		}
 		phase = 'validate-extracted-tree';
 		let fileCount = 0;
-		for (const path of walk(destination)) {
+		for (const path of walk(extractionRoot)) {
 			const entry = lstatSync(path);
 			if (!entry.isDirectory()) {
 				fileCount++;
@@ -884,9 +821,12 @@ export async function extractImportArchive(
 				}
 			}
 		}
+		if (verifiedEntries) validateExtractedEntries(extractionRoot, verifiedEntries);
 		console.info('[import] extract-process-succeeded', { ...context, format, fileCount, extractedBytes });
 		phase = 'normalize';
-		normalizeExtractedImport(destination, layout, preserveRuntime);
+		extractRootIntoData(destination, extractionRoot, layout, preserveRuntime);
+		rmSync(extractionRoot, { recursive: true, force: true });
+		extractionRoot = '';
 		console.info('[import] extract-normalized', {
 			...context,
 			format,
@@ -902,6 +842,7 @@ export async function extractImportArchive(
 		}
 		console.info('[import] extract-succeeded', { ...context, format, durationMs: Date.now() - started });
 	} catch (error) {
+		if (extractionRoot) rmSync(extractionRoot, { recursive: true, force: true });
 		console.warn('[import] extract-failed', {
 			...context,
 			format,

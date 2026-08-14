@@ -120,7 +120,7 @@ describe('IMPORT_APPLY operation', () => {
 		setupSession(archive.archive, archive.size, archive.digest, 'applying', { kind: 'worlds', rootPath: 'server', worldsPath: 'server/worlds', mode: 'direct', source: 'container' });
 		await createImportShardHandler(root, runtime())(db, operation());
 		expect((db.query('SELECT status FROM operations WHERE id = ?').get('apply-1') as any).status).toBe('succeeded');
-		expect(readFileSync(join(target, 'data', 'world', 'level.dat'), 'utf8')).toBe('legacy-world');
+		expect(readFileSync(join(target, 'data', 'worlds', 'level.dat'), 'utf8')).toBe('legacy-world');
 	});
 
 	it('rejects a non-empty newly created target', async () => {
