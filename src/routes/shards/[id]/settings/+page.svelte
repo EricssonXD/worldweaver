@@ -79,7 +79,7 @@
 </script>
 
 <div class="mx-auto max-w-6xl p-4 sm:p-6">
-	<ShardNavigation shardId={shard.id} />
+	<ShardNavigation />
 
 	<div class="mb-6">
 		<h1 class="text-2xl font-semibold">Settings</h1>

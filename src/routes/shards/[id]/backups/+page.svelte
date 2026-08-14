@@ -26,7 +26,7 @@
 </script>
 
 <div class="mx-auto max-w-6xl p-4 sm:p-6">
-	<ShardNavigation shardId={shard.id} />
+	<ShardNavigation />
 
 	<div class="mb-6 flex flex-wrap items-start justify-between gap-3">
 		<div>

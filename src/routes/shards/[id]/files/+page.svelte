@@ -266,7 +266,7 @@
 </script>
 
 <div class="mx-auto max-w-6xl p-4 sm:p-6">
-	<ShardNavigation shardId={shard.id} />
+	<ShardNavigation />
 
 	<Card.Root>
 		<Card.Header class="gap-4">

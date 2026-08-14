@@ -423,8 +423,10 @@ describe('smoke tests', () => {
 		expect(shardHtml).toContain('action="?/start"');
 		expect(shardHtml).toContain('aria-label="Server terminal"');
 		expect(shardHtml).toContain('placeholder="Type a command..."');
+		expect(shardHtml).toContain(`href="/shards/${shardId}"`);
 		expect(shardHtml).toContain(`href="/shards/${shardId}/backups"`);
 		expect(shardHtml).toContain(`href="/shards/${shardId}/settings"`);
+		expect(shardHtml).not.toContain('href="/shards/undefined');
 		expect(shardHtml).toContain('aria-label="Shard navigation"');
 
 		const backupsPage = await fetch(`${baseUrl}/shards/${shardId}/backups`, {

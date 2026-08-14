@@ -426,7 +426,7 @@
 </script>
 
 <div class="mx-auto max-w-6xl p-4 sm:p-6">
-	<ShardNavigation shardId={shard.id} />
+	<ShardNavigation />
 
 	<a href="/shards" class="mb-4 inline-block text-sm text-muted-foreground hover:underline">&larr; Back to Shards</a>
 
