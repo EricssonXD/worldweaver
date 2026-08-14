@@ -45,6 +45,12 @@ describe('validateManifest', () => {
 		expect(result.errors).toHaveLength(0);
 	});
 
+	it('accepts a custom Minecraft manifest', () => {
+		const result = validateManifest({ ...validManifest, driver: 'minecraft.custom', game: { customServer: 'server.jar' } });
+		expect(result.valid).toBe(true);
+		expect(result.errors).toHaveLength(0);
+	});
+
 	it('rejects null', () => {
 		const result = validateManifest(null);
 		expect(result.valid).toBe(false);

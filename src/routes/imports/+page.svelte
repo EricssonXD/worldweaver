@@ -58,7 +58,7 @@
 	<header class="mb-8">
 		<p class="text-sm font-medium text-muted-foreground">Worldweaver / migration</p>
 		<h1 class="mt-2 text-3xl font-bold tracking-tight">Import an existing world</h1>
-		<p class="mt-2 max-w-2xl text-muted-foreground">Start from a stopped and flushed Fabric server. Worldweaver copies only approved world data into a new compatible shard.</p>
+		<p class="mt-2 max-w-2xl text-muted-foreground">Start from a stopped and flushed Minecraft server. Worldweaver imports the archive into a custom-JAR shard without pinning a Minecraft version.</p>
 	</header>
 
 	{#if errorMessage}<p class="mb-4 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive" role="alert">{errorMessage}</p>{/if}
@@ -98,7 +98,7 @@
 					<input id="archive" bind:this={fileInput} type="file" accept=".tar.zst,.tar,.zip,application/zstd,application/x-tar,application/zip" onchange={importLocalArchive} disabled={busy} class="block w-full rounded-md border p-2 text-sm" />
 				</label>
 				{#if busy && progress > 0}<p class="text-sm text-muted-foreground" role="status" aria-live="polite">Uploading {progress}%</p>{/if}
-				<p class="text-sm text-muted-foreground">The source must already be stopped and flushed before archiving.</p>
+				<p class="text-sm text-muted-foreground">The source must already be stopped and flushed. Regular files, including the server JAR, are imported as-is.</p>
 			</Card.Content>
 		</Card.Root>
 	</section>

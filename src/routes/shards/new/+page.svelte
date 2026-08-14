@@ -9,6 +9,7 @@
 	import { untrack } from 'svelte';
 	import { Link as LinkIcon, Package, Search as SearchIcon } from '@lucide/svelte';
 	import { DEFAULT_INIT_MEMORY_MB, DEFAULT_MODDED_INIT_MEMORY_MB, DEFAULT_MEMORY_MB, DEFAULT_MODDED_MEMORY_MB, JAVA_VERSION_OPTIONS, MODDED_MINECRAFT_DRIVER_IDS } from '$lib/shared/constants';
+	import { fetchMinecraftVersions, minecraftVersionLabel } from '$lib/shared/minecraft-options';
 
 	type SelectedModpack = {
 	platform: string;
@@ -72,14 +73,9 @@
 	}
 
 	async function loadGameVersions() {
-		try {
-			const res = await fetch('/shards/new/modrinth/game-versions');
-			const body = await res.json();
-			if (res.ok && Array.isArray(body.versions)) gameVersions = ['LATEST', ...body.versions];
-			else gameVersionsError = body.message ?? 'Could not load Minecraft versions';
-		} catch {
-			gameVersionsError = 'Could not load Minecraft versions';
-		}
+		const result = await fetchMinecraftVersions(fetch, minecraftVersion);
+		gameVersions = result.versions;
+		gameVersionsError = result.error;
 	}
 
 	void loadGameVersions();
@@ -102,7 +98,11 @@
 					<Select.Root type="single" name="driver" items={data.drivers.map((item) => ({ value: item.id, label: item.displayName }))} bind:value={driver} onValueChange={() => (selected = null)}>
 						<Select.Trigger id="driver" class="w-full" aria-label="Server Type"><Select.Value placeholder="Select server type" /></Select.Trigger>
 						<Select.Content>
-							{#each data.drivers as d}<Select.Item value={d.id} label={d.displayName}>{d.displayName}</Select.Item>{/each}
+							{#if data.drivers.length === 0}
+								<Select.Empty>No server types are available.</Select.Empty>
+							{:else}
+								{#each data.drivers as d}<Select.Item value={d.id} label={d.displayName}>{d.displayName}</Select.Item>{/each}
+							{/if}
 						</Select.Content>
 					</Select.Root>
 				</Field.Field>
@@ -154,10 +154,14 @@
 				{:else}
 					<Field.Field>
 						<Field.FieldLabel for="minecraftVersion">Minecraft Version</Field.FieldLabel>
-						<Select.Root type="single" name="minecraftVersion" items={gameVersions.map((version) => ({ value: version, label: version === 'LATEST' ? 'Latest release' : version }))} bind:value={minecraftVersion}>
+						<Select.Root type="single" name="minecraftVersion" items={gameVersions.map((version) => ({ value: version, label: minecraftVersionLabel(version) }))} bind:value={minecraftVersion}>
 							<Select.Trigger id="minecraftVersion" class="w-full" aria-label="Minecraft Version"><Select.Value /></Select.Trigger>
 							<Select.Content>
-								{#each gameVersions as version}<Select.Item value={version} label={version === 'LATEST' ? 'Latest release' : version}>{version === 'LATEST' ? 'Latest release' : version}</Select.Item>{/each}
+								{#if gameVersions.length === 0}
+									<Select.Empty>No Minecraft versions are available.</Select.Empty>
+								{:else}
+									{#each gameVersions as version}<Select.Item value={version} label={minecraftVersionLabel(version)}>{minecraftVersionLabel(version)}</Select.Item>{/each}
+								{/if}
 							</Select.Content>
 						</Select.Root>
 						{#if gameVersionsError}<Field.FieldDescription>{gameVersionsError} — using Latest release.</Field.FieldDescription>{/if}

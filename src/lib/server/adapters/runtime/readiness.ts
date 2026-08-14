@@ -32,6 +32,11 @@ export interface ReadinessProbeOptions {
 	connect?: HostTcpConnect;
 }
 
+function isRetryableConnectionError(error: unknown): boolean {
+	if (!error || typeof error !== 'object') return false;
+	return ['ECONNREFUSED', 'ECONNRESET', 'EHOSTUNREACH', 'ENETUNREACH'].includes((error as NodeJS.ErrnoException).code ?? '');
+}
+
 /**
  * Probe the declared published host port. The timeout is also enforced around
  * injected connectors so tests and alternate runtimes cannot hang the worker.
@@ -41,19 +46,30 @@ export async function probePublishedPort(options: ReadinessProbeOptions): Promis
 	if (!Number.isInteger(hostPort) || hostPort < 1 || hostPort > 65535 || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
 		throw new WorldweaverError('READINESS_FAILED', 'Readiness probe configuration is invalid');
 	}
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	try {
-		await Promise.race([
-			connect(host, hostPort, timeoutMs),
-			new Promise<never>((_, reject) => {
-				timer = setTimeout(() => reject(new WorldweaverError('READINESS_TIMEOUT', 'Readiness probe timed out')), timeoutMs);
-			})
-		]);
-	} catch (error) {
-		if (error instanceof WorldweaverError) throw error;
-		throw new WorldweaverError('READINESS_FAILED', 'Readiness probe failed');
-	} finally {
-		if (timer) clearTimeout(timer);
+	const deadline = Date.now() + timeoutMs;
+	while (true) {
+		const remaining = deadline - Date.now();
+		if (remaining <= 0) throw new WorldweaverError('READINESS_TIMEOUT', 'Readiness probe timed out');
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			await Promise.race([
+				connect(host, hostPort, remaining),
+				new Promise<never>((_, reject) => {
+					timer = setTimeout(() => reject(new WorldweaverError('READINESS_TIMEOUT', 'Readiness probe timed out')), remaining);
+				})
+			]);
+			return;
+		} catch (error) {
+			if (error instanceof WorldweaverError || !isRetryableConnectionError(error)) {
+				if (error instanceof WorldweaverError) throw error;
+				throw new WorldweaverError('READINESS_FAILED', 'Readiness probe failed');
+			}
+		} finally {
+			if (timer) clearTimeout(timer);
+		}
+		const delay = Math.min(250, deadline - Date.now());
+		if (delay <= 0) throw new WorldweaverError('READINESS_TIMEOUT', 'Readiness probe timed out');
+		await new Promise((resolve) => setTimeout(resolve, delay));
 	}
 }
 

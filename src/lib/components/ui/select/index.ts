@@ -1,4 +1,5 @@
 import Content from "./select-content.svelte";
+import Empty from "./select-empty.svelte";
 import GroupHeading from "./select-group-heading.svelte";
 import Group from "./select-group.svelte";
 import Item from "./select-item.svelte";
@@ -17,6 +18,7 @@ export {
 	Label,
 	Item,
 	Content,
+	Empty,
 	Trigger,
 	Value,
 	Separator,
@@ -30,6 +32,7 @@ export {
 	Label as SelectLabel,
 	Item as SelectItem,
 	Content as SelectContent,
+	Empty as SelectEmpty,
 	Trigger as SelectTrigger,
 	Value as SelectValue,
 	Separator as SelectSeparator,

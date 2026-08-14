@@ -1,6 +1,7 @@
 import { DriverRegistry } from './drivers/registry';
 import { PaperDriver } from './drivers/minecraft-paper';
 import { VanillaDriver } from './drivers/minecraft-vanilla';
+import { CustomDriver } from './drivers/minecraft-custom';
 import { FabricDriver } from './drivers/minecraft-fabric';
 import { ForgeDriver } from './drivers/minecraft-forge';
 import { NeoForgeDriver } from './drivers/minecraft-neoforge';
@@ -45,6 +46,7 @@ export function createAppServices(db: Database, root: string): AppServices {
 	const driverRegistry = new DriverRegistry();
 	driverRegistry.register(PaperDriver);
 	driverRegistry.register(VanillaDriver);
+	driverRegistry.register(CustomDriver);
 	driverRegistry.register(FabricDriver);
 	driverRegistry.register(ForgeDriver);
 	driverRegistry.register(NeoForgeDriver);

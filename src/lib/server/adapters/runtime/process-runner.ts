@@ -26,6 +26,8 @@ export interface RunProcessOptions {
 	maxOutputBytes?: number;
 	/** Optional function to redact sensitive values from logged output */
 	redact?: (line: string) => string;
+	/** Optional environment overrides */
+	env?: NodeJS.ProcessEnv;
 }
 
 /**
@@ -83,7 +85,8 @@ export function runProcess(options: RunProcessOptions): Promise<ProcessResult> {
 		timeoutMs,
 		signal,
 		maxOutputBytes = 1_048_576, // 1 MB default
-		redact
+		redact,
+		env
 	} = options;
 
 	return new Promise<ProcessResult>((resolve, reject) => {
@@ -98,7 +101,8 @@ export function runProcess(options: RunProcessOptions): Promise<ProcessResult> {
 		const child = spawn(executable, args, {
 			stdio: ['ignore', 'pipe', 'pipe'],
 			// Never use shell
-			shell: false
+			shell: false,
+			env: { ...process.env, ...env }
 		});
 
 		let stdoutBuf = Buffer.alloc(0);

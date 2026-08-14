@@ -30,23 +30,25 @@ function runtime(): ContainerRuntime {
 	} as ContainerRuntime;
 }
 
-async function seed(stagedContents = 'imported-world'): Promise<{ archive: string; digest: string; size: number; data: string }> {
+async function seed(stagedContents = 'imported-world', legacy = false): Promise<{ archive: string; digest: string; size: number; data: string }> {
 	mkdirSync(join(root, 'tmp', 'session-1'), { recursive: true });
-	mkdirSync(join(root, 'source', 'data', 'world'), { recursive: true });
-	writeFileSync(join(root, 'source', 'data', 'world', 'level.dat'), stagedContents);
+	const sourceRoot = legacy ? join(root, 'source', 'server', 'worlds') : join(root, 'source', 'data', 'world');
+	mkdirSync(sourceRoot, { recursive: true });
+	writeFileSync(join(sourceRoot, 'level.dat'), stagedContents);
+	if (legacy) writeFileSync(join(root, 'source', 'server', 'server.properties'), 'level-name=world');
 	const tar = join(root, 'source.tar');
 	const archive = join(root, 'tmp', 'session-1', 'archive.tar.zst');
-	await runProcess({ executable: 'tar', args: ['--format=ustar', '-cf', tar, '-C', join(root, 'source'), 'data'], timeoutMs: 5000 });
+	await runProcess({ executable: 'tar', args: ['--format=ustar', '-cf', tar, '-C', join(root, 'source'), legacy ? 'server' : 'data'], timeoutMs: 5000 });
 	await runProcess({ executable: 'zstd', args: ['-q', '-f', '-o', archive, '--', tar], timeoutMs: 5000 });
 	return { archive, digest: await hashFile(archive), size: statSync(archive).size, data: join(root, 'shards', 'minecraft', 'imported', 'data') };
 }
 
-function setupSession(archive: string, size: number, digest: string, state = 'applying'): void {
+function setupSession(archive: string, size: number, digest: string, state = 'applying', layout: Record<string, unknown> = { kind: 'data', rootPath: 'data' }): void {
 	db = new Database(':memory:');
 	applyTestMigrations(db); createOwner(db, 'admin', 'hash');
 	createImportSession(db, { id: 'session-1', ownerId: 1, sourceMode: 'same_host', stagingPath: archive, expectedSize: size, expectedDigest: digest, expiresAt: '2099-01-01T00:00:00.000Z', reservationId: 'res-1' });
 	db.run("INSERT INTO import_reservations (id, session_id, reserved_bytes, state, created_at) VALUES ('res-1', 'session-1', 1024 * 1024 * 1024, 'active', ?)", [new Date().toISOString()]);
-	db.run(`UPDATE import_sessions SET target_shard_id = ?, apply_operation_id = 'apply-1', detected_inventory_json = '{}', start_choice = 'stopped', state = ? WHERE id = 'session-1'`, [shardId, state]);
+	db.run(`UPDATE import_sessions SET target_shard_id = ?, apply_operation_id = 'apply-1', detected_inventory_json = '{}', selected_layout_json = ?, start_choice = 'stopped', state = ? WHERE id = 'session-1'`, [shardId, JSON.stringify({ ...layout, digest }), state]);
 	createOperation(db, 'apply-1', 'IMPORT_APPLY', shardId, 'minecraft', 'imported');
 	db.run('INSERT INTO mutation_leases (target_shard_id, session_id, owner_id, acquired_at) VALUES (?, ?, 1, ?)', [shardId, 'session-1', new Date().toISOString()]);
 }
@@ -79,6 +81,30 @@ describe('IMPORT_APPLY operation', () => {
 		expect(readFileSync(join(target, 'shard.json'), 'utf8')).toContain('imported');
 	});
 
+	it('restarts a running target when extraction fails before the swap', async () => {
+		const archive = await seed(); const target = seedTarget(); setupSession(archive.archive, archive.size, archive.digest);
+		let restartCount = 0;
+		const failingRuntime = {
+			...runtime(),
+			inspect: async () => ({ containerName: 'ww-import', state: 'running', status: 'running', labels: {} }),
+			stop: async () => { writeFileSync(archive.archive, 'not-an-archive'); },
+			up: async () => { restartCount++; }
+		} as ContainerRuntime;
+		const warnings: unknown[][] = [];
+		const originalWarn = console.warn;
+		console.warn = (...args: unknown[]) => { warnings.push(args); };
+		try {
+			await createImportShardHandler(root, failingRuntime)(db, operation());
+		} finally {
+			console.warn = originalWarn;
+		}
+		expect(warnings.find(([event]) => event === '[import] extract-failed')?.[1]).toMatchObject({ phase: 'detect-format' });
+		expect(warnings.find(([event]) => event === '[import] apply-failed')?.[1]).toMatchObject({ stage: 'extract', internalMessage: 'Unsupported archive format; expected .tar.zst, .tar, or .zip' });
+		expect(restartCount).toBe(1);
+		expect((db.query('SELECT status FROM operations WHERE id = ?').get('apply-1') as any).status).toBe('failed');
+		expect(existsSync(join(target, 'data', 'world', 'level.dat'))).toBe(false);
+	});
+
 	it('rejects a digest mismatch without touching target data', async () => {
 		const archive = await seed(); const target = seedTarget(); setupSession(archive.archive, archive.size, createHash('sha256').update('wrong').digest('hex'));
 		await createImportShardHandler(root, runtime())(db, operation());
@@ -89,10 +115,52 @@ describe('IMPORT_APPLY operation', () => {
 		expect(existsSync(join(target, 'data', 'world', 'level.dat'))).toBe(false);
 	});
 
+	it('applies a selected legacy layout without rediscovering roots', async () => {
+		const archive = await seed('legacy-world', true); const target = seedTarget();
+		setupSession(archive.archive, archive.size, archive.digest, 'applying', { kind: 'worlds', rootPath: 'server', worldsPath: 'server/worlds', mode: 'direct', source: 'container' });
+		await createImportShardHandler(root, runtime())(db, operation());
+		expect((db.query('SELECT status FROM operations WHERE id = ?').get('apply-1') as any).status).toBe('succeeded');
+		expect(readFileSync(join(target, 'data', 'worlds', 'level.dat'), 'utf8')).toBe('legacy-world');
+	});
+
 	it('rejects a non-empty newly created target', async () => {
 		const archive = await seed(); const target = seedTarget('existing.txt'); setupSession(archive.archive, archive.size, archive.digest);
 		await createImportShardHandler(root, runtime())(db, operation());
 		expect((db.query('SELECT status FROM operations WHERE id = ?').get('apply-1') as any).status).toBe('failed');
 		expect(readFileSync(join(target, 'data', 'existing.txt'), 'utf8')).toBe('existing');
+	});
+
+	it('keeps imported data when readiness fails', async () => {
+		const archive = await seed(); const target = seedTarget(); setupSession(archive.archive, archive.size, archive.digest);
+		db.run("UPDATE import_sessions SET start_choice = 'start' WHERE id = 'session-1'");
+		await createImportShardHandler(root, runtime(), { connect: async () => { throw new Error('server is not listening'); } })(db, operation());
+		const completed = db.query('SELECT status, message, error_code FROM operations WHERE id = ?').get('apply-1') as any;
+		expect(completed).toEqual({ status: 'succeeded', message: 'Import applied, but server readiness check failed', error_code: null });
+		expect((db.query('SELECT state, recovery_metadata_json FROM import_sessions WHERE id = ?').get('session-1') as any).state).toBe('applied_unverified');
+		expect(JSON.parse((db.query('SELECT recovery_metadata_json FROM import_sessions WHERE id = ?').get('session-1') as any).recovery_metadata_json).readinessFailed).toBe(true);
+		expect(readFileSync(join(target, 'data', 'world', 'level.dat'), 'utf8')).toBe('imported-world');
+	});
+
+	it('starts the selected direct runtime and records readiness success', async () => {
+		const archive = await seed(); const target = seedTarget(); setupSession(archive.archive, archive.size, archive.digest);
+		db.run("UPDATE import_sessions SET start_choice = 'start' WHERE id = 'session-1'");
+		let starts = 0;
+		let attempts = 0;
+		const startingRuntime = { ...runtime(), up: async () => { starts++; } } as ContainerRuntime;
+		await createImportShardHandler(root, startingRuntime, {
+			connect: async () => {
+				attempts++;
+				if (attempts < 3) {
+					const error = new Error('connection refused') as NodeJS.ErrnoException;
+					error.code = 'ECONNREFUSED';
+					throw error;
+				}
+			}
+		})(db, operation());
+		expect(starts).toBe(1);
+		expect(attempts).toBe(3);
+		expect((db.query('SELECT status FROM operations WHERE id = ?').get('apply-1') as any).status).toBe('succeeded');
+		expect((db.query('SELECT state FROM import_sessions WHERE id = ?').get('session-1') as any).state).toBe('succeeded');
+		expect(readFileSync(join(target, 'data', 'world', 'level.dat'), 'utf8')).toBe('imported-world');
 	});
 });

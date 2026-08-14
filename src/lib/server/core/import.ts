@@ -9,6 +9,7 @@ export type ImportSessionState =
 	| 'transferring'
 	| 'paused'
 	| 'verifying'
+	| 'root_selection_required'
 	| 'preflight_failed'
 	| 'ready_to_create'
 	| 'creating_target'
@@ -36,6 +37,13 @@ export interface ImportSession {
 	sourceMode: ImportSourceMode;
 	stagingPath: string;
 	detectedInventory: Record<string, unknown> | null;
+	/** Bounded, server-derived root candidates retained for interactive recovery. */
+	rootDetection: Record<string, unknown> | null;
+	/** The exact archive-relative layout selected for this verification generation. */
+	selectedLayout: Record<string, unknown> | null;
+	/** Safe, public verification failure details (never raw diagnostics). */
+	verificationError: Record<string, unknown> | null;
+	revision: number;
 	expectedSize: number | null;
 	expectedDigest: string | null;
 	receivedOffset: number;
@@ -71,7 +79,8 @@ const transitions: Record<ImportSessionState, readonly ImportSessionState[]> = {
 	queued: ['transferring', 'cancelled', 'expired', 'transfer_interrupted'],
 	transferring: ['paused', 'verifying', 'cancelled', 'expired', 'transfer_interrupted'],
 	paused: ['transferring', 'cancelled', 'expired', 'transfer_interrupted'],
-	verifying: ['preflight_failed', 'ready_to_create', 'cancelled'],
+	verifying: ['root_selection_required', 'preflight_failed', 'ready_to_create', 'cancelled', 'expired'],
+	root_selection_required: ['verifying', 'cancelled', 'expired'],
 	preflight_failed: ['transferring', 'cancelled', 'expired'],
 	ready_to_create: ['creating_target', 'cancelled', 'expired'],
 	creating_target: ['ready_to_attach', 'target_create_failed', 'cancelled'],

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 
-	let { shardId }: { shardId: string } = $props();
+	let shardId = $derived(page.params.id);
 	let currentPath = $derived(page.url.pathname);
 
 	const links = [

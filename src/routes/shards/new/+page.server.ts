@@ -4,7 +4,7 @@ import { resolveRoot } from '$lib/server/adapters/filesystem/root';
 import { getAppServices } from '$lib/server/composition';
 import { createShardUseCase } from '$lib/server/use-cases/shards/create-shard';
 import { WorldweaverError } from '$lib/server/core/errors';
-import { DEFAULT_INIT_MEMORY_MB, DEFAULT_MEMORY_MB, DEFAULT_MODDED_INIT_MEMORY_MB, DEFAULT_MODDED_MEMORY_MB, MODDED_MINECRAFT_DRIVER_IDS } from '$lib/shared/constants';
+import { DEFAULT_INIT_MEMORY_MB, DEFAULT_MEMORY_MB, DEFAULT_MODDED_INIT_MEMORY_MB, DEFAULT_MODDED_MEMORY_MB, DIRECT_MINECRAFT_DRIVER_IDS, MODDED_MINECRAFT_DRIVER_IDS } from '$lib/shared/constants';
 
 const modpackDriverIds = new Set(['minecraft.modrinth', 'minecraft.curseforge', 'minecraft.ftb']);
 
@@ -19,7 +19,7 @@ export async function load({ url }) {
 	const isModded = selectedDriver === 'minecraft.modpack' || MODDED_MINECRAFT_DRIVER_IDS.includes(selectedDriver);
 	return {
 		drivers: [
-			...services.drivers.getAll().filter((driver) => !modpackDriverIds.has(driver.id)).map((driver) => ({ id: driver.id, displayName: driver.displayName })),
+			...services.drivers.getAll().filter((driver) => DIRECT_MINECRAFT_DRIVER_IDS.includes(driver.id as (typeof DIRECT_MINECRAFT_DRIVER_IDS)[number])).map((driver) => ({ id: driver.id, displayName: driver.displayName })),
 			{ id: 'minecraft.modpack', displayName: 'Minecraft Modpack' }
 		],
 		selectedModpack: url.searchParams.get('modpackVersionId')

@@ -2,6 +2,7 @@ import { json } from '@sveltejs/kit';
 import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
 import { resolveRoot } from '$lib/server/adapters/filesystem/root';
 import { getTransferSession } from '$lib/server/use-cases/imports/transfer';
+import { serializeImportSession } from '$lib/server/use-cases/imports/sessions';
 import { _transferError } from '../upload/+server';
 
 export function GET({ params, locals }) {
@@ -9,8 +10,7 @@ export function GET({ params, locals }) {
   try {
     const root = resolveRoot();
     const session = getTransferSession(getDatabaseSync(root), params.id, locals.ownerId, locals.importCapabilitySessionId);
-    const { stagingPath: _stagingPath, ...safe } = session;
-    return json({ session: safe });
+    return json({ session: serializeImportSession(session, 'capability') });
   } catch (error) {
     return _transferError(error);
   }

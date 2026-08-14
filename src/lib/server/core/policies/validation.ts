@@ -23,6 +23,7 @@ import type { JavaVersion } from '$lib/shared/constants';
 const VALID_DRIVERS: DriverId[] = [
 	'minecraft.paper',
 	'minecraft.vanilla',
+	'minecraft.custom',
 	'minecraft.fabric',
 	'minecraft.forge',
 	'minecraft.neoforge',

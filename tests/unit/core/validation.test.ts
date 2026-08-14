@@ -76,6 +76,7 @@ describe('validateDriver', () => {
 	it('accepts known drivers', () => {
 		expect(validateDriver('minecraft.paper').success).toBe(true);
 		expect(validateDriver('minecraft.vanilla').success).toBe(true);
+		expect(validateDriver('minecraft.custom').success).toBe(true);
 		expect(validateDriver('minecraft.modrinth').success).toBe(true);
 		expect(validateDriver('corekeeper').success).toBe(true);
 	});
