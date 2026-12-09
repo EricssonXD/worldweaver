@@ -117,7 +117,7 @@ status: in-progress
 
 ## Phase 3 — Operations, Concurrency & Process Lifecycle
 
-- [ ] **3.1 Fix Start failure leaving `startupProgressMap` and DB operation wedged forever** *(Prev #5 + expansion)*
+- [x] **3.1 Fix Start failure leaving `startupProgressMap` and DB operation wedged forever** *(Prev #5 + expansion)* — `720cb93`
   - **Files:** `src/routes/shards/[id]/+page.server.ts:160-225,720-800`, `src/lib/server/operations/worker.ts:51-57`
   - **Problem:** Start claims the DB operation and inserts `{ done: false }` into `startupProgressMap` *before* awaiting `runtime.inspect()` and `runtime.updateRestartPolicy()`. If either throws, `runStart` never runs: the DB row stays `running` (blocking the global worker queue across all shards), retries redirect away on `!existing.done`, Cancel aborts an unattached controller without failing the DB op, and `/shards/[id]/pull` loops every 200ms forever.
   - **Fix:**
@@ -125,13 +125,13 @@ status: in-progress
     - Ensure Cancel always transitions the operation out of `running`/`queued` if `runStart` is not active.
   - **Test:** Simulate a throwing `updateRestartPolicy()` during Start, then enqueue a backup on a second shard; assert Start cleanly fails, Cancel/retry works, and the second shard's backup executes without restarting the manager.
 
-- [ ] **3.2 Block concurrent shard mutations during active worker operations** *(New #12b)*
+- [x] **3.2 Block concurrent shard mutations during active worker operations** *(New #12b)* — `ac18f8c`
   - **Files:** `src/routes/shards/[id]/+page.server.ts:677-686`, `src/lib/server/operations/worker.ts`, `src/lib/server/operations/handlers/{backup-shard,restore-shard,update-shard}.ts`
   - **Problem:** `mutationBlocked()` only checks import `mutationLocks`, ignoring running/queued `BACKUP`, `RESTORE`, and `UPDATE` operations — allowing Start/Stop/Settings/File writes mid-backup or mid-restore.
   - **Fix:** Acquire the per-shard `mutationLocks` lease inside mutating worker handlers (or reject in `mutationBlocked()` when any `queued`/`running` operation exists for that shard).
   - **Test:** Test that Start/Stop/Restore/File-write returns `409` while a `RESTORE` or `UPDATE` operation is active for the same shard.
 
-- [ ] **3.3 Fix `spawnProcess` SSE disconnect crashes, missing `SIGKILL`, and leaky SSE routes** *(New #11 + Prev #13 SSE expansion)*
+- [x] **3.3 Fix `spawnProcess` SSE disconnect crashes, missing `SIGKILL`, and leaky SSE routes** *(New #11 + Prev #13 SSE expansion)* — `bdde152`
   - **Files:** `src/lib/server/adapters/runtime/process-runner.ts:116-129,247-283`, `src/routes/shards/[id]/logs/+server.ts:55-85`, `src/routes/shards/[id]/status/+server.ts:17-36`, `src/routes/shards/[id]/pull/+server.ts:28-55`
   - **Problem:**
     - `spawnProcess` sends `SIGTERM` on `cancel()` with no `SIGKILL` escalation and leaves `stdout`/`stderr`/`close` listeners calling `controller.enqueue()`/`controller.close()` after cancellation (uncaught `TypeError`s).
@@ -143,7 +143,7 @@ status: in-progress
     - In `logs`, `status`, and `pull` SSE routes: track `closed` / `request.signal.aborted`, implement real `cancel()` that aborts/breaks the loop immediately, and guard `controller.enqueue`/`close`.
   - **Test:** Unit tests cancelling `spawnProcess` mid-stream (and with a process that ignores `SIGTERM`), plus disconnect tests for `/logs`, `/status`, and `/pull` verifying zero uncaught errors and loop/process termination.
 
-- [ ] **3.4 Add random entropy to atomic write temp filenames** *(New #17g)*
+- [x] **3.4 Add random entropy to atomic write temp filenames** *(New #17g)* — `f60aad4`
   - **Files:** `src/lib/server/adapters/filesystem/atomic.ts:7,18`
   - **Problem:** Temp filenames use `${filePath}.tmp.${process.pid}.${Date.now()}`, which collide on concurrent writes to the same file within 1 ms.
   - **Fix:** Append `randomBytes(6).toString('hex')` (or `crypto.randomUUID()`).
