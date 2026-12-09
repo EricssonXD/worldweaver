@@ -18,6 +18,7 @@ import {
 	writeShardDataFile
 } from '../../../src/lib/server/use-cases/shards/files';
 import { WorldweaverError } from '../../../src/lib/server/core/errors';
+import { EXTRA_MODS_COPY_MANIFEST, EXTRA_MODS_DIRECTORY } from '../../../src/lib/server/core/extra-mods';
 
 let dataDir: string;
 
@@ -204,6 +205,30 @@ describe('shard data mutations', () => {
 		expect(() => copyShardDataEntries(mutationDir, ['source.txt', 'missing.txt'], 'batch-preflight')).toThrow(WorldweaverError);
 		expect(existsSync(join(mutationDir, 'batch-preflight', 'source.txt'))).toBe(false);
 		expect(() => moveShardDataEntry(mutationDir, 'source-dir', 'source-dir/child')).toThrow(WorldweaverError);
+	});
+
+	it('protects installed and pending extras and the mods directory in batch and single writes', () => {
+		mkdirSync(join(mutationDir, 'mods'));
+		mkdirSync(join(mutationDir, EXTRA_MODS_DIRECTORY));
+		const file = (path: string) => join(mutationDir, path);
+		writeFileSync(file(`${EXTRA_MODS_DIRECTORY}/pending.jar`), 'pending');
+		writeFileSync(file(`mods/${EXTRA_MODS_COPY_MANIFEST}`), JSON.stringify({ files: ['tracked.jar'] }));
+		writeFileSync(file('mods/tracked.jar'), 'tracked');
+		const deny = 'Manage extra mods';
+		expect(() => writeShardDataFile(mutationDir, 'mods/tracked.jar', 'replacement')).toThrow(deny);
+		expect(() => uploadShardDataFile(mutationDir, 'mods/pending.jar', new Uint8Array())).toThrow(deny);
+		expect(() => createShardDataEntry(mutationDir, 'mods/pending.jar/nested')).toThrow(deny);
+		expect(() => renameShardDataEntry(mutationDir, '', 'mods', 'renamed')).toThrow(deny);
+		for (const transfer of [copyShardDataEntries, moveShardDataEntries]) {
+			expect(() => transfer(mutationDir, ['source.txt', 'mods'], 'cart')).toThrow(deny);
+			expect(existsSync(file('cart'))).toBe(false);
+		}
+		expect(() => deleteShardDataEntries(mutationDir, ['source.txt', 'mods'])).toThrow(deny);
+		expect(existsSync(file('source.txt'))).toBe(true);
+		createShardDataEntry(mutationDir, 'mods/ordinary.txt');
+		writeShardDataFile(mutationDir, 'mods/ordinary.txt', 'edited');
+		expect(listShardDataDir(mutationDir, 'mods').entries.map(({ name }) => name)).toEqual(['ordinary.txt', 'tracked.jar']);
+		expect(readShardDataFile(mutationDir, 'mods/ordinary.txt').content).toBe('edited');
 	});
 
 	it('rejects conflicts, missing entries, and traversal', () => {

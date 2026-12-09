@@ -1,0 +1,38 @@
+{
+  "nextId": 4,
+  "tasks": [
+    {
+      "id": "1",
+      "subject": "Implement extra mod storage and runtime safeguards",
+      "description": "Trace runtime, lock, backup, and pack ownership; add safe extras storage, Compose, lifecycle and toggle protection.",
+      "status": "completed",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796814045905,
+      "updatedAt": 1796815075616
+    },
+    {
+      "id": "2",
+      "subject": "Implement provider search and Settings flow",
+      "description": "Resolve pinned pack compatibility, exact trusted artifacts, and add Settings Mods UI/actions.",
+      "status": "completed",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796814049407,
+      "updatedAt": 1796815079515
+    },
+    {
+      "id": "3",
+      "subject": "Verify extra mod workflows",
+      "description": "Add focused unit and production HTTP tests and run checks without staging.",
+      "status": "completed",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796814052379,
+      "updatedAt": 1796815692669
+    }
+  ]
+}

@@ -4,6 +4,10 @@ import type { ContainerRuntime } from '$lib/server/contracts/container-runtime';
 import type { MutationLockStore } from '$lib/server/contracts/mutation-lock';
 import { WorldweaverError } from '$lib/server/core/errors';
 import { readManifest } from '$lib/server/adapters/filesystem/manifest-repo';
+import { prepareExtraModsMount } from '$lib/server/adapters/filesystem/extra-mods';
+import { generateCompose } from '$lib/server/adapters/compose/write-shard';
+import { supportsExtraMods } from '$lib/server/core/extra-mods';
+import type { DriverRegistry } from '$lib/server/drivers/registry';
 import { updateOperationStage, completeOperation } from '$lib/server/adapters/persistence/operation-store';
 import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
 import { readBackupManifest } from '$lib/server/adapters/backup/archive';
@@ -16,11 +20,11 @@ import { existsSync, mkdirSync, renameSync, readdirSync, lstatSync } from 'node:
 /**
  * RESTORE operation handler (WW-074).
  *
- * Preflight → stop → extract into an isolated temp dir → atomic swap →
+ * Preflight → extract into an isolated temp dir → stop → atomic swap →
  * start → verify readiness. On failure everything is retained and nothing
  * is rolled back automatically.
  */
-export function createRestoreShardHandler(root: string, runtime: ContainerRuntime, mutationLocks?: MutationLockStore) {
+export function createRestoreShardHandler(root: string, runtime: RestoreRuntime, mutationLocks?: MutationLockStore, registry?: DriverRegistry) {
 	return async (db: Database, op: OperationRecord): Promise<void> => {
 		if (!op.shardSlug || !op.shardType || !op.shardId) {
 			completeOperation(db, op.id, 'failed', 'Missing shard metadata in operation');
@@ -39,7 +43,7 @@ export function createRestoreShardHandler(root: string, runtime: ContainerRuntim
 		}
 
 		try {
-			await executeRestore(db, op, root, runtime);
+			await executeRestore(db, op, root, runtime, registry);
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
 			completeOperation(db, op.id, 'failed', message, 'RESTORE_FAILED');
@@ -51,11 +55,14 @@ export function createRestoreShardHandler(root: string, runtime: ContainerRuntim
 	};
 }
 
+type RestoreRuntime = ContainerRuntime & { assertStopped(containerName: string): Promise<void> };
+
 async function executeRestore(
 	db: Database,
 	op: OperationRecord,
 	root: string,
-	runtime: ContainerRuntime
+	runtime: RestoreRuntime,
+	registry?: DriverRegistry
 ): Promise<void> {
 	const shardRoot = join(shardStorageRoot(root), op.shardType!, op.shardSlug!);
 
@@ -94,13 +101,6 @@ async function executeRestore(
 	await preflightBackupArchive(archivePath, manifest.id, backupManifest.sha256, shardRoot);
 
 	const dataDir = join(shardRoot, 'data');
-	const wasRunning = (await runtime.inspect(manifest.runtime.containerName))?.state === 'running';
-
-	// Stage: stop the shard if running.
-	if (wasRunning) {
-		updateOperationStage(db, op.id, 'stop', 'Stopping server');
-		await runtime.stop(join(shardRoot, 'compose.yaml'), manifest.runtime.projectName, 30);
-	}
 
 	// Stage: extract into an isolated temp directory (never into live data/).
 	const opTmp = join(root, 'tmp', op.id);
@@ -128,6 +128,15 @@ async function executeRestore(
 		}
 	}
 
+	// Validate extra-mod ownership against the current pin before replacing any data.
+	prepareExtraModsMount(restoredDir, manifest);
+	const wasRunning = (await runtime.inspect(manifest.runtime.containerName))?.state === 'running';
+	if (wasRunning) {
+		updateOperationStage(db, op.id, 'stop', 'Stopping server');
+		await runtime.stop(join(shardRoot, 'compose.yaml'), manifest.runtime.projectName, 30);
+	}
+	await runtime.assertStopped(manifest.runtime.containerName);
+
 	// Stage: atomic swap — data -> previous-data, restored-data -> data.
 	updateOperationStage(db, op.id, 'swap', 'Replacing shard data');
 	if (existsSync(dataDir)) renameSync(dataDir, previousDir);
@@ -136,6 +145,7 @@ async function executeRestore(
 	// Stage: start and verify readiness.
 	if (wasRunning) {
 		updateOperationStage(db, op.id, 'start', 'Starting server');
+		if (registry && supportsExtraMods(manifest)) generateCompose(shardRoot, manifest, registry.get(manifest.driver));
 		await runtime.up(join(shardRoot, 'compose.yaml'), manifest.runtime.projectName);
 		await waitForRunning(runtime, manifest.runtime.containerName);
 	}
