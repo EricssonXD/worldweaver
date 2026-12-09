@@ -11,7 +11,7 @@ import { preflightBackupArchive } from '$lib/server/adapters/backup/preflight';
 import { runProcess } from '$lib/server/adapters/runtime/process-runner';
 import { join } from 'node:path';
 import { shardStorageRoot } from '$lib/server/adapters/filesystem/root';
-import { existsSync, mkdirSync, renameSync, readdirSync, lstatSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, readdirSync, lstatSync, rmSync } from 'node:fs';
 
 /**
  * RESTORE operation handler (WW-074).
@@ -147,8 +147,49 @@ async function executeRestore(
 	writeAuditEvent(db, 'shard.restore.succeeded', manifest.slug, {
 		shardId: manifest.id,
 		backupId,
-		safetyBackupPath: previousDir
+		safetyBackupPath: previousDir,
+		prunedSafetyBackups: pruneSucceededRestoreCopies(db, shardRoot, op.id)
 	});
+}
+
+/**
+ * After a successful restore, drop pre-restore copies left by OTHER restores that
+ * also succeeded. Copies from failed, interrupted or unknown operations are kept:
+ * they may be the only copy of a world. Best effort; the restore already succeeded.
+ */
+function pruneSucceededRestoreCopies(db: Database, shardRoot: string, currentOpId: string): string[] {
+	const pruned: string[] = [];
+	for (const name of readdirSync(shardRoot)) {
+		const opId = /^data\.pre-restore-(.+)$/.exec(name)?.[1];
+		if (!opId || opId === currentOpId) continue;
+		const op = db.query("SELECT 1 FROM operations WHERE id = ? AND kind = 'RESTORE' AND status = 'succeeded'").get(opId);
+		if (!op) continue;
+		try {
+			rmSync(join(shardRoot, name), { recursive: true, force: true });
+			pruned.push(name);
+		} catch (error) {
+			console.warn(`[restore] could not prune ${name}:`, error instanceof Error ? error.message : error);
+		}
+	}
+	return pruned;
+}
+
+/**
+ * Startup recovery for a restore that crashed between its two renames: data/ was
+ * moved to data.pre-restore-<op-id> but the restored tree never replaced it.
+ * Put the pre-restore world back so the shard is not left without data/.
+ */
+export function recoverInterruptedRestores(db: Database, root: string): void {
+	const ops = db.query("SELECT id, shard_type AS shardType, shard_slug AS shardSlug FROM operations WHERE kind = 'RESTORE' AND status = 'interrupted' AND shard_type IS NOT NULL AND shard_slug IS NOT NULL")
+		.all() as Array<{ id: string; shardType: string; shardSlug: string }>;
+	for (const op of ops) {
+		const shardRoot = join(shardStorageRoot(root), op.shardType, op.shardSlug);
+		const dataDir = join(shardRoot, 'data');
+		const previousDir = join(shardRoot, `data.pre-restore-${op.id}`);
+		if (existsSync(dataDir) || !existsSync(previousDir)) continue;
+		renameSync(previousDir, dataDir);
+		writeAuditEvent(db, 'shard.restore.recovered', op.shardSlug, { operationId: op.id, restoredFrom: previousDir });
+	}
 }
 
 async function waitForRunning(runtime: ContainerRuntime, containerName: string): Promise<void> {

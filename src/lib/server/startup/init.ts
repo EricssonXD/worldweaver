@@ -9,6 +9,7 @@ import { classifyImportSessionsOnStartup, cleanupExpiredImportSessions } from '$
 import { createAppServices } from '$lib/server/composition';
 import { DockerCliRuntime } from '$lib/server/adapters/runtime/docker-cli';
 import { autoCleanupReconciliation } from '$lib/server/use-cases/shards/reconcile';
+import { recoverInterruptedRestores } from '$lib/server/operations/handlers/restore-shard';
 
 let initialized = false;
 
@@ -32,6 +33,8 @@ export function initialize(): void {
 
 	// Operations left 'running' by a crash are stale; the worker only claims 'queued'.
 	interruptRunningOperations(db);
+	// A restore that crashed between its renames left data/ missing; put the old world back.
+	recoverInterruptedRestores(db, root);
 
 	// Start background operation worker
 	createAppServices(db, root);

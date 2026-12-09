@@ -7,7 +7,7 @@ import { createTestDatabase } from '../../../src/lib/server/adapters/persistence
 import { createOperation, interruptRunningOperations } from '../../../src/lib/server/adapters/persistence/operation-store';
 import { autoCleanupReconciliation } from '../../../src/lib/server/use-cases/shards/reconcile';
 import { createBackupShardHandler } from '../../../src/lib/server/operations/handlers/backup-shard';
-import { createRestoreShardHandler } from '../../../src/lib/server/operations/handlers/restore-shard';
+import { createRestoreShardHandler, recoverInterruptedRestores } from '../../../src/lib/server/operations/handlers/restore-shard';
 import { DriverRegistry } from '../../../src/lib/server/drivers/registry';
 import { PaperDriver } from '../../../src/lib/server/drivers/minecraft-paper';
 import { createBackupArchive } from '../../../src/lib/server/adapters/backup/archive';
@@ -221,6 +221,66 @@ describe('RESTORE operation', () => {
 
 		expect(existsSync(join(ROOT, 'tmp', opId))).toBe(false);
 		expect(readFileSync(join(SHARD_ROOT, `data.pre-restore-${opId}`, 'world', 'level.dat'), 'utf8')).toBe('pre-restore-world');
+	});
+
+	it('moves the pre-restore world back to data/ on startup after a crash between the renames', () => {
+		const opId = randomUUID();
+		createOperation(db, opId, 'RESTORE', SHARD_ID, 'minecraft', 'test-world');
+		db.run(`UPDATE operations SET status = 'running' WHERE id = ?`, [opId]);
+		// Crash boundary: data/ renamed aside, restored tree never moved in.
+		renameSync(join(SHARD_ROOT, 'data'), join(SHARD_ROOT, `data.pre-restore-${opId}`));
+
+		interruptRunningOperations(db);
+		recoverInterruptedRestores(db, ROOT);
+
+		expect(readFileSync(join(SHARD_ROOT, 'data', 'world', 'level.dat'), 'utf8')).toBe('original-world');
+		expect(existsSync(join(SHARD_ROOT, `data.pre-restore-${opId}`))).toBe(false);
+		const audit = db.query("SELECT target, details_json AS details FROM audit_log WHERE action = 'shard.restore.recovered'").get() as { target: string; details: string };
+		expect(audit.target).toBe('test-world');
+		expect(JSON.parse(audit.details).operationId).toBe(opId);
+	});
+
+	it('leaves data/ alone when an interrupted restore already swapped the restored tree in', () => {
+		const opId = randomUUID();
+		createOperation(db, opId, 'RESTORE', SHARD_ID, 'minecraft', 'test-world');
+		db.run(`UPDATE operations SET status = 'interrupted' WHERE id = ?`, [opId]);
+		mkdirSync(join(SHARD_ROOT, `data.pre-restore-${opId}`));
+
+		recoverInterruptedRestores(db, ROOT);
+
+		expect(readFileSync(join(SHARD_ROOT, 'data', 'world', 'level.dat'), 'utf8')).toBe('original-world');
+		expect(existsSync(join(SHARD_ROOT, `data.pre-restore-${opId}`))).toBe(true);
+	});
+
+	it('after a successful restore prunes only copies from other succeeded restores', async () => {
+		const created = await createBackupArchive({
+			shardRoot: SHARD_ROOT,
+			manifest: readManifest(SHARD_ROOT)!,
+			consistencyMethod: 'save-commands',
+			tmpWorkspace: join(ROOT, 'tmp', 'pre')
+		});
+		const copies: Record<string, string> = {};
+		for (const status of ['succeeded', 'failed', 'interrupted']) {
+			const id = randomUUID();
+			createOperation(db, id, 'RESTORE', SHARD_ID, 'minecraft', 'test-world');
+			db.run('UPDATE operations SET status = ? WHERE id = ?', [status, id]);
+			copies[status] = `data.pre-restore-${id}`;
+		}
+		copies.unknown = `data.pre-restore-${randomUUID()}`;
+		for (const name of Object.values(copies)) mkdirSync(join(SHARD_ROOT, name));
+
+		const opId = randomUUID();
+		const detailsJson = JSON.stringify({ backupId: created.backupId });
+		createOperation(db, opId, 'RESTORE', SHARD_ID, 'minecraft', 'test-world');
+		await createRestoreShardHandler(ROOT, runtime)(db, { ...getOp(db, opId), id: opId, kind: 'RESTORE', shardId: SHARD_ID, shardType: 'minecraft', shardSlug: 'test-world', detailsJson } as never);
+
+		expect(getOp(db, opId).status).toBe('succeeded');
+		expect(existsSync(join(SHARD_ROOT, copies.succeeded))).toBe(false);
+		for (const kept of [copies.failed, copies.interrupted, copies.unknown, `data.pre-restore-${opId}`]) {
+			expect(existsSync(join(SHARD_ROOT, kept))).toBe(true);
+		}
+		const audit = db.query("SELECT details_json AS details FROM audit_log WHERE action = 'shard.restore.succeeded'").get() as { details: string };
+		expect(JSON.parse(audit.details).prunedSafetyBackups).toEqual([copies.succeeded]);
 	});
 
 	it('rejects a backup for a different shard without touching data', async () => {
