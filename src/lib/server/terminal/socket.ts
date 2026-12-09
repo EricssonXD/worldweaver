@@ -10,6 +10,7 @@ import { scanManifests } from '$lib/server/adapters/filesystem/manifest-repo';
 import { runProcess } from '$lib/server/adapters/runtime/process-runner';
 import { getAppServices } from '$lib/server/composition';
 import { WorldweaverError } from '$lib/server/core/errors';
+import { initialize } from '$lib/server/startup/init';
 
 const SOCKET_PATH = '/socket.io/';
 const HISTORY_LIMIT = 256_000;
@@ -330,7 +331,14 @@ export function initializeDevelopmentTerminalSocket(server: NodeHttpServer): voi
 	io.attach(server, {
 		path: SOCKET_PATH,
 		allowRequest: (request, callback) => {
-			const authenticated = isNodeAuthenticated(request);
+			let authenticated = false;
+			try {
+				// Same as hooks.server.ts: a first /socket.io/ request must see the migrated sessions table.
+				initialize();
+				authenticated = isNodeAuthenticated(request);
+			} catch (error) {
+				console.error('[terminal.socket] handshake auth failed', error); // a throw here would kill the dev server
+			}
 			callback(authenticated ? null : 'Authentication required', authenticated);
 		}
 	});

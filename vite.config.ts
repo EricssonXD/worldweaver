@@ -8,9 +8,10 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, wri
 function initializeDevelopmentTerminalSocket(): Plugin {
   return {
     name: "worldweaver-development-terminal-socket",
-    configureServer(server) {
+    // Awaited so the socket is attached before the first request can reach SvelteKit instead.
+    async configureServer(server) {
       if (process.env.NODE_ENV !== "development" || !server.httpServer) return;
-      void server
+      await server
         .ssrLoadModule("/src/lib/server/terminal/socket.ts")
         .then(({ initializeDevelopmentTerminalSocket: initialize }) =>
           initialize(server.httpServer!),
