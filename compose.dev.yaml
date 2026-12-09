@@ -99,7 +99,7 @@ services:
             -keyout "$${tmp}.key" -out "$${tmp}.crt" \
             -subj "/CN=$${WORLDWEAVER_DEV_HTTPS_HOST}" \
             -addext "subjectAltName=$${san}"; then
-            rm -f "$${tmp}.key" "$${tmp}.crt"
+            rm -f "$${tmp}" "$${tmp}.key" "$${tmp}.crt"
             exit 1
           fi
           chmod 640 "$${tmp}.key"
@@ -107,6 +107,7 @@ services:
           mv "$${tmp}.key" "$${key}"
           mv "$${tmp}.crt" "$${cert}"
           mv "$${tmp}.host" "$${host_file}"
+          rm -f "$${tmp}"
         fi
         chmod 640 "$${key}"
         bun install --frozen-lockfile
