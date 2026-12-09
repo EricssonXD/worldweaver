@@ -179,6 +179,7 @@ status: in-progress
   - **Problem:** Under Docker bridge networking, `probePublishedPort` connects to `127.0.0.1:<hostPort>` inside the `worldweaver` container, never reaching the shard container and always timing out into `applied_unverified`.
   - **Fix:** Inspect the shard container's bridge IP (`NetworkSettings.Networks.*.IPAddress`) and probe `<containerIp>:<containerPort>` (falling back to `127.0.0.1:<hostPort>` only when running directly on the host outside a container).
   - **Test:** Unit test verifying container IP + `containerPort` is probed when `docker inspect` provides an IP, and host fallback when running natively.
+  - **Follow-up:** real Docker (dind, Docker 29): from inside the worldweaver container a stand-in on the default bridge with a published port is reachable through the default gateway; loopback is refused. No code change. (Docker 29 no longer has top-level `NetworkSettings.IPAddress`.)
 
 - [x] **4.4 Unwedge import sessions stuck in `creating_target`** *(New #7)* — `9383bf7`
   - **Files:** `src/lib/server/adapters/persistence/import-store.ts:102-112,355-373,444-451`, `src/routes/imports/[id]/+page.svelte:106,307,382`
@@ -214,6 +215,7 @@ status: in-progress
     - Pull image, then launch recreate via a detached helper container (matching `https-settings.ts`, using the host `DOCKER_GID` and a unique/cleaned container name).
     - On startup, clear stale `'updating'` or `'restarting'` status when no update helper container is running.
   - **Test:** Unit tests verifying detached helper args, startup recovery from both `'updating'` and `'restarting'`, and non-locking failure recovery.
+  - **Follow-up:** real Docker (dind, production `compose.yaml`, local registry): the detached helper recreated worldweaver on a new image and wrote the final status; stale `updating` → `failed` and `restarting` → `complete` on the first request after boot. `04c682c` — helpers forward `BODY_SIZE_LIMIT`/`WORLDWEAVER_TRUST_PROXY` (a recreate reset 80M to the image's 16M).
 
 - [x] **5.2 Fix HTTPS settings missing `DOCKER_GID`, premature config persistence, and stuck `'applying'` state** *(Prev #10 + expansion)* — `8d553d4`
   - **Files:** `compose.yaml:85-87,135-150`, `src/lib/server/adapters/runtime/https-settings.ts:87,150-168,255-265`, `src/lib/server/startup/init.ts`
@@ -226,6 +228,7 @@ status: in-progress
     - Validate compose config against a staged temp env file before persisting `https-settings.{json,env}` (or commit only on success / rollback on failure).
     - Use a unique or pre-cleaned helper name and reconcile stale `'applying'` state on startup if the helper container is absent/exited.
   - **Test:** Extend Compose contract test with a non-default `DOCKER_GID` (e.g. `966`) verifying both manager env and helper args; unit tests for failed apply not poisoning persisted settings and startup clearing dead `'applying'` state.
+  - **Follow-up:** real Docker: `DOCKER_GID` (2375) reaches the container and helper; pending files are promoted only after `up`; a failing apply (broken `compose.https.yaml`) leaves the old settings; enable and disable both work. `f5ac556` — the boot script no longer leaves the mktemp placeholder in `state/tls`; `04c682c` as in 5.1.
 
 - [x] **5.3 Regenerate Compose mounts on storage migration & stop recreating legacy `shards/` dirs on boot** *(Prev #9 + expansion)* — `cbf1f93`
   - **Files:** `src/lib/server/adapters/filesystem/root.ts:53-70`, `src/lib/server/adapters/compose/render.ts:51-53`, `src/routes/shards/[id]/+page.server.ts:820-839`, `compose.yaml:43-45`, `compose.dev.yaml:33-34`
@@ -242,6 +245,7 @@ status: in-progress
     - Scope `worldweaver-permissions` so `secrets/` stays `0o700` (`0o600` files), `.env` files stay `0o600`, and shard `data/` directories are not stripped of container writability (or set explicit owner/ACL/mode needed by game containers).
     - Replace `runStart()`'s dead `mkdirSync` else-branch with `chmodSync` if `0o777` is intended (or align container UID/GID cleanly).
   - **Test:** Compose contract / script test verifying `secrets/` stays `0600` and existing `data/` remains writable by UID 1000 after permissions init.
+  - **Follow-up:** `aa16ed9` — `compose.dev.yaml` uses the same targeted modes (test covers both files). Real alpine:3.22 run with `WORLDWEAVER_UID=1500`: `secrets/` 0700, files 0600, `.env` 0600, shard `data/` writable by UID 1000, for both files.
 
 - [x] **5.5 Emit `mem_limit` in rendered shard `compose.yaml`** *(New #14)* — `de22044`
   - **Files:** `src/lib/server/adapters/compose/render.ts:43-76`, `src/lib/server/adapters/compose/policy.ts:10-12`
@@ -254,6 +258,7 @@ status: in-progress
   - **Problem:** Default `proxy_buffering on` stalls small SSE frames, and default `proxy_read_timeout 60s` kills quiet terminal WebSockets and log streams every minute.
   - **Fix:** Add `proxy_buffering off; proxy_read_timeout 3600s;` to both nginx configs and set `'X-Accel-Buffering': 'no'` on SSE responses.
   - **Test:** Config contract test asserting both directives in `nginx.https.conf` and `nginx.dev.https.conf`, plus SSE header check.
+  - **Follow-up:** `nginx -t` passes for both configs in `nginx:alpine` (real Docker).
 
 ---
 
@@ -284,6 +289,7 @@ status: in-progress
     - In download: open a validated file handle (keeping all path/symlink checks), stream via `ReadableStream` / `fs.createReadStream`, and close the fd on `cancel()` or error.
     - In upload: stream `file.stream()` to a temp file (under size cap + `O_NOFOLLOW`) instead of `arrayBuffer()`.
   - **Test:** Integration test downloading and uploading a multi-MiB file verifying exact byte integrity and proper cleanup on aborted download.
+  - **Follow-up:** `6777a90` — downloads are a file-backed Blob (`openAsBlob('/proc/self/fd/<fd>')`), so Bun sends `Content-Length` (it drops it on stream bodies, oven-sh/bun#10507); the validated fd is closed 10 s later. Uploads are the raw body (path in the query) piped into `saveShardDataStream`; the route cancels the adapter's unread tee branch, which otherwise buffered the whole upload. 64 MiB round trip: Content-Length + sha256 match, prod RSS +~11 MiB (Bun 1.4.4 host, 1.3.14 container). `BODY_SIZE_LIMIT` still caps uploads (Bun `maxRequestBodySize` applies to streamed bodies) but memory no longer scales with it. Dev (Vite) RSS is not flat.
 
 - [x] **6.5 Eliminate unnecessary UI polling & discarded Docker inspections** *(Prev #13)* — `c2ac9fc`
   - **Files:** `src/routes/shards/[id]/+page.svelte:251-265,359-362`, `src/routes/shards/[id]/stats/+server.ts:6-10`, `src/routes/shards/[id]/status/+server.ts:18-32`, `src/lib/server/operations/handlers/create-shard.ts:94-108`
@@ -311,6 +317,7 @@ status: in-progress
     - Wrap `decodeURIComponent()` in `try/catch` (returning `null`/`false` on `URIError`).
     - Sequence/serialize per-socket `attachSocket()` calls (e.g., attach generation counter) so stale attaches clean up instead of leaving a leaked client in the previous shard's session.
   - **Test:** Unit tests for malformed `%E0%A4%A` session cookie, fresh-DB `/socket.io/` auth check, and rapid back-to-back `terminal:attach` across two shards asserting zero leaked client entries.
+  - **Follow-up:** `b45a7e1` — the dev Vite socket plugin calls `initialize()` before handshake auth (a fresh-root first `/socket.io/` request used to crash `bun run dev` with `no such table: sessions`) and is attached before the server listens.
 
 ---
 
