@@ -68,7 +68,7 @@ status: in-progress
 
 ## Phase 2 — Security & Boundary Hardening
 
-- [ ] **2.1 Fix SSRF, unbounded RAM buffering, and missing timeout in URL file download** *(New #1)*
+- [x] **2.1 Fix SSRF, unbounded RAM buffering, and missing timeout in URL file download** *(New #1)* — `aa5f54c`
   - **Files:** `src/routes/shards/[id]/files/download-from-url/+server.ts:28-38`
   - **Problem:** Accepts any `http:`/`https:` URL, follows redirects blindly, has no DNS/private-IP filter, no timeout, and buffers the whole response with `await response.arrayBuffer()`.
   - **Fix:**
@@ -77,7 +77,7 @@ status: in-progress
     - Stream body chunks to a temp file under a strict byte cap, then atomically rename into `/data` (after path/symlink checks).
   - **Test:** Unit + integration tests verifying loopback/private IP URLs, redirect-to-loopback, oversized payloads, and stalled streams are rejected without writing to `/data`.
 
-- [ ] **2.2 Close dangling-symlink write escape in path guard & file operations** *(New #2)*
+- [x] **2.2 Close dangling-symlink write escape in path guard & file operations** *(New #2)* — `8c422d9`
   - **Files:** `src/lib/server/adapters/filesystem/path-guard.ts:26-38`, `src/lib/server/use-cases/shards/files.ts:296,316-320`
   - **Problem:** `assertNoSymlinkComponents()` wraps `lstatSync()` inside `if (existsSync(accumulated))`. `existsSync()` follows symlinks and returns `false` for dangling symlinks, allowing `uploadShardDataFile()` and `copyShardDataEntry()` to follow a dangling symlink in `/data` and write outside `/data`.
   - **Fix:**
@@ -85,7 +85,7 @@ status: in-progress
     - Check target existence with `lstatSync()` (not `existsSync()`) and open new upload/copy destinations with `O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW` (via `fs.constants`).
   - **Test:** Unit tests with a dangling symlink inside temp `/data` pointing to an outside non-existent path; assert `assertNoSymlinkComponents()`, `uploadShardDataFile()`, `copyShardDataEntry()`, and `createShardDataEntry()` all reject and create nothing outside `/data`.
 
-- [ ] **2.3 Prevent `.env` newline injection across all server drivers & writers** *(New #3)*
+- [x] **2.3 Prevent `.env` newline injection across all server drivers & writers** *(New #3)* — `c9ddcfe`
   - **Files:** `src/lib/server/drivers/minecraft-shared.ts:76`, `src/lib/server/drivers/minecraft-mod-platform.ts:52-58,92-96`, `src/lib/server/drivers/minecraft-custom.ts:39`, `src/lib/server/drivers/minecraft-modrinth.ts`, `src/lib/server/operations/handlers/create-shard.ts`, `src/lib/server/operations/handlers/update-shard.ts:182-184`, `src/routes/shards/[id]/+page.server.ts:842-846`
   - **Problem:** Version/slug/ID/JAR driver fields do not reject `\r`/`\n`/`\0`, and `.env` writers interpolate raw `${k}=${v}`, enabling injection of arbitrary container env vars (`JVM_OPTS`, `RCON_PASSWORD`, etc.).
   - **Fix:**
@@ -93,19 +93,19 @@ status: in-progress
     - Tighten regex validation on `minecraftVersion`, `curseforgeSlug`, `curseforgeFileId`, `ftbModpackId`, `ftbVersionId`, `modpackProjectId`, `modpackVersionId`, and `customServer`.
   - **Test:** Unit tests passing newline-injected values to each driver parser and `formatEnvFile()`; assert `VALIDATION_FAILED`.
 
-- [ ] **2.4 Restrict `X-Forwarded-Proto`/`X-Forwarded-Host` trust to reverse-proxy mode** *(New #10)*
+- [x] **2.4 Restrict `X-Forwarded-Proto`/`X-Forwarded-Host` trust to reverse-proxy mode** *(New #10)* — `5c1e156`
   - **Files:** `src/lib/shared/origins.ts:23-31,55-68`, `src/hooks.server.ts:70`
   - **Problem:** Always trusts `X-Forwarded-Proto` and `X-Forwarded-Host`. On direct HTTP installs, a client can send `X-Forwarded-Proto: https` to bypass the Bearer capability HTTPS guard or spoof `X-Forwarded-Host` against origin checks.
   - **Fix:** Gate `X-Forwarded-*` header reading behind proxy-mode detection (e.g., `COMPOSE_PROFILES` includes `https` or an explicit `WORLDWEAVER_TRUST_PROXY=1`).
   - **Test:** Unit tests for `requestProtocol()`, `requestOrigin()`, and `validateRequestOrigin()` with and without proxy mode enabled; verify forged `X-Forwarded-Proto: https` is ignored in direct HTTP mode.
 
-- [ ] **2.5 Validate `backupId` against path traversal** *(New #12a)*
+- [x] **2.5 Validate `backupId` against path traversal** *(New #12a)* — `8502b39`
   - **Files:** `src/lib/server/adapters/backup/archive.ts:137`, `src/lib/server/operations/handlers/restore-shard.ts`, `src/routes/shards/[id]/+page.server.ts:657`
   - **Problem:** `readBackupManifest(backupsDir, backupId)` joins unvalidated `backupId` directly (`join(backupsDir, `${backupId}.json`)`), permitting `../` traversal outside `backups/`.
   - **Fix:** Validate `backupId` against a strict single-segment regex (e.g. `/^[A-Za-z0-9._-]+$/`, no `..`) plus `assertInside(backupsDir, ...)` in both `readBackupManifest()` and restore archive lookup.
   - **Test:** Unit test passing `../../shard` and `../other` as `backupId`; assert `null`/rejection.
 
-- [ ] **2.6 Revoke open terminal sockets on logout/expiry & enforce `mutationLocks` on resize** *(Prev #11 + expansion)*
+- [x] **2.6 Revoke open terminal sockets on logout/expiry & enforce `mutationLocks` on resize** *(Prev #11 + expansion)* — `8920319`
   - **Files:** `src/lib/server/terminal/socket.ts:268-365`, `src/routes/logout/+server.ts:7-12`
   - **Problem:** Auth is only checked on initial Socket.IO handshake. After logout or session expiry, an open socket can keep sending `terminal:input` and even send `terminal:attach` to pivot to another shard. `terminal:resize` also ignores `mutationLocks`.
   - **Fix:**
