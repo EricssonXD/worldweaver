@@ -120,6 +120,17 @@ describe('searchShardDataDir', () => {
 		expect(results.map(r => r.path)).toContain('world/level.dat');
 	});
 
+	it('searches only the selected subtree with root-relative paths', () => {
+		expect(searchShardDataDir(dataDir, 'level', { path: 'world' }).map(r => r.path)).toEqual(['world/level.dat']);
+		expect(searchShardDataDir(dataDir, 'properties', { path: 'world' })).toEqual([]);
+	});
+
+	it('rejects unsafe or non-directory search paths', () => {
+		for (const path of ['../', '/etc', 'escape', 'escape/passwd', 'server.properties']) {
+			expect(() => searchShardDataDir(dataDir, 'a', { path })).toThrow(WorldweaverError);
+		}
+	});
+
 	it('skips symlinks', () => {
 		expect(searchShardDataDir(dataDir, 'escape')).toEqual([]);
 	});

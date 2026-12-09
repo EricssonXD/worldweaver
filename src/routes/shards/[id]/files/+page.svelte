@@ -45,8 +45,8 @@
 	let folderInput: HTMLInputElement;
 	let uploadError = $state<string | null>(null);
 
-	const segments = $derived(listing ? (listing.path === '' ? [] : listing.path.split('/')) : []);
-	const currentDirectory = $derived(listing?.path ?? '');
+	const currentDirectory = $derived(listing?.path ?? search?.path ?? '');
+	const segments = $derived(currentDirectory === '' ? [] : currentDirectory.split('/'));
 	const selectedCount = $derived(selectedPaths.length);
 	const visiblePaths = $derived(
 		search ? search.results.map((result) => result.path) : listing?.entries.map((entry) => (listing.path ? `${listing.path}/${entry.name}` : entry.name)) ?? []
@@ -297,6 +297,7 @@
 
 			<div class="flex flex-wrap items-center gap-2">
 				<form method="get" action={`/shards/${shard.id}/files`} class="flex min-w-64 flex-1 gap-2">
+					<input type="hidden" name="path" value={currentDirectory} />
 					<Input name="q" value={search?.query ?? ''} placeholder="Search files…" aria-label="Search files" />
 					<Button type="submit" variant="outline" data-icon="inline-start"><SearchIcon size={15} /> Search</Button>
 				</form>
@@ -325,7 +326,7 @@
 			{/if}
 
 			<nav aria-label="Breadcrumb" class="mb-4 flex flex-wrap items-center gap-1 rounded-md border bg-muted/20 px-3 py-2 text-sm">
-				<a href={dirHref('')} class={listing?.path === '' ? 'font-medium' : 'text-muted-foreground hover:underline'}>data</a>
+				<a href={dirHref('')} class={currentDirectory === '' ? 'font-medium' : 'text-muted-foreground hover:underline'}>data</a>
 				{#each segments as segment, i}
 					<span class="text-muted-foreground">/</span>
 					<a href={dirHref(crumbPath(i))} class={i === segments.length - 1 ? 'font-medium' : 'text-muted-foreground hover:underline'}>{segment}</a>
@@ -335,7 +336,7 @@
 			{#if search}
 				<div class="mb-3 flex items-center justify-between text-sm text-muted-foreground">
 					<span>{search.results.length} result{search.results.length === 1 ? '' : 's'} for “{search.query}”</span>
-					<a href={dirHref('')} class="hover:underline">Clear search</a>
+					<a href={dirHref(currentDirectory)} class="hover:underline">Clear search</a>
 				</div>
 			{/if}
 

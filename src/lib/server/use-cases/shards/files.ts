@@ -183,7 +183,7 @@ export interface DataSearchResult {
 }
 
 /**
- * Recursively search the data dir for names containing `query` (case-insensitive).
+ * Recursively search a directory inside the data dir for names containing `query` (case-insensitive).
  * Symlinks are never followed, so the walk cannot escape the data dir.
  * ponytail: bounded at 200 results / depth 8 — a full-text index over a
  * world dir is overkill until searches start hitting the cap.
@@ -191,7 +191,7 @@ export interface DataSearchResult {
 export function searchShardDataDir(
 	dataDir: string,
 	query: string,
-	{ maxResults = 200, maxDepth = 8 }: { maxResults?: number; maxDepth?: number } = {}
+	{ maxResults = 200, maxDepth = 8, path = '' }: { maxResults?: number; maxDepth?: number; path?: string } = {}
 ): DataSearchResult[] {
 	const needle = query.toLowerCase();
 	const results: DataSearchResult[] = [];
@@ -223,9 +223,12 @@ export function searchShardDataDir(
 		}
 	}
 
-	assertNoSymlinkComponents(dataDir);
+	const target = resolveDataPath(dataDir, path);
+	if (existsSync(target) && !statSync(target).isDirectory()) {
+		throw new WorldweaverError('FILE_IS_DIRECTORY', `Not a directory: ${path}`);
+	}
 	if (needle === '') return results;
-	walk(dataDir, '', 0);
+	walk(target, path, 0);
 	return results.sort((a, b) => a.path.localeCompare(b.path));
 }
 

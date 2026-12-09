@@ -52,14 +52,15 @@ export async function load({ params, url }) {
 	try {
 		const dataDir = dataDirPath(entry.shardRoot);
 		const query = (url.searchParams.get('q') ?? '').trim();
+		const path = url.searchParams.get('path') ?? '';
 		return {
 			shard: {
 				id: entry.manifest.id,
 				slug: entry.manifest.slug,
 				displayName: entry.manifest.displayName
 			},
-			listing: query ? null : listShardDataDir(dataDir, url.searchParams.get('path') ?? ''),
-			search: query ? { query, results: searchShardDataDir(dataDir, query) } : null
+			listing: query ? null : listShardDataDir(dataDir, path),
+			search: query ? { query, path, results: searchShardDataDir(dataDir, query, { path }) } : null
 		};
 	} catch (err) {
 		if (err instanceof WorldweaverError) error(400, err.message);

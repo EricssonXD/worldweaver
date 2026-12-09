@@ -284,6 +284,23 @@ describe('shard file browser (read-only)', () => {
 		expect((await symlinkSearch.text())).toContain('No files match');
 	});
 
+	it('scopes search and navigation to the current directory', async () => {
+		const headers = { Cookie: `session=${session}` };
+		const res = await fetch(`${baseUrl}/shards/${shardId}/files?path=world&q=level`, { headers });
+		expect(res.status).toBe(200);
+		const html = await res.text();
+		expect(html).toContain('world/level.dat');
+		expect(html).toContain('name="path" value="world"');
+		expect(html).toContain(`href="/shards/${shardId}/files?path=world" class="hover:underline">Clear search`);
+
+		const outside = await fetch(`${baseUrl}/shards/${shardId}/files?path=world&q=properties`, { headers });
+		expect(await outside.text()).toContain('No files match');
+		for (const path of ['../', '/etc', 'escape']) {
+			const invalid = await fetch(`${baseUrl}/shards/${shardId}/files?path=${encodeURIComponent(path)}&q=passwd`, { headers });
+			expect(invalid.status).toBe(400);
+		}
+	});
+
 	it('renames a file via the form action', async () => {
 		const res = await fetch(`${baseUrl}/shards/${shardId}/files?/rename`, {
 			method: 'POST',
