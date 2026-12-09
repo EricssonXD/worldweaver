@@ -24,7 +24,7 @@ status: in-progress
 
 ## Phase 1 — Data-Loss & Safety Blockers (Fix First)
 
-- [ ] **1.1 Stop startup reconciliation from force-removing unmatched containers & isolate Docker in tests** *(Prev #1)*
+- [x] **1.1 Stop startup reconciliation from force-removing unmatched containers & isolate Docker in tests** *(Prev #1)* — `86dcb0c`
   - **Files:** `src/lib/server/use-cases/shards/reconcile.ts:85-124`, `src/lib/server/adapters/runtime/docker-cli.ts:60-65`, `tests/integration/shard-files.test.ts:57-68`, `tests/integration/import-root-selection.test.ts:33-36`
   - **Problem:** Startup lists all `worldweaver.managed=true` containers daemon-wide, compares against only the current root's *valid* manifests, and force-removes anything unmatched. An unreadable manifest, second root, or test root causes startup to delete legitimate live game containers. Two integration tests inherit the host Docker daemon.
   - **Fix:**
@@ -32,7 +32,7 @@ status: in-progress
     - Isolate Docker in every default test suite (override `DOCKER_HOST` to an unreachable socket/fake CLI or inject a fake runtime).
   - **Test:** Regression test with two distinct Worldweaver roots sharing one fake Docker daemon: starting either root must remove zero containers. Verify `bun test` cannot touch the host daemon.
 
-- [ ] **1.2 Protect restore recovery data & import recovery trees from temp cleanup** *(Prev #2 + expansion)*
+- [x] **1.2 Protect restore recovery data & import recovery trees from temp cleanup** *(Prev #2 + expansion)* — `e919634`
   - **Files:** `src/lib/server/operations/handlers/restore-shard.ts:108-134`, `src/lib/server/startup/init.ts:30-38`, `src/lib/server/use-cases/shards/reconcile.ts:30-48,69-82`
   - **Problem:** Restore moves live `data/` to `tmp/<operation-id>/previous-data` before moving restored data in. A crash between renames marks the operation `interrupted`, and startup temp cleanup deletes `tmp/<operation-id>` — destroying the only copy of the pre-restore world. Separately, `removeAbandonedTmpDir()` lacks the `import_recovery` guard present in `findAbandonedTmpDirs()`.
   - **Fix:**
@@ -40,7 +40,7 @@ status: in-progress
     - Enforce the same active-session / recovery-journal guard inside `removeAbandonedTmpDir()`, not just `findAbandonedTmpDirs()`.
   - **Test:** Crash-boundary test with a real UUID operation ID simulating restart *between* the two renames; assert the pre-restore world remains intact and recoverable after startup reconciliation. Assert `removeAbandonedTmpDir()` refuses to delete active import or restore recovery directories.
 
-- [ ] **1.3 Prevent editor Save from truncating files larger than 512 KiB** *(Prev #3)*
+- [x] **1.3 Prevent editor Save from truncating files larger than 512 KiB** *(Prev #3)* — `9f790c3`
   - **Files:** `src/routes/shards/[id]/files/+page.svelte:145-150,410-416`, `src/lib/server/use-cases/shards/files.ts:326-357`
   - **Problem:** Preview loads only the first 512 KiB, yet Save stays enabled; saving replaces the entire file on disk with the truncated preview.
   - **Fix:**
@@ -48,7 +48,7 @@ status: in-progress
     - Enforce `MAX_EDIT_BYTES` against the **existing file size on disk** inside `writeShardDataFile()` (not just the submitted payload length) and reject edits to oversized files.
   - **Test:** Unit + integration test attempting to save over a >512 KiB file; assert HTTP 400/rejection and that the original file is byte-for-byte unchanged.
 
-- [ ] **1.4 Fix destructive default archive path & ignored `tar` failures in import CLI** *(Prev #4)*
+- [x] **1.4 Fix destructive default archive path & ignored `tar` failures in import CLI** *(Prev #4)* — `ff9159d`
   - **Files:** `scripts/worldweaver-import.ts:39-56,65-79,95`
   - **Problem:** Opens a predictable filename in cwd for truncation before authentication, deletes that default path after success (risking existing backups), and checks only `zstd`'s exit code — ignoring `tar` failures that produce partial archives.
   - **Fix:**
@@ -56,7 +56,7 @@ status: in-progress
     - Authenticate/validate before creating output (or isolate in private temp dir) and wait for **both** `tar` and `zstd` exit codes plus the output write stream before uploading.
   - **Test:** Test with an existing file at the default/explicit archive path (must remain byte-for-byte intact) and a failing `tar` process (must abort before upload).
 
-- [ ] **1.5 Reject truncated `tar` listings during backup restore preflight** *(Prev #7)*
+- [x] **1.5 Reject truncated `tar` listings during backup restore preflight** *(Prev #7)* — `20620dd`
   - **Files:** `src/lib/server/adapters/backup/preflight.ts:90-105`, `src/lib/server/adapters/runtime/process-runner.ts:87,135-143,203-208`
   - **Problem:** `runProcess()` silently caps stdout at 1 MiB (`stdoutTruncated` is tracked internally and discarded on exit code 0). Restore preflight treats truncated listings as complete, undercounting files and required disk space.
   - **Fix:**
