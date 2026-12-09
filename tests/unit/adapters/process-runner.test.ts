@@ -92,8 +92,8 @@ describe('runProcess — timeout', () => {
 	it('terminates a long-running process', async () => {
 		try {
 			await runProcess({
-				executable: 'docker',
-				args: ['events'],
+				executable: 'tar',
+				args: ['--ignore-zeros', '-tf', '/dev/zero'], // never exits; needs no Docker daemon
 				timeoutMs: 50
 			});
 			expect.unreachable('should have been killed');
@@ -111,8 +111,8 @@ describe('runProcess — abort signal', () => {
 	it('terminates on abort signal', async () => {
 		const controller = new AbortController();
 		const promise = runProcess({
-			executable: 'docker',
-			args: ['events'],
+			executable: 'tar',
+			args: ['--ignore-zeros', '-tf', '/dev/zero'], // never exits; needs no Docker daemon
 			signal: controller.signal,
 			timeoutMs: 5000 // safety net
 		});
@@ -198,8 +198,8 @@ describe('spawnProcess — streaming output', () => {
 	it('aborts on signal', async () => {
 		const controller = new AbortController();
 		const stream = spawnProcess({
-			executable: 'docker',
-			args: ['events'],
+			executable: 'tar',
+			args: ['--ignore-zeros', '-tf', '/dev/zero'], // never exits; needs no Docker daemon
 			signal: controller.signal
 		});
 

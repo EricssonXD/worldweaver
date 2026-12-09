@@ -34,7 +34,7 @@ export function initialize(): void {
 	// Start background operation worker
 	createAppServices(db, root);
 
-	// Remove only unambiguously stale managed resources; Docker may be unavailable.
+	// Remove only stale tmp workspaces; unmatched containers are reported, never auto-removed. Docker may be unavailable.
 	void autoCleanupReconciliation(root, db, new DockerCliRuntime()).catch((error) => {
 		console.warn('[reconcile] automatic cleanup skipped:', error instanceof Error ? error.message : error);
 	});

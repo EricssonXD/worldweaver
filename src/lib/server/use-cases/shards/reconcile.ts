@@ -81,7 +81,12 @@ export function removeAbandonedTmpDir(root: string, db: Database, directoryName:
 	rmSync(path, { recursive: true, force: true });
 }
 
-/** Clean only stale resources that are unambiguously owned by Worldweaver. */
+/**
+ * Clean only stale resources that are unambiguously owned by this root.
+ * Unmatched containers are report-only: the managed label is daemon-wide, so a
+ * second root, test root, or unreadable manifest would make live shards look
+ * orphaned. Operators remove them explicitly via removeOrphanedContainer.
+ */
 export async function autoCleanupReconciliation(
 	root: string,
 	db: Database,
@@ -93,7 +98,7 @@ export async function autoCleanupReconciliation(
 
 	const report = await reconcileShards(root, db, runtime);
 	for (const orphan of report.shards.orphaned) {
-		await removeOrphanedContainer(root, db, runtime, orphan.containerName);
+		console.warn(`[reconcile] unmatched managed container left in place: ${orphan.containerName}`);
 	}
 	for (const directory of report.abandonedTmpDirs) {
 		removeAbandonedTmpDir(root, db, basename(directory));

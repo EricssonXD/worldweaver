@@ -26,13 +26,31 @@ function runtime(containerName = 'ww-orphan') {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 describe('reconciliation repairs', () => {
-	it('automatically removes orphan containers and UUID tmp workspaces', async () => {
+	it('automatically removes UUID tmp workspaces but leaves unmatched containers', async () => {
 		const fake = runtime();
 		const tmp = '76e9ecb0-eea7-48c2-947b-ee6b785c9e6a';
 		mkdirSync(join(root, 'tmp', tmp), { recursive: true });
 		await autoCleanupReconciliation(root, db, fake);
-		expect(fake.removed).toBe('ww-orphan');
+		expect(fake.removed).toBe('');
 		expect(existsSync(join(root, 'tmp', tmp))).toBe(false);
+	});
+
+	it('never removes containers when two roots share one Docker daemon', async () => {
+		const removed: string[] = [];
+		const container = (shardId: string) => ({
+			containerName: `ww-${shardId}`,
+			state: 'running' as const,
+			status: 'Up',
+			labels: { [MANAGED_LABELS.managed]: 'true', [MANAGED_LABELS.shardId]: shardId }
+		});
+		const sharedDaemon = {
+			listManaged: async () => [container('shard-a'), container('shard-b')],
+			removeContainer: async (name: string) => { removed.push(name); }
+		} as unknown as ContainerRuntime;
+		// Neither root has manifests for the other's shards, so each sees the other's containers as unmatched.
+		await autoCleanupReconciliation(join(root, 'root-a'), db, sharedDaemon);
+		await autoCleanupReconciliation(join(root, 'root-b'), db, sharedDaemon);
+		expect(removed).toEqual([]);
 	});
 
 	it('does not clean while an operation is active', async () => {
