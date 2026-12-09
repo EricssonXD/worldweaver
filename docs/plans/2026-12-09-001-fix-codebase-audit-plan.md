@@ -31,6 +31,7 @@ status: in-progress
     - Make startup reconciliation **report-only** for unmatched containers (never auto-remove unless ownership by this root is cryptographically/explicitly proven and operator-confirmed).
     - Isolate Docker in every default test suite (override `DOCKER_HOST` to an unreachable socket/fake CLI or inject a fake runtime).
   - **Test:** Regression test with two distinct Worldweaver roots sharing one fake Docker daemon: starting either root must remove zero containers. Verify `bun test` cannot touch the host daemon.
+  - **Follow-up:** `4aaf3e6` — `bun ./build/index.js` ignored SIGTERM (the worker `setInterval` kept the loop alive after `server.stop`); the worker now stops on `sveltekit:shutdown`. All integration suites use `tests/helpers/prod-server.ts` (graceful stop + SIGKILL fallback, exit safety net, production build); `04bc21f` switched to OS-assigned free ports.
 
 - [x] **1.2 Protect restore recovery data & import recovery trees from temp cleanup** *(Prev #2 + expansion)* — `e919634`
   - **Files:** `src/lib/server/operations/handlers/restore-shard.ts:108-134`, `src/lib/server/startup/init.ts:30-38`, `src/lib/server/use-cases/shards/reconcile.ts:30-48,69-82`
@@ -39,6 +40,7 @@ status: in-progress
     - Store restore rollback data outside generic `tmp/` cleanup (or journal restore swap state in SQLite/state file like import recovery) and record which rename completed so startup can safely recover or keep the previous tree intact.
     - Enforce the same active-session / recovery-journal guard inside `removeAbandonedTmpDir()`, not just `findAbandonedTmpDirs()`.
   - **Test:** Crash-boundary test with a real UUID operation ID simulating restart *between* the two renames; assert the pre-restore world remains intact and recoverable after startup reconciliation. Assert `removeAbandonedTmpDir()` refuses to delete active import or restore recovery directories.
+  - **Follow-up:** `c2bdfb4` — startup moves `data.pre-restore-<op-id>` back to `data/` for an interrupted restore that left `data/` missing (audit `shard.restore.recovered`); a successful restore prunes copies from other *succeeded* restores only (never failed/interrupted/unknown).
 
 - [x] **1.3 Prevent editor Save from truncating files larger than 512 KiB** *(Prev #3)* — `9f790c3`
   - **Files:** `src/routes/shards/[id]/files/+page.svelte:145-150,410-416`, `src/lib/server/use-cases/shards/files.ts:326-357`
@@ -76,6 +78,7 @@ status: in-progress
     - Add `AbortSignal.timeout(...)` covering both headers and body read.
     - Stream body chunks to a temp file under a strict byte cap, then atomically rename into `/data` (after path/symlink checks).
   - **Test:** Unit + integration tests verifying loopback/private IP URLs, redirect-to-loopback, oversized payloads, and stalled streams are rejected without writing to `/data`.
+  - **Follow-up:** `6aa1c24` — each hop now connects to the validated address via `node:http`/`https` with a pinned `lookup` (`agent: false`; Host/SNI/cert keep the hostname). Shortcut removed; rebinding test added. Verified in `bun run dev` and production.
 
 - [x] **2.2 Close dangling-symlink write escape in path guard & file operations** *(New #2)* — `8c422d9`
   - **Files:** `src/lib/server/adapters/filesystem/path-guard.ts:26-38`, `src/lib/server/use-cases/shards/files.ts:296,316-320`
@@ -84,6 +87,7 @@ status: in-progress
     - In `assertNoSymlinkComponents()`, call `lstatSync()` unconditionally on each component and ignore only `ENOENT` (rethrow all other errors; throw `PATH_SYMLINK_ESCAPE` if `isSymbolicLink()`).
     - Check target existence with `lstatSync()` (not `existsSync()`) and open new upload/copy destinations with `O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW` (via `fs.constants`).
   - **Test:** Unit tests with a dangling symlink inside temp `/data` pointing to an outside non-existent path; assert `assertNoSymlinkComponents()`, `uploadShardDataFile()`, `copyShardDataEntry()`, and `createShardDataEntry()` all reject and create nothing outside `/data`.
+  - **Follow-up:** `48093d7` — destination existence checks in upload/copy/move/create/rename use `lstat` (ENOENT = absent). The path guard already rejects the dangling link first, so this is defense in depth; the dangling-symlink test now also covers move/rename.
 
 - [x] **2.3 Prevent `.env` newline injection across all server drivers & writers** *(New #3)* — `c9ddcfe`
   - **Files:** `src/lib/server/drivers/minecraft-shared.ts:76`, `src/lib/server/drivers/minecraft-mod-platform.ts:52-58,92-96`, `src/lib/server/drivers/minecraft-custom.ts:39`, `src/lib/server/drivers/minecraft-modrinth.ts`, `src/lib/server/operations/handlers/create-shard.ts`, `src/lib/server/operations/handlers/update-shard.ts:182-184`, `src/routes/shards/[id]/+page.server.ts:842-846`
@@ -112,6 +116,7 @@ status: in-progress
     - Store `sessionHash` on `socket.data`, maintain a session→sockets registry, and disconnect matching sockets on logout (`POST /logout`).
     - Re-verify active session existence/expiry on `terminal:attach` and `terminal:input` (or periodic/on-event check), and check `mutationLocks.assertAvailable(shardId)` in `terminal:resize`.
   - **Test:** Integration/unit test confirming an already-connected terminal socket is disconnected and rejects both `terminal:input` and `terminal:attach` immediately after logout.
+  - **Follow-up:** `010a632` — integration test: `terminal:resize` never reaches Docker while a mutation lease is held, and does after release.
 
 ---
 
@@ -124,6 +129,7 @@ status: in-progress
     - Move `runtime.inspect()` / `updateRestartPolicy()` (and any Docker calls after claiming) inside `runStart()`'s `try/catch/finally` so every failure marks the DB operation `failed`, sets `progress.error` + `progress.done = true`, and cleans up `startupProgressMap`.
     - Ensure Cancel always transitions the operation out of `running`/`queued` if `runStart` is not active.
   - **Test:** Simulate a throwing `updateRestartPolicy()` during Start, then enqueue a backup on a second shard; assert Start cleanly fails, Cancel/retry works, and the second shard's backup executes without restarting the manager.
+  - **Follow-up:** `1d3f864` — finished `startupProgressMap` entries expire 60 s after completion (unref'd timer, newer starts kept); `/pull` ends with an error event after 30 min.
 
 - [x] **3.2 Block concurrent shard mutations during active worker operations** *(New #12b)* — `ac18f8c`
   - **Files:** `src/routes/shards/[id]/+page.server.ts:677-686`, `src/lib/server/operations/worker.ts`, `src/lib/server/operations/handlers/{backup-shard,restore-shard,update-shard}.ts`
@@ -142,6 +148,7 @@ status: in-progress
     - In `spawnProcess`: track `closed`, guard every `controller.*` call, detach listeners on `cancel()`, and escalate `SIGTERM` → `SIGKILL` after a short grace timer (cleared on `close`/`exit`).
     - In `logs`, `status`, and `pull` SSE routes: track `closed` / `request.signal.aborted`, implement real `cancel()` that aborts/breaks the loop immediately, and guard `controller.enqueue`/`close`.
   - **Test:** Unit tests cancelling `spawnProcess` mid-stream (and with a process that ignores `SIGTERM`), plus disconnect tests for `/logs`, `/status`, and `/pull` verifying zero uncaught errors and loop/process termination.
+  - **Follow-up:** `45d90df` — `cancel()` detaches the stdout/stderr/close listeners and `resume()`s both pipes until the SIGKILL escalation.
 
 - [x] **3.4 Add random entropy to atomic write temp filenames** *(New #17g)* — `f60aad4`
   - **Files:** `src/lib/server/adapters/filesystem/atomic.ts:7,18`
