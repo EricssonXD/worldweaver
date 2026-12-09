@@ -1,0 +1,38 @@
+{
+  "nextId": 4,
+  "tasks": [
+    {
+      "id": "1",
+      "subject": "Fix restore and backup lifecycle guards",
+      "description": "Protect restore swap and backup restart; add regressions.",
+      "status": "completed",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796816048704,
+      "updatedAt": 1796816737811
+    },
+    {
+      "id": "2",
+      "subject": "Protect runtime extra mods via ownership and file mutation guards",
+      "description": "Cover tracked/pending runtime paths and mutations including ancestors and cart; validate cleanup ownership.",
+      "status": "completed",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796816052383,
+      "updatedAt": 1796816744836
+    },
+    {
+      "id": "3",
+      "subject": "Validate mod descriptors and verify continuation",
+      "description": "Reject client-only metadata, handle oversized pack JARs safely, run typecheck and focused tests/build/HTTP integration.",
+      "status": "completed",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796816055738,
+      "updatedAt": 1796816752517
+    }
+  ]
+}
