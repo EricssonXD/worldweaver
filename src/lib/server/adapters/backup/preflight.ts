@@ -7,7 +7,9 @@ import { WorldweaverError } from '$lib/server/core/errors';
 export const PREFLIGHT_LIMITS = {
 	maxFiles: 10_000,
 	maxTotalBytes: 50 * 1024 ** 3, // 50 GiB
-	maxFileBytes: 8 * 1024 ** 3 // 8 GiB
+	maxFileBytes: 8 * 1024 ** 3, // 8 GiB
+	// `tar -tv` listing cap: ~1.6 KiB per allowed file, so archives within maxFiles fit.
+	maxListingBytes: 16 * 1024 ** 2
 } as const;
 
 export interface PreflightResult {
@@ -75,9 +77,10 @@ export async function preflightBackupArchive(
 	archivePath: string,
 	expectedShardId: string,
 	expectedSha256: string,
-	diskRoot: string
+	diskRoot: string,
+	limits: { [K in keyof typeof PREFLIGHT_LIMITS]: number } = PREFLIGHT_LIMITS
 ): Promise<PreflightResult> {
-	const { maxFiles, maxTotalBytes, maxFileBytes } = PREFLIGHT_LIMITS;
+	const { maxFiles, maxTotalBytes, maxFileBytes, maxListingBytes } = limits;
 
 	const checksum = await hashFile(archivePath);
 	if (checksum !== expectedSha256) {
@@ -90,10 +93,15 @@ export async function preflightBackupArchive(
 	const result = await runProcess({
 		executable: 'tar',
 		args: ['-tvf', archivePath],
-		timeoutMs: 120_000
+		timeoutMs: 120_000,
+		maxOutputBytes: maxListingBytes
 	});
 	if (result.exitCode !== 0) {
 		throw new WorldweaverError('RESTORE_FAILED', `Cannot list archive: ${result.stderr || result.stdout}`);
+	}
+	// A cut-off listing would undercount files and bytes; never treat it as complete.
+	if (result.stdoutTruncated) {
+		throw new WorldweaverError('RESTORE_FAILED', 'Archive listing is too large to verify');
 	}
 
 	const entries = parseTarListOutput(result.stdout);

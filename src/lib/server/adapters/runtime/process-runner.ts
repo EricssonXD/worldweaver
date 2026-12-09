@@ -8,6 +8,9 @@ export interface ProcessResult {
 	exitCode: number;
 	stdout: string;
 	stderr: string;
+	/** True when output exceeded maxOutputBytes and was cut off. */
+	stdoutTruncated: boolean;
+	stderrTruncated: boolean;
 }
 
 /**
@@ -203,7 +206,9 @@ export function runProcess(options: RunProcessOptions): Promise<ProcessResult> {
 			resolve({
 				exitCode: exitCode ?? -1,
 				stdout,
-				stderr
+				stderr,
+				stdoutTruncated,
+				stderrTruncated
 			});
 		});
 	});

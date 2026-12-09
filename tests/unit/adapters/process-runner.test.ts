@@ -144,13 +144,20 @@ describe('runProcess — output capture', () => {
 		expect(result.stderr.length).toBeGreaterThan(0);
 	});
 
-	it('limits output to maxOutputBytes', async () => {
+	it('limits output to maxOutputBytes and reports the truncation', async () => {
 		const result = await runProcess({
-			executable: 'docker',
-			args: ['system', 'df'],
+			executable: 'tar',
+			args: ['--version'],
 			maxOutputBytes: 10
 		});
 		expect(result.stdout.length).toBeLessThanOrEqual(10);
+		expect(result.stdoutTruncated).toBe(true);
+		expect(result.stderrTruncated).toBe(false);
+	});
+
+	it('reports untruncated output', async () => {
+		const result = await runProcess({ executable: 'tar', args: ['--version'] });
+		expect(result.stdoutTruncated).toBe(false);
 	});
 });
 

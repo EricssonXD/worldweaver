@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { mkdirSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { preflightBackupArchive, parseTarListOutput } from '../../../src/lib/server/adapters/backup/preflight';
+import { PREFLIGHT_LIMITS, preflightBackupArchive, parseTarListOutput } from '../../../src/lib/server/adapters/backup/preflight';
 import { hashFile } from '../../../src/lib/server/adapters/backup/archive';
 import { WorldweaverError } from '../../../src/lib/server/core/errors';
 
@@ -49,6 +49,31 @@ describe('preflightBackupArchive', () => {
 		expect(result.ok).toBe(true);
 		expect(result.fileCount).toBe(1);
 		expect(result.totalBytes).toBeGreaterThan(0);
+	});
+
+	it('counts every entry of an archive whose listing exceeds 1 MiB', async () => {
+		const dir = join(ROOT, 'data', 'x'.repeat(200));
+		mkdirSync(dir, { recursive: true });
+		const files = 5000;
+		for (let i = 0; i < files; i++) writeFileSync(join(dir, `${'f'.repeat(40)}-${i}`), 'ab');
+		tar(['-cf', join(ROOT, 'big.tar'), 'data'], ROOT);
+		expect(Bun.spawnSync(['tar', '-tvf', join(ROOT, 'big.tar')]).stdout.length).toBeGreaterThan(1024 * 1024);
+
+		const sha = await hashFile(join(ROOT, 'big.tar'));
+		const result = await preflightBackupArchive(join(ROOT, 'big.tar'), 'shard-1', sha, ROOT);
+		expect(result.fileCount).toBe(files);
+		expect(result.totalBytes).toBe(files * 2);
+	});
+
+	it('rejects a truncated archive listing instead of undercounting', async () => {
+		mkdirSync(join(ROOT, 'data', 'world'), { recursive: true });
+		for (let i = 0; i < 20; i++) writeFileSync(join(ROOT, 'data', 'world', `region-${i}.mca`), 'x');
+		tar(['-cf', join(ROOT, 'ok.tar'), 'data'], ROOT);
+
+		const sha = await hashFile(join(ROOT, 'ok.tar'));
+		await expect(
+			preflightBackupArchive(join(ROOT, 'ok.tar'), 'shard-1', sha, ROOT, { ...PREFLIGHT_LIMITS, maxListingBytes: 256 })
+		).rejects.toThrow('too large to verify');
 	});
 
 	it('rejects a checksum mismatch', async () => {
