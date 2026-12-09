@@ -356,7 +356,9 @@ describe('smoke tests', () => {
 			if (status.state === 'complete') break;
 			await Bun.sleep(50);
 		}
-		const settings = JSON.parse(readFileSync(`${TEST_ROOT}/state/https-settings.json`, 'utf8'));
+		// This fake `run` skips the helper script, so the settings stay staged until its commit step
+		// (settings-deployment.test.ts runs the script end to end).
+		const settings = JSON.parse(readFileSync(`${TEST_ROOT}/state/https-settings.pending.json`, 'utf8'));
 		expect(settings).toMatchObject({ enabled: true, host: '192.168.50.7', origin: 'https://192.168.50.7:25555' });
 	});
 

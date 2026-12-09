@@ -3,6 +3,7 @@ import { getDatabase } from '$lib/server/adapters/persistence/database';
 import { resolveRoot, ensureDirectories, migrateShardStorage } from '$lib/server/adapters/filesystem/root';
 import { readCurseforgeApiKey, writeCurseforgeApiKey } from '$lib/server/adapters/filesystem/curseforge-secret';
 import { markWorldweaverUpdateReady } from '$lib/server/adapters/runtime/worldweaver-update';
+import { reconcileHttpsSettingsApplyStatus } from '$lib/server/adapters/runtime/https-settings';
 import { interruptRunningOperations } from '$lib/server/adapters/persistence/operation-store';
 import { classifyImportSessionsOnStartup, cleanupExpiredImportSessions } from '$lib/server/adapters/persistence/import-store';
 import { createAppServices } from '$lib/server/composition';
@@ -19,6 +20,7 @@ export function initialize(): void {
 	migrateShardStorage(root);
 	ensureDirectories(root);
 	markWorldweaverUpdateReady(root);
+	void reconcileHttpsSettingsApplyStatus(root).catch(() => undefined);
 
 	const db = getDatabase(root);
 	runEmbeddedMigrations(db, root);

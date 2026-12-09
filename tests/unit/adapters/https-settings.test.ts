@@ -9,6 +9,7 @@ import {
 	performHttpsSettingsApply,
 	readHttpsSettings,
 	readHttpsSettingsApplyStatus,
+	reconcileHttpsSettingsApplyStatus,
 	requestHttpsSettingsApply,
 	writeHttpsComposeEnv
 } from '../../../src/lib/server/adapters/runtime/https-settings';
@@ -94,6 +95,61 @@ describe('HTTPS deployment runtime', () => {
 		writeFileSync(join(root, 'nginx.https.conf'), '');
 		expect(() => requestHttpsSettingsApply(root, enabled)).toThrow('compose.https.yaml was not found');
 		expect(existsSync(join(root, 'state/https-settings.json'))).toBe(false);
+	});
+
+	it('passes the host Docker group to the helper and commits staged files only after up', () => {
+		const root = tempRoot();
+		const previous = process.env.DOCKER_GID;
+		process.env.DOCKER_GID = '966';
+		try {
+			const args = makeHttpsSettingsApplyArgs(root, enabled, join(root, 'state/https-settings.pending.env'), 'worldweaver:local');
+			expect(args[args.indexOf('--group-add') + 1]).toBe('966');
+			expect(args[args.indexOf('--name') + 1]).toMatch(/^worldweaver-https-settings-apply-[0-9a-f]{8}$/);
+			expect(args).toContain('worldweaver.helper=https-settings-apply');
+			const script = args.at(-1)!;
+			expect(script.indexOf("'up'")).toBeLessThan(script.indexOf(`mv -f '${join(root, 'state/https-settings.pending.json')}' '${join(root, 'state/https-settings.json')}'`));
+			expect(script).toContain(`mv -f '${join(root, 'state/https-settings.pending.env')}' '${join(root, 'state/https-settings.env')}'`);
+		} finally {
+			if (previous === undefined) delete process.env.DOCKER_GID;
+			else process.env.DOCKER_GID = previous;
+		}
+	});
+
+	it('does not persist settings when the apply job cannot start, and allows a retry', async () => {
+		const root = tempRoot();
+		for (const file of ['compose.yaml', 'compose.https.yaml', 'nginx.https.conf']) writeFileSync(join(root, file), 'services: {}\n');
+		const execute = async ({ args }: { args: string[] }) =>
+			args[0] === 'run' ? { exitCode: 1, stdout: '', stderr: 'run boom' } : { exitCode: 0, stdout: 'worldweaver:local', stderr: '' };
+
+		expect(requestHttpsSettingsApply(root, enabled, execute).state).toBe('applying');
+		for (let i = 0; i < 50 && readHttpsSettingsApplyStatus(root).state === 'applying'; i++) await Bun.sleep(10);
+
+		expect(readHttpsSettingsApplyStatus(root)).toMatchObject({ state: 'failed', message: 'run boom' });
+		expect(existsSync(join(root, 'state/https-settings.json'))).toBe(false);
+		expect(existsSync(join(root, 'state/https-settings.env'))).toBe(false);
+		expect(readHttpsSettings(root, {}).enabled).toBe(false);
+		expect(requestHttpsSettingsApply(root, enabled, () => new Promise(() => undefined)).state).toBe('applying');
+	});
+
+	it('clears a dead applying state on startup but keeps one a live helper still owns', async () => {
+		const root = tempRoot();
+		mkdirSync(join(root, 'state'));
+		const seed = () => writeFileSync(join(root, 'state/https-settings-status.json'), JSON.stringify({ state: 'applying', message: 'Starting…' }));
+		const ps = (stdout: string) => async ({ args }: { args: string[] }) => {
+			expect(args).toEqual(['ps', '--quiet', '--filter', 'label=worldweaver.helper=https-settings-apply']);
+			return { exitCode: 0, stdout, stderr: '' };
+		};
+
+		seed();
+		await reconcileHttpsSettingsApplyStatus(root, ps('abc123\n'));
+		expect(readHttpsSettingsApplyStatus(root).state).toBe('applying');
+
+		await reconcileHttpsSettingsApplyStatus(root, ps(''));
+		expect(readHttpsSettingsApplyStatus(root).state).toBe('failed');
+
+		seed();
+		await reconcileHttpsSettingsApplyStatus(root, async () => { throw new Error('docker unavailable'); });
+		expect(readHttpsSettingsApplyStatus(root).state).toBe('failed');
 	});
 
 	it('explains that the development Compose stack is HTTP-only', () => {

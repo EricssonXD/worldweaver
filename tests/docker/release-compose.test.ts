@@ -31,6 +31,19 @@ describe.skipIf(!RUN_DOCKER)('release Compose contract (docker)', () => {
 		expect(readFileSync('compose.https.yaml', 'utf8')).toContain('ports: !reset []');
 	});
 
+	it('passes a non-default DOCKER_GID to both the socket group and the manager env', () => {
+		const result = compose(['-f', 'compose.yaml', 'config', '--format', 'json'], {
+			COMPOSE_PROFILES: '',
+			WORLDWEAVER_HOST_ROOT: `/tmp/worldweaver-compose-${process.pid}`,
+			DOCKER_GID: '966'
+		});
+		expect(result.exitCode).toBe(0);
+		const manager = JSON.parse(result.stdout.toString()).services.worldweaver;
+		expect(manager.group_add).toEqual(['966']);
+		// Detached update/HTTPS helpers read it from the manager's environment.
+		expect(manager.environment.DOCKER_GID).toBe('966');
+	});
+
 	it('validates the optional HTTPS gateway for a LAN IP', () => {
 		const result = compose(['-f', 'compose.yaml', '-f', 'compose.https.yaml', '--profile', 'https', 'config'], {
 			WORLDWEAVER_HOST_ROOT: `/tmp/worldweaver-compose-${process.pid}`,

@@ -29,8 +29,10 @@ beforeAll(async () => {
 	rmSync(BIN, { recursive: true, force: true });
 	buildAndSeed(ROOT);
 	writeFakeDocker(BIN, FAKE_DOCKER);
-	writeFileSync(join(ROOT, 'compose.yaml'), 'name: worldweaver\n');
+	for (const file of ['compose.yaml', 'compose.https.yaml', 'nginx.https.conf']) writeFileSync(join(ROOT, file), 'name: worldweaver\n');
 	mkdirSync(join(ROOT, 'state'), { recursive: true });
+	// Its helper died with the old container; `docker ps` (fake: no output) finds no helper.
+	writeFileSync(join(ROOT, 'state/https-settings-status.json'), JSON.stringify({ state: 'applying', message: 'Starting…' }));
 	// A crash mid-pull used to leave this forever, answering every update with 409.
 	writeFileSync(join(ROOT, 'state/worldweaver-update.json'), JSON.stringify({ state: 'updating', message: 'Downloading…' }));
 	server = await startServer(ROOT, { PATH: `${BIN}:${process.env.PATH}`, DOCKER_GID: '966' });
@@ -68,5 +70,36 @@ describe('Worldweaver self-update', () => {
 		}
 		expect((await postAction(server.baseUrl, session, '/settings?/update')).status).toBe(200);
 		await waitFor(() => status('worldweaver-update.json').state === 'complete');
+	}, 30000);
+});
+
+describe('HTTPS settings apply', () => {
+	const https = { httpsEnabled: 'on', httpsHost: 'worldweaver.lan', httpsOrigin: 'https://worldweaver.lan:25555', httpsOrigins: 'https://worldweaver.lan:25555' };
+
+	it('clears a dead applying state on boot', async () => {
+		await waitFor(() => status('https-settings-status.json').state === 'failed');
+		expect(dockerLog()).toContain('ps --quiet --filter label=worldweaver.helper=https-settings-apply');
+	});
+
+	it('does not persist settings when the apply fails, so self-update keeps the old config', async () => {
+		writeFileSync(FAIL_UP, '');
+		try {
+			expect((await postAction(server.baseUrl, session, '/settings?/saveHttps', https)).status).toBe(200);
+			await waitFor(() => status('https-settings-status.json').state === 'failed');
+		} finally {
+			rmSync(FAIL_UP);
+		}
+		expect(existsSync(join(ROOT, 'state/https-settings.json'))).toBe(false);
+		expect(existsSync(join(ROOT, 'state/https-settings.env'))).toBe(false);
+	}, 30000);
+
+	it('applies through a helper with the host Docker group and commits the settings on success', async () => {
+		expect((await postAction(server.baseUrl, session, '/settings?/saveHttps', https)).status).toBe(200);
+		await waitFor(() => status('https-settings-status.json').state === 'complete');
+
+		expect(status('https-settings.json')).toMatchObject({ enabled: true, host: 'worldweaver.lan' });
+		expect(readFileSync(join(ROOT, 'state/https-settings.env'), 'utf8')).toContain('DOCKER_GID="966"\n');
+		expect(existsSync(join(ROOT, 'state/https-settings.pending.json'))).toBe(false);
+		expect(dockerLog()).toMatch(/run --detach --rm --name worldweaver-https-settings-apply-[0-9a-f]{8} --label worldweaver.helper=https-settings-apply --user \d+:\d+ --group-add 966 /);
 	}, 30000);
 });

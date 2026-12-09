@@ -10,6 +10,10 @@ const PROJECT_NAME = 'worldweaver';
 const SETTINGS_FILE = 'state/https-settings.json';
 const ENV_FILE = 'state/https-settings.env';
 const STATUS_FILE = 'state/https-settings-status.json';
+// Staged until the apply helper's `compose up` succeeds, so a failed apply never reaches self-update.
+const PENDING_SETTINGS_FILE = 'state/https-settings.pending.json';
+const PENDING_ENV_FILE = 'state/https-settings.pending.env';
+const APPLY_HELPER = 'https-settings-apply';
 
 type ProcessRunner = (options: Parameters<typeof runProcess>[0]) => ReturnType<typeof runProcess>;
 
@@ -55,9 +59,9 @@ export function readHttpsSettings(root = resolveRoot(), env: Record<string, stri
 	try { return normalizeHttpsSettings(current); } catch { return current; }
 }
 
-export function writeHttpsSettings(root: string, settings: HttpsDeploymentSettings): void {
+export function writeHttpsSettings(root: string, settings: HttpsDeploymentSettings, path = settingsPath(root)): void {
 	const normalized = normalizeHttpsSettings(settings);
-	writeJsonAtomic(settingsPath(root), normalized);
+	writeJsonAtomic(path, normalized);
 }
 
 export function readHttpsSettingsApplyStatus(root = resolveRoot()): HttpsSettingsApplyStatus {
@@ -79,7 +83,7 @@ function envLine(name: string, value: string): string {
 	return `${name}="${escaped}"\n`;
 }
 
-export function writeHttpsComposeEnv(root: string, settings: HttpsDeploymentSettings, env: Record<string, string | undefined> = process.env): string {
+export function writeHttpsComposeEnv(root: string, settings: HttpsDeploymentSettings, env: Record<string, string | undefined> = process.env, path = envPath(root)): string {
 	const normalized = normalizeHttpsSettings(settings);
 	const content = [
 		envLine('WORLDWEAVER_UID', env.WORLDWEAVER_UID ?? '1000'),
@@ -94,7 +98,6 @@ export function writeHttpsComposeEnv(root: string, settings: HttpsDeploymentSett
 		envLine('WORLDWEAVER_HTTPS_BIND', normalized.bind),
 		envLine('TZ', env.TZ ?? 'UTC')
 	].join('');
-	const path = envPath(root);
 	writeTextAtomic(path, content, 0o640);
 	return path;
 }
@@ -201,10 +204,15 @@ export function makeHttpsSettingsApplyArgs(
 	const commands = [composeCommand(makeHttpsComposeConfigArgs(root, settings, envFile))];
 	if (!settings.enabled && removeHttps) commands.push(composeCommand(makeHttpsComposeRemoveArgs(root, envFile)));
 	commands.push(composeCommand(makeHttpsComposeUpArgs(root, settings, envFile)));
+	// Commit the staged files only once the deployment is running with them.
+	commands.push(
+		`mv -f ${shellQuote(envFile)} ${shellQuote(envPath(root))}`,
+		`mv -f ${shellQuote(join(root, PENDING_SETTINGS_FILE))} ${shellQuote(settingsPath(root))}`
+	);
 	const script = helperScript(statusPath(root), commands,
 		'{"state":"failed","message":"HTTPS settings apply failed."}',
 		'{"state":"complete","message":"HTTPS settings applied."}');
-	return helperRunArgs('https-settings-apply', root, image, script, uid, gid, dockerGid);
+	return helperRunArgs(APPLY_HELPER, root, image, script, uid, gid, dockerGid);
 }
 
 function assertComposeAssets(root: string, needsHttps: boolean): void {
@@ -280,10 +288,22 @@ export function requestHttpsSettingsApply(root: string, settings: HttpsDeploymen
 	if (current.state === 'applying') throw new WorldweaverError('DEPLOYMENT_SETTINGS_IN_PROGRESS', 'HTTPS settings are already being applied.');
 
 	const startedAt = new Date().toISOString();
-	writeHttpsSettings(root, normalized);
-	const envFile = writeHttpsComposeEnv(root, normalized);
+	writeHttpsSettings(root, normalized, join(root, PENDING_SETTINGS_FILE));
+	const envFile = writeHttpsComposeEnv(root, normalized, process.env, join(root, PENDING_ENV_FILE));
 	const status: HttpsSettingsApplyStatus = { state: 'applying', message: 'Starting HTTPS settings apply…', startedAt };
 	writeStatus(root, status);
 	setTimeout(() => { void launchHttpsSettingsApply(root, normalized, envFile, execute, currentSettings.enabled); }, 0);
 	return status;
+}
+
+/** Startup recovery: an 'applying' status with no live apply helper can never finish. */
+export async function reconcileHttpsSettingsApplyStatus(root: string, execute: ProcessRunner = runProcess): Promise<void> {
+	if (readHttpsSettingsApplyStatus(root).state !== 'applying') return;
+	const helpers = await execute({ executable: 'docker', args: ['ps', '--quiet', '--filter', `label=worldweaver.helper=${APPLY_HELPER}`], timeoutMs: 30_000 })
+		.catch(() => undefined);
+	// The new worldweaver boots while the helper is still finishing; it writes the final status.
+	if (helpers?.exitCode === 0 && helpers.stdout.trim()) return;
+	const status = readHttpsSettingsApplyStatus(root);
+	if (status.state !== 'applying') return;
+	writeStatus(root, { ...status, state: 'failed', message: 'HTTPS settings apply was interrupted. Try again.', finishedAt: new Date().toISOString() });
 }

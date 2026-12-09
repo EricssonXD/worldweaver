@@ -142,6 +142,8 @@ services:
       WORLDWEAVER_HOST_ROOT: *worldweaver-root
       WORLDWEAVER_UID: "${WORLDWEAVER_UID:-1000}"
       WORLDWEAVER_GID: "${WORLDWEAVER_GID:-1000}"
+      # Detached update/HTTPS helper containers need the host socket group too.
+      DOCKER_GID: "${DOCKER_GID:-998}"
 
     volumes:
       # Keep source and target identical: generated child Compose files use
