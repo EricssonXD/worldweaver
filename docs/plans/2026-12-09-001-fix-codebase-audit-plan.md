@@ -200,7 +200,7 @@ status: in-progress
 
 ## Phase 5 — Deployment, Self-Update, HTTPS & Storage Migration
 
-- [ ] **5.1 Fix Worldweaver self-update killing itself mid-recreate & permanent `'updating'` lock** *(New #5)*
+- [x] **5.1 Fix Worldweaver self-update killing itself mid-recreate & permanent `'updating'` lock** *(New #5)* — `18ad94d`
   - **Files:** `src/lib/server/adapters/runtime/worldweaver-update.ts:75-114`, `src/lib/server/startup/init.ts`
   - **Problem:** Runs `docker compose up -d --no-deps worldweaver` from inside the `worldweaver` container (killing itself before starting the replacement), and `markWorldweaverUpdateReady()` only clears `'restarting'`, never `'updating'`, permanently locking updates behind `409`.
   - **Fix:**
@@ -208,7 +208,7 @@ status: in-progress
     - On startup, clear stale `'updating'` or `'restarting'` status when no update helper container is running.
   - **Test:** Unit tests verifying detached helper args, startup recovery from both `'updating'` and `'restarting'`, and non-locking failure recovery.
 
-- [ ] **5.2 Fix HTTPS settings missing `DOCKER_GID`, premature config persistence, and stuck `'applying'` state** *(Prev #10 + expansion)*
+- [x] **5.2 Fix HTTPS settings missing `DOCKER_GID`, premature config persistence, and stuck `'applying'` state** *(Prev #10 + expansion)* — `8d553d4`
   - **Files:** `compose.yaml:85-87,135-150`, `src/lib/server/adapters/runtime/https-settings.ts:87,150-168,255-265`, `src/lib/server/startup/init.ts`
   - **Problem:**
     - `compose.yaml` passes `DOCKER_GID` to `group_add` but not into `worldweaver`'s `environment`, so the apply helper defaults to `998` (failing on hosts like GID `966`).
@@ -220,7 +220,7 @@ status: in-progress
     - Use a unique or pre-cleaned helper name and reconcile stale `'applying'` state on startup if the helper container is absent/exited.
   - **Test:** Extend Compose contract test with a non-default `DOCKER_GID` (e.g. `966`) verifying both manager env and helper args; unit tests for failed apply not poisoning persisted settings and startup clearing dead `'applying'` state.
 
-- [ ] **5.3 Regenerate Compose mounts on storage migration & stop recreating legacy `shards/` dirs on boot** *(Prev #9 + expansion)*
+- [x] **5.3 Regenerate Compose mounts on storage migration & stop recreating legacy `shards/` dirs on boot** *(Prev #9 + expansion)* — `cbf1f93`
   - **Files:** `src/lib/server/adapters/filesystem/root.ts:53-70`, `src/lib/server/adapters/compose/render.ts:51-53`, `src/routes/shards/[id]/+page.server.ts:820-839`, `compose.yaml:43-45`, `compose.dev.yaml:33-34`
   - **Problem:** `migrateShardStorage()` moves `/shards` → `/servers`, leaving old absolute `data` and `.env` paths embedded in each shard's `compose.yaml`, while `needsComposeRegeneration()` doesn't check those paths. Worse, `compose.yaml:43-45` recreates `shards/minecraft` and `shards/corekeeper` every boot, re-triggering migration; `compose.dev.yaml` omits `servers/`.
   - **Fix:**
@@ -228,7 +228,7 @@ status: in-progress
     - Remove `shards/minecraft` and `shards/corekeeper` from `compose.yaml`'s `mkdir -p` list, and ensure `compose.dev.yaml` creates `servers/`.
   - **Test:** Migration test with a full legacy workspace (`shard.json`, `compose.yaml`, `.env`, `data/`) asserting regenerated `compose.yaml` references `/servers/...` mounts and `.env`.
 
-- [ ] **5.4 Stop boot permission script from clobbering `0o600` secrets and shard `/data` permissions** *(New #16)*
+- [x] **5.4 Stop boot permission script from clobbering `0o600` secrets and shard `/data` permissions** *(New #16)* — `dfd994b`
   - **Files:** `compose.yaml:56-58`, `src/routes/shards/[id]/+page.server.ts:721-727`
   - **Problem:** `worldweaver-permissions` runs `chmod -R u+rwX,g+rwX,o-rwx "${root}"` on every boot, weakening `0o600` secrets/`.env` to group `rw` and stripping `o+rwx` from `servers/*/*/data`. `runStart()` tries to fix `/data` with `mkdirSync(..., { mode: 0o777 })`, which is a no-op on existing directories (and masked by `umask 0002`), breaking UID-1000 game containers when `WORLDWEAVER_UID != 1000`.
   - **Fix:**
@@ -236,13 +236,13 @@ status: in-progress
     - Replace `runStart()`'s dead `mkdirSync` else-branch with `chmodSync` if `0o777` is intended (or align container UID/GID cleanly).
   - **Test:** Compose contract / script test verifying `secrets/` stays `0600` and existing `data/` remains writable by UID 1000 after permissions init.
 
-- [ ] **5.5 Emit `mem_limit` in rendered shard `compose.yaml`** *(New #14)*
+- [x] **5.5 Emit `mem_limit` in rendered shard `compose.yaml`** *(New #14)* — `de22044`
   - **Files:** `src/lib/server/adapters/compose/render.ts:43-76`, `src/lib/server/adapters/compose/policy.ts:10-12`
   - **Problem:** `memoryMb` only sets JVM heap flags; `renderCompose()` emits `cpus` and `pids_limit` with no `mem_limit`, leaving native/off-heap container RAM uncapped.
   - **Fix:** Emit `mem_limit` in `renderCompose()` (accounting for JVM overhead above heap so the container isn't prematurely OOM-killed when heap approaches `memoryMb`, e.g., `memoryMb + headroom` or explicitly documented policy).
   - **Test:** Unit test on `renderCompose()` verifying `mem_limit` is present and valid Compose YAML.
 
-- [ ] **5.6 Disable proxy buffering and increase read timeout in Nginx HTTPS configs** *(New #15)*
+- [x] **5.6 Disable proxy buffering and increase read timeout in Nginx HTTPS configs** *(New #15)* — `aa9db90`
   - **Files:** `nginx.https.conf:25-34`, `nginx.dev.https.conf:25-34`, SSE route handlers (`/logs`, `/status`, `/pull`)
   - **Problem:** Default `proxy_buffering on` stalls small SSE frames, and default `proxy_read_timeout 60s` kills quiet terminal WebSockets and log streams every minute.
   - **Fix:** Add `proxy_buffering off; proxy_read_timeout 3600s;` to both nginx configs and set `'X-Accel-Buffering': 'no'` on SSE responses.
