@@ -82,4 +82,12 @@ describe('reconciliation repairs', () => {
 		expect(() => removeAbandonedTmpDir(root, activeDb, name)).toThrow('operation is running');
 		expect(() => removeAbandonedTmpDir(root, db, '../victim')).toThrow('Invalid temporary directory');
 	});
+
+	it('refuses to delete a tmp directory owned by an import session or its recovery journal', () => {
+		const name = '76e9ecb0-eea7-48c2-947b-ee6b785c9e6a';
+		mkdirSync(join(root, 'tmp', name), { recursive: true });
+		const importDb = { query: (sql: string) => ({ get: () => (sql.includes('import_recovery') ? { 1: 1 } : null) }) } as unknown as Database;
+		expect(() => removeAbandonedTmpDir(root, importDb, name)).toThrow('not abandoned');
+		expect(existsSync(join(root, 'tmp', name))).toBe(true);
+	});
 });

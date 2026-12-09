@@ -1,9 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
-import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync, renameSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createTestDatabase } from '../../../src/lib/server/adapters/persistence/database';
-import { createOperation } from '../../../src/lib/server/adapters/persistence/operation-store';
+import { createOperation, interruptRunningOperations } from '../../../src/lib/server/adapters/persistence/operation-store';
+import { autoCleanupReconciliation } from '../../../src/lib/server/use-cases/shards/reconcile';
 import { createBackupShardHandler } from '../../../src/lib/server/operations/handlers/backup-shard';
 import { createRestoreShardHandler } from '../../../src/lib/server/operations/handlers/restore-shard';
 import { DriverRegistry } from '../../../src/lib/server/drivers/registry';
@@ -185,12 +187,40 @@ describe('RESTORE operation', () => {
 
 		const op = getOp(db, opId);
 		expect(op.status).toBe('succeeded');
-		// Data restored, safety backup retained in the operation tmp dir.
+		// Data restored, safety backup retained beside data/ (outside tmp cleanup).
 		expect(readFileSync(join(SHARD_ROOT, 'data', 'world', 'level.dat'), 'utf8')).toBe('original-world');
-		expect(readFileSync(join(ROOT, 'tmp', opId, 'previous-data', 'world', 'level.dat'), 'utf8')).toBe('corrupted-world');
+		expect(readFileSync(join(SHARD_ROOT, `data.pre-restore-${opId}`, 'world', 'level.dat'), 'utf8')).toBe('corrupted-world');
 		// Shard was running → stopped, then started.
 		expect(runtime.stopCalls).toBe(1);
 		expect(runtime.upCalls).toBe(1);
+	});
+
+	it('keeps the pre-restore world when a crash between the swap renames is followed by startup cleanup', async () => {
+		const created = await createBackupArchive({
+			shardRoot: SHARD_ROOT,
+			manifest: readManifest(SHARD_ROOT)!,
+			consistencyMethod: 'save-commands',
+			tmpWorkspace: join(ROOT, 'tmp', 'pre')
+		});
+		writeFileSync(join(SHARD_ROOT, 'data', 'world', 'level.dat'), 'pre-restore-world');
+
+		const opId = randomUUID();
+		const detailsJson = JSON.stringify({ backupId: created.backupId });
+		createOperation(db, opId, 'RESTORE', SHARD_ID, 'minecraft', 'test-world');
+		db.run('UPDATE operations SET details_json = ? WHERE id = ?', [detailsJson, opId]);
+		await createRestoreShardHandler(ROOT, runtime)(db, { ...getOp(db, opId), id: opId, kind: 'RESTORE', shardId: SHARD_ID, shardType: 'minecraft', shardSlug: 'test-world', detailsJson } as never);
+
+		// Rewind to the crash boundary: data/ moved aside, restored tree still in tmp/<op-id>,
+		// operation still running when the process died.
+		renameSync(join(SHARD_ROOT, 'data'), join(ROOT, 'tmp', opId, 'restored-data'));
+		db.run(`UPDATE operations SET status = 'running' WHERE id = ?`, [opId]);
+
+		// Startup: interrupt stale operations, then automatic reconciliation cleanup.
+		interruptRunningOperations(db);
+		await autoCleanupReconciliation(ROOT, db, runtime);
+
+		expect(existsSync(join(ROOT, 'tmp', opId))).toBe(false);
+		expect(readFileSync(join(SHARD_ROOT, `data.pre-restore-${opId}`, 'world', 'level.dat'), 'utf8')).toBe('pre-restore-world');
 	});
 
 	it('rejects a backup for a different shard without touching data', async () => {

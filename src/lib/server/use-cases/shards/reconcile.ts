@@ -17,6 +17,22 @@ export interface ReconciliationReport {
 	abandonedTmpDirs: string[];
 }
 
+/** True if an import session still owns this workspace for staging or recovery. */
+function isOwnedByImport(db: Database, workspace: string): boolean {
+	try {
+		return !!db.query(`SELECT 1 FROM import_sessions s
+			LEFT JOIN import_recovery r ON r.session_id = s.id
+			WHERE s.staging_path = ? OR s.staging_path LIKE ?
+			OR r.previous_tree_path = ? OR r.previous_tree_path LIKE ?
+			OR r.staged_tree_path = ? OR r.staged_tree_path LIKE ? LIMIT 1`).get(
+			workspace, workspace + '/%', workspace, workspace + '/%', workspace, workspace + '/%'
+		);
+	} catch {
+		// Older/test schemas may not have U2 tables yet.
+		return false;
+	}
+}
+
 /** Tmp workspaces under <root>/tmp/<operation-id> whose operation is no longer active. */
 function findAbandonedTmpDirs(root: string, db: Database): string[] {
 	const tmpRoot = join(root, 'tmp');
@@ -29,22 +45,10 @@ function findAbandonedTmpDirs(root: string, db: Database): string[] {
 		if (!entry.isDirectory() || !/^[0-9a-f-]{36}$/i.test(entry.name)) continue;
 		const workspace = join(tmpRoot, entry.name);
 		// Import sessions own their staging/recovery paths across restarts.
-		// Do not offer those directories to generic operation cleanup.
-		try {
-			const owned = db.query(`SELECT 1 FROM import_sessions s
-				LEFT JOIN import_recovery r ON r.session_id = s.id
-				WHERE s.staging_path = ? OR s.staging_path LIKE ?
-				OR r.previous_tree_path = ? OR r.previous_tree_path LIKE ?
-				OR r.staged_tree_path = ? OR r.staged_tree_path LIKE ? LIMIT 1`).get(
-				workspace, workspace + '/%', workspace, workspace + '/%', workspace, workspace + '/%'
-			);
-			if (owned) continue;
-		} catch {
-			// Older/test schemas may not have U2 tables yet.
-		}
+		if (isOwnedByImport(db, workspace)) continue;
 		const op = getOperation(db, entry.name);
 		if (!op || (op.status !== 'queued' && op.status !== 'running')) {
-			abandoned.push(join(tmpRoot, entry.name));
+			abandoned.push(workspace);
 		}
 	}
 	return abandoned;
@@ -75,7 +79,7 @@ export function removeAbandonedTmpDir(root: string, db: Database, directoryName:
 	const tmpRoot = join(root, 'tmp');
 	const path = assertInside(tmpRoot, join(tmpRoot, directoryName));
 	const operation = getOperation(db, directoryName);
-	if (!existsSync(path) || !lstatSync(path).isDirectory() || operation?.status === 'running' || operation?.status === 'queued') {
+	if (!existsSync(path) || !lstatSync(path).isDirectory() || operation?.status === 'running' || operation?.status === 'queued' || isOwnedByImport(db, path)) {
 		throw new Error('Temporary directory is not abandoned');
 	}
 	rmSync(path, { recursive: true, force: true });

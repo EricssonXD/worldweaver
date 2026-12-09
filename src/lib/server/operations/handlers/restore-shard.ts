@@ -105,7 +105,9 @@ async function executeRestore(
 	// Stage: extract into an isolated temp directory (never into live data/).
 	const opTmp = join(root, 'tmp', op.id);
 	const restoredDir = join(opTmp, 'restored-data');
-	const previousDir = join(opTmp, 'previous-data');
+	// The pre-restore world lives beside data/, never under tmp/: startup tmp
+	// cleanup deletes tmp/<op-id> once the operation is interrupted or finished.
+	const previousDir = join(shardRoot, `data.pre-restore-${op.id}`);
 	mkdirSync(restoredDir, { recursive: true, mode: 0o700 });
 
 	updateOperationStage(db, op.id, 'extract', 'Extracting backup');
@@ -128,7 +130,7 @@ async function executeRestore(
 		}
 	}
 
-	// Stage: atomic swap — data -> previous-data, restored-data -> data.
+	// Stage: atomic swap — data -> data.pre-restore-<op-id>, restored-data -> data.
 	updateOperationStage(db, op.id, 'swap', 'Replacing shard data');
 	if (existsSync(dataDir)) renameSync(dataDir, previousDir);
 	renameSync(restoredDir, dataDir);
