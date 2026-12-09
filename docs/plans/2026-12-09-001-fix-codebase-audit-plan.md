@@ -153,7 +153,7 @@ status: in-progress
 
 ## Phase 4 — Import Pipeline Reliability
 
-- [ ] **4.1 Fix browser archive upload on default plain-HTTP LAN installs** *(New #4)*
+- [x] **4.1 Fix browser archive upload on default plain-HTTP LAN installs** *(New #4)* — `3bb2159`
   - **Files:** `src/lib/client/import-upload.ts:32-46`, `src/hooks.server.ts:70`, `src/routes/imports/[id]/upload/+server.ts:10-20`
   - **Problem:** On non-localhost plain HTTP (default LAN setup), `crypto.subtle` is `undefined` in browsers and `Authorization: Bearer` is rejected with `400 Capability requests require HTTPS`, even though the browser already has an authenticated `session` cookie that `upload/+server.ts` accepts.
   - **Fix:**
@@ -161,25 +161,25 @@ status: in-progress
     - When `crypto.subtle` is unavailable on HTTP, compute SHA-256 with a tiny pure-JS fallback or omit `Upload-Checksum` (whole-archive digest is still verified on finalize).
   - **Test:** Integration test uploading and finalizing chunks via session cookie over non-localhost HTTP (no Bearer header), plus unit test for `uploadImportArchive()` when `crypto.subtle` is undefined.
 
-- [ ] **4.2 Align import review and extraction world paths for both `container` and `direct` layouts** *(Prev #6 + expansion)*
+- [x] **4.2 Align import review and extraction world paths for both `container` and `direct` layouts** *(Prev #6 + expansion)* — `d909ebd`
   - **Files:** `src/lib/server/adapters/import/preflight.ts:506-518,708-721`, `tests/unit/adapters/import-preflight.test.ts:201-212`
   - **Problem:** Review normalizes named worlds to `data/world/level.dat`, but `extractRootIntoData()` moves raw `source` children unchanged — putting `source: 'container'` worlds at `data/worlds/world/level.dat` and `mode: 'direct'` worlds at `data/level.dat` instead of `data/world/level.dat`. Existing test asserts the mismatched paths.
   - **Fix:** Drive extraction destination mapping from the **exact same normalization function** used during review (`normalizeImportEntries`), and fix the contradictory test expectation.
   - **Test:** End-to-end import apply tests for canonical `data/`, `worlds/world/` (`container`), and flat `level.dat` (`direct`) archives; assert `data/world/level.dat` (the runtime path) exists after apply in all cases.
 
-- [ ] **4.3 Fix import readiness probe targeting container loopback `127.0.0.1`** *(New #6)*
+- [x] **4.3 Fix import readiness probe targeting container loopback `127.0.0.1`** *(New #6)* — `6208583`
   - **Files:** `src/lib/server/adapters/runtime/readiness.ts:45`, `src/lib/server/operations/handlers/import-shard.ts:194`, `compose.yaml:69-169`
   - **Problem:** Under Docker bridge networking, `probePublishedPort` connects to `127.0.0.1:<hostPort>` inside the `worldweaver` container, never reaching the shard container and always timing out into `applied_unverified`.
   - **Fix:** Inspect the shard container's bridge IP (`NetworkSettings.Networks.*.IPAddress`) and probe `<containerIp>:<containerPort>` (falling back to `127.0.0.1:<hostPort>` only when running directly on the host outside a container).
   - **Test:** Unit test verifying container IP + `containerPort` is probed when `docker inspect` provides an IP, and host fallback when running natively.
 
-- [ ] **4.4 Unwedge import sessions stuck in `creating_target`** *(New #7)*
+- [x] **4.4 Unwedge import sessions stuck in `creating_target`** *(New #7)* — `9383bf7`
   - **Files:** `src/lib/server/adapters/persistence/import-store.ts:102-112,355-373,444-451`, `src/routes/imports/[id]/+page.svelte:106,307,382`
   - **Problem:** `creating_target` is excluded from startup recovery and cancellation; a crash there wedges the session and its disk reservation until 24h expiry.
   - **Fix:** Include `creating_target` in `classifyImportSessionsOnStartup()` (transitioning interrupted ones back to `review_required` or `failed` + releasing reservation if cancelled) and allow cancellation in both store and UI.
   - **Test:** Persistence test seeding a session in `creating_target`, running startup classification, and verifying recovery/cancellation releases its `import_reservations` row.
 
-- [ ] **4.5 Stop non-ZIP import preflight from demanding 50+ GiB free disk for moderate archives** *(New #8)*
+- [x] **4.5 Stop non-ZIP import preflight from demanding 50+ GiB free disk for moderate archives** *(New #8)* — `053eb11`
   - **Files:** `src/lib/server/use-cases/imports/transfer.ts:29-31`, `src/lib/server/adapters/import/preflight.ts:7-16,624-631`
   - **Problem:** Upfront reservation and preflight compute `archiveSize + min(50 GiB, archiveSize * 200) + margin`, requiring ~50.3 GiB free space for any `.tar.zst` or `.tar` ≥ 256 MiB.
   - **Fix:**
@@ -188,7 +188,7 @@ status: in-progress
     - Size `reservationBytes()` realistically (e.g. declared/bounded estimate, tightened once verified).
   - **Test:** Unit test verifying a 300 MiB `.tar.zst` (or simulated statfs with 10 GiB free) passes reservation and preflight while genuine zip/zstd bombs exceeding `maxExpandedBytes` or `maxCompressionRatio` still fail.
 
-- [ ] **4.6 Complete chunked upload recovery & allow finalization of fully received interrupted uploads** *(Prev #8)*
+- [x] **4.6 Complete chunked upload recovery & allow finalization of fully received interrupted uploads** *(Prev #8)* — `3c68d8b`
   - **Files:** `src/lib/client/import-upload.ts:25-55`, `src/lib/server/adapters/persistence/import-store.ts:137-147,444`, `src/lib/server/use-cases/imports/transfer.ts:147-205`
   - **Problem:** Browser retry always creates a brand-new session (conflicting with the previous reservation) instead of resuming from the acknowledged offset. Separately, a server restart after the last chunk marks the session `transfer_interrupted`, which `finalizeImportSession()` rejects even when `receivedOffset === expectedSize`.
   - **Fix:**
