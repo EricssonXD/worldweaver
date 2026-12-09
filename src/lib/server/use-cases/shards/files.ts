@@ -1,5 +1,6 @@
 import {
 	closeSync,
+	constants,
 	copyFileSync,
 	existsSync,
 	linkSync,
@@ -38,6 +39,9 @@ export interface DataFilePreview {
 }
 
 const MAX_EDIT_BYTES = 5 * 1024 * 1024;
+
+/** Create-only, never through a symlink at the final component. */
+const NEW_FILE_FLAGS = constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW;
 
 /** Preview cap — enough for server.properties, configs, and log tails. */
 const PREVIEW_MAX_BYTES = 512 * 1024;
@@ -298,7 +302,7 @@ export function copyShardDataEntry(dataDir: string, sourcePath: string, destinat
 			copyShardDataEntry(dataDir, join(sourcePath, entry.name), join(destinationPath, entry.name));
 		}
 	} else {
-		copyFileSync(source, destination);
+		copyFileSync(source, destination, constants.COPYFILE_EXCL);
 	}
 }
 
@@ -322,7 +326,7 @@ export function uploadShardDataFile(dataDir: string, relPath: string, content: U
 	const target = resolveDataPath(dataDir, relPath);
 	if (existsSync(target)) throw new WorldweaverError('FILE_ALREADY_EXISTS', `An entry named "${relPath}" already exists`);
 	mkdirSync(dirname(target), { recursive: true });
-	writeFileSync(target, content);
+	writeFileSync(target, content, { flag: 'wx' }); // O_EXCL: never opens through a symlink
 }
 
 /**
@@ -340,7 +344,7 @@ export async function saveShardDataStream(
 	if (existsSync(target)) throw new WorldweaverError('FILE_ALREADY_EXISTS', `An entry named "${relPath}" already exists`);
 	mkdirSync(dirname(target), { recursive: true });
 	const temp = join(dirname(target), `.${basename(target)}.${randomUUID()}.part`);
-	let fd: number | null = openSync(temp, 'wx');
+	let fd: number | null = openSync(temp, NEW_FILE_FLAGS);
 	try {
 		let total = 0;
 		for await (const chunk of chunks) {

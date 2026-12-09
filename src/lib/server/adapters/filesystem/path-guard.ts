@@ -23,18 +23,17 @@ export function assertNoSymlinkComponents(filePath: string): void {
 
 	for (const part of parts) {
 		accumulated += '/' + part;
-		if (existsSync(accumulated)) {
-			try {
-				const stat = lstatSync(accumulated);
-				if (stat.isSymbolicLink()) {
-					throw new WorldweaverError(
-						'PATH_SYMLINK_ESCAPE',
-						`Path component "${accumulated}" is a symbolic link`
-					);
-				}
-			} catch (e) {
-				if (e instanceof WorldweaverError) throw e;
-			}
+		// lstat, not existsSync: existsSync follows links and reports dangling symlinks as missing.
+		let isLink: boolean;
+		try {
+			isLink = lstatSync(accumulated).isSymbolicLink();
+		} catch (e) {
+			const code = (e as NodeJS.ErrnoException).code;
+			if (code === 'ENOENT' || code === 'ENOTDIR') return; // nothing deeper exists either
+			throw e;
+		}
+		if (isLink) {
+			throw new WorldweaverError('PATH_SYMLINK_ESCAPE', `Path component "${accumulated}" is a symbolic link`);
 		}
 	}
 }

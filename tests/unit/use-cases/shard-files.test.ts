@@ -18,6 +18,7 @@ import {
 	writeShardDataFile
 } from '../../../src/lib/server/use-cases/shards/files';
 import { WorldweaverError } from '../../../src/lib/server/core/errors';
+import { assertNoSymlinkComponents } from '../../../src/lib/server/adapters/filesystem/path-guard';
 
 let dataDir: string;
 
@@ -143,6 +144,38 @@ describe('searchShardDataDir', () => {
 		const limited = searchShardDataDir(dataDir, 'a', { maxResults: 3 });
 		expect(limited.length).toBeLessThanOrEqual(3);
 		expect(() => searchShardDataDir(dataDir, 'a', { maxDepth: 0 })).not.toThrow();
+	});
+});
+
+describe('dangling symlinks inside /data', () => {
+	let root: string;
+	let data: string;
+	let outside: string;
+
+	beforeAll(() => {
+		root = mkdtempSync(join(tmpdir(), 'worldweaver-test-dangling-'));
+		data = join(root, 'data');
+		outside = join(root, 'outside');
+		mkdirSync(data);
+		writeFileSync(join(data, 'source.txt'), 'source');
+		// Both point outside /data at paths that do not exist yet.
+		symlinkSync(join(outside, 'file.txt'), join(data, 'dangling-file'));
+		symlinkSync(join(outside, 'dir'), join(data, 'dangling-dir'));
+	});
+
+	afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+	it('is rejected by every write path and creates nothing outside /data', () => {
+		for (const path of [join(data, 'dangling-file'), join(data, 'dangling-dir', 'x')]) {
+			expect(() => assertNoSymlinkComponents(path)).toThrow(WorldweaverError);
+		}
+		for (const target of ['dangling-file', 'dangling-dir/x.txt']) {
+			expect(() => uploadShardDataFile(data, target, new Uint8Array([1]))).toThrow(WorldweaverError);
+			expect(() => copyShardDataEntry(data, 'source.txt', target)).toThrow(WorldweaverError);
+			expect(() => createShardDataEntry(data, target)).toThrow(WorldweaverError);
+			expect(() => createShardDataEntry(data, target, true)).toThrow(WorldweaverError);
+		}
+		expect(existsSync(outside)).toBe(false);
 	});
 });
 
