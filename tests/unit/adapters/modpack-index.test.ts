@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ModpackIndexCatalog } from '../../../src/lib/server/adapters/catalogs/modpack-index';
 
+const originalFetch = globalThis.fetch;
+
 function jsonResponse(body: unknown, status = 200): Response {
 	return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 }
@@ -10,8 +12,7 @@ function mockFetch(handler: typeof fetch): void {
 }
 
 afterEach(() => {
-	// @ts-expect-error restoring global fetch
-	delete globalThis.fetch;
+	globalThis.fetch = originalFetch;
 });
 
 describe('ModpackIndexCatalog', () => {

@@ -2,6 +2,7 @@ import {
 	closeSync,
 	copyFileSync,
 	existsSync,
+	linkSync,
 	writeFileSync,
 	mkdirSync,
 	openSync,
@@ -11,7 +12,8 @@ import {
 	rmSync,
 	statSync
 } from 'node:fs';
-import { dirname, isAbsolute, join, relative } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { WorldweaverError } from '$lib/server/core/errors';
 import { assertInside, assertNoSymlinkComponents } from '$lib/server/adapters/filesystem/path-guard';
 import { writeTextAtomic } from '$lib/server/adapters/filesystem/atomic';
@@ -321,6 +323,43 @@ export function uploadShardDataFile(dataDir: string, relPath: string, content: U
 	if (existsSync(target)) throw new WorldweaverError('FILE_ALREADY_EXISTS', `An entry named "${relPath}" already exists`);
 	mkdirSync(dirname(target), { recursive: true });
 	writeFileSync(target, content);
+}
+
+/**
+ * Stream chunks into a new file under a byte cap. Writes to a sibling temp file and
+ * hard-links it into place so a partial or oversized download never appears at relPath
+ * and an entry created meanwhile is never clobbered.
+ */
+export async function saveShardDataStream(
+	dataDir: string,
+	relPath: string,
+	chunks: AsyncIterable<Uint8Array> | Iterable<Uint8Array>,
+	maxBytes: number
+): Promise<void> {
+	const target = resolveDataPath(dataDir, relPath);
+	if (existsSync(target)) throw new WorldweaverError('FILE_ALREADY_EXISTS', `An entry named "${relPath}" already exists`);
+	mkdirSync(dirname(target), { recursive: true });
+	const temp = join(dirname(target), `.${basename(target)}.${randomUUID()}.part`);
+	let fd: number | null = openSync(temp, 'wx');
+	try {
+		let total = 0;
+		for await (const chunk of chunks) {
+			total += chunk.byteLength;
+			if (total > maxBytes) throw new WorldweaverError('VALIDATION_FAILED', `File exceeds the ${maxBytes}-byte download limit`);
+			writeFileSync(fd, chunk);
+		}
+		closeSync(fd);
+		fd = null;
+		try {
+			linkSync(temp, target);
+		} catch (err) {
+			if ((err as NodeJS.ErrnoException).code === 'EEXIST') throw new WorldweaverError('FILE_ALREADY_EXISTS', `An entry named "${relPath}" already exists`);
+			throw err;
+		}
+	} finally {
+		if (fd !== null) closeSync(fd);
+		rmSync(temp, { force: true });
+	}
 }
 
 export function writeShardDataFile(dataDir: string, relPath: string, content: string): void {

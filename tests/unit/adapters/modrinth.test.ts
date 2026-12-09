@@ -2,6 +2,8 @@ import { describe, it, expect, afterEach } from 'bun:test';
 import { ModrinthCatalog } from '../../../src/lib/server/adapters/catalogs/modrinth';
 import { WorldweaverError } from '../../../src/lib/server/core/errors';
 
+const originalFetch = globalThis.fetch;
+
 const catalog = new ModrinthCatalog();
 
 const SEARCH_FIXTURE = {
@@ -47,8 +49,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 afterEach(() => {
-	// @ts-expect-error restoring global fetch
-	delete globalThis.fetch;
+	globalThis.fetch = originalFetch;
 });
 
 describe('ModrinthCatalog.search', () => {

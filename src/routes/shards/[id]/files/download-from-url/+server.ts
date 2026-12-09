@@ -4,9 +4,13 @@ import { scanManifests } from '$lib/server/adapters/filesystem/manifest-repo';
 import { dataDirPath } from '$lib/server/core/shard';
 import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
 import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
-import { uploadShardDataFile } from '$lib/server/use-cases/shards/files';
+import { saveShardDataStream } from '$lib/server/use-cases/shards/files';
+import { fetchPublicUrl } from '$lib/server/adapters/network/public-http';
 import { WorldweaverError } from '$lib/server/core/errors';
 import { getAppServices } from '$lib/server/composition';
+
+const MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;
+const DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000;
 
 export async function POST({ params, request }) {
 	const root = resolveRoot();
@@ -32,13 +36,19 @@ export async function POST({ params, request }) {
 	}
 
 	try {
-		const response = await fetch(url);
-		if (!response.ok) return json({ message: `Download failed: ${response.status}` }, { status: 400 });
-		uploadShardDataFile(dataDirPath(entry.shardRoot), body.path, new Uint8Array(await response.arrayBuffer()));
+		// One deadline covers the response headers and the whole body stream.
+		const response = await fetchPublicUrl(url, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
+		if (!response.ok || !response.body) {
+			await response.body?.cancel();
+			return json({ message: `Download failed: ${response.status}` }, { status: 400 });
+		}
+		await saveShardDataStream(dataDirPath(entry.shardRoot), body.path, response.body, MAX_DOWNLOAD_BYTES);
 		writeAuditEvent(getDatabaseSync(root), 'shard.file.download_from_url', entry.manifest.slug, { shardId: entry.manifest.id, path: body.path, url: url.toString() });
 		return json({ success: true, path: body.path });
 	} catch (err) {
 		if (err instanceof WorldweaverError) return json({ message: err.message }, { status: 400 });
+		if (err instanceof Error && err.name === 'TimeoutError') return json({ message: 'Download timed out' }, { status: 400 });
+		if (err instanceof TypeError) return json({ message: `Download failed: ${err.message}` }, { status: 400 });
 		throw err;
 	}
 }

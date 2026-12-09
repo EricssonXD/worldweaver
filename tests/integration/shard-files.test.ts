@@ -428,6 +428,20 @@ describe('shard file browser (read-only)', () => {
 		expect(readFileSync(join(dataDir, 'big.log')).equals(original)).toBe(true);
 	});
 
+	it('refuses URL downloads from loopback and private addresses without writing', async () => {
+		const dataDir = join(TEST_ROOT, 'servers', 'minecraft', 'files-test', 'data');
+		for (const url of [`${baseUrl}/health`, 'http://localhost:1/', 'http://10.0.0.1/x.jar', 'http://169.254.169.254/latest/meta-data', 'http://[::1]/']) {
+			const res = await fetch(`${baseUrl}/shards/${shardId}/files/download-from-url`, {
+				method: 'POST',
+				headers: { Cookie: `session=${session}`, Origin: baseUrl, 'Content-Type': 'application/json' },
+				body: JSON.stringify({ url, path: 'fetched.bin' })
+			});
+			expect(res.status).toBe(400);
+			expect((await res.json()).message).toContain('private or local');
+			expect(existsSync(join(dataDir, 'fetched.bin'))).toBe(false);
+		}
+	});
+
 	it('rejects rename attempts that escape the data dir', async () => {
 		for (const bad of ['../shard.json', '/etc/passwd', 'escape/passwd']) {
 			const res = await fetch(`${baseUrl}/shards/${shardId}/files?/rename`, {

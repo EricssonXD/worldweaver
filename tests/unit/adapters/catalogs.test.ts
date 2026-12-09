@@ -6,6 +6,8 @@ import { writeCurseforgeApiKey } from '../../../src/lib/server/adapters/filesyst
 import { FtbCatalog } from '../../../src/lib/server/adapters/catalogs/ftb';
 import { applyTestMigrations } from '../../helpers/migrate';
 
+const originalFetch = globalThis.fetch;
+
 const testRoot = `/tmp/worldweaver-test-catalogs-${process.pid}`;
 const oldRoot = process.env.WORLDWEAVER_ROOT;
 
@@ -32,8 +34,7 @@ afterEach(() => {
 	writeCurseforgeApiKey(testRoot, null);
 	if (oldKey === undefined) delete process.env.CF_API_KEY;
 	else process.env.CF_API_KEY = oldKey;
-	// @ts-expect-error restoring global fetch
-	delete globalThis.fetch;
+	globalThis.fetch = originalFetch;
 });
 
 describe('CurseForgeCatalog', () => {
