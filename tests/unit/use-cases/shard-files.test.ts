@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'bun:test';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, rmSync, existsSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
@@ -174,8 +174,13 @@ describe('dangling symlinks inside /data', () => {
 			expect(() => copyShardDataEntry(data, 'source.txt', target)).toThrow(WorldweaverError);
 			expect(() => createShardDataEntry(data, target)).toThrow(WorldweaverError);
 			expect(() => createShardDataEntry(data, target, true)).toThrow(WorldweaverError);
+			expect(() => moveShardDataEntry(data, 'source.txt', target)).toThrow(WorldweaverError);
 		}
+		expect(() => renameShardDataEntry(data, '', 'source.txt', 'dangling-file')).toThrow(WorldweaverError);
 		expect(existsSync(outside)).toBe(false);
+		// Nothing replaced the links or moved the source.
+		expect(lstatSync(join(data, 'dangling-file')).isSymbolicLink()).toBe(true);
+		expect(readFileSync(join(data, 'source.txt'), 'utf8')).toBe('source');
 	});
 });
 

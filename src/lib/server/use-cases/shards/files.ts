@@ -11,7 +11,8 @@ import {
 	readdirSync,
 	renameSync,
 	rmSync,
-	statSync
+	statSync,
+	lstatSync
 } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -45,6 +46,17 @@ const NEW_FILE_FLAGS = constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY
 
 /** Preview cap — enough for server.properties, configs, and log tails. */
 const PREVIEW_MAX_BYTES = 512 * 1024;
+
+/** True if anything (even a dangling symlink, which existsSync reports as missing) is at `path`. */
+function entryExists(path: string): boolean {
+	try {
+		lstatSync(path);
+		return true;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+		throw error;
+	}
+}
 
 /** Reject absolute and NUL-containing paths outright. */
 function normalizePath(relPath: string): string {
@@ -95,7 +107,7 @@ function prepareTransfer(dataDir: string, sourcePath: string, destinationPath: s
 	const source = resolveDataPath(dataDir, sourcePath);
 	const destination = resolveDataPath(dataDir, destinationPath);
 	if (!existsSync(source)) throw new WorldweaverError('FILE_NOT_FOUND', `File not found: ${sourcePath}`);
-	if (existsSync(destination)) throw new WorldweaverError('FILE_ALREADY_EXISTS', `An entry named "${destinationPath}" already exists`);
+	if (entryExists(destination)) throw new WorldweaverError('FILE_ALREADY_EXISTS', `An entry named "${destinationPath}" already exists`);
 	if (statSync(source).isDirectory()) {
 		const destinationRelative = relative(source, destination);
 		if (destinationRelative && !destinationRelative.startsWith('..') && !isAbsolute(destinationRelative)) {
@@ -252,7 +264,7 @@ export function renameShardDataEntry(dataDir: string, dirRelPath: string, name: 
 	}
 
 	const to = resolveDataPath(dataDir, dirRelPath ? `${dirRelPath}/${newName}` : newName);
-	if (existsSync(to)) {
+	if (entryExists(to)) {
 		throw new WorldweaverError('FILE_ALREADY_EXISTS', `An entry named "${newName}" already exists`);
 	}
 
@@ -265,7 +277,7 @@ export function renameShardDataEntry(dataDir: string, dirRelPath: string, name: 
  */
 export function createShardDataEntry(dataDir: string, relPath: string, directory = false): void {
 	const target = resolveDataPath(dataDir, relPath);
-	if (existsSync(target)) {
+	if (entryExists(target)) {
 		throw new WorldweaverError('FILE_ALREADY_EXISTS', `An entry named "${relPath}" already exists`);
 	}
 	mkdirSync(dirname(target), { recursive: true });
@@ -334,7 +346,7 @@ export async function saveShardDataStream(
 	maxBytes: number
 ): Promise<void> {
 	const target = resolveDataPath(dataDir, relPath);
-	if (existsSync(target)) throw new WorldweaverError('FILE_ALREADY_EXISTS', `An entry named "${relPath}" already exists`);
+	if (entryExists(target)) throw new WorldweaverError('FILE_ALREADY_EXISTS', `An entry named "${relPath}" already exists`);
 	mkdirSync(dirname(target), { recursive: true });
 	const temp = join(dirname(target), `.${basename(target)}.${randomUUID()}.part`);
 	let fd: number | null = openSync(temp, NEW_FILE_FLAGS);
