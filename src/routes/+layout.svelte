@@ -1,6 +1,6 @@
 <script lang="ts">
 	import './layout.css';
-	import favicon from '$lib/assets/favicon.svg';
+	import favicon from '../favicon.svg';
 	import { ModeWatcher, mode, toggleMode } from 'mode-watcher';
 	import { Moon, Sun } from '@lucide/svelte';
 	import { Button } from '$lib/components/ui/button';
