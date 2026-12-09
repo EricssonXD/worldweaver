@@ -3,7 +3,7 @@ import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
 import { resolveRoot } from '$lib/server/adapters/filesystem/root';
 import { scanManifests, readManifest, writeManifest } from '$lib/server/adapters/filesystem/manifest-repo';
 import { writeTextAtomic } from '$lib/server/adapters/filesystem/atomic';
-import { renderCompose } from '$lib/server/adapters/compose/render';
+import { formatEnvFile, renderCompose } from '$lib/server/adapters/compose/render';
 import { DockerCliRuntime, makePullArgs } from '$lib/server/adapters/runtime/docker-cli';
 import { runProcess, spawnProcess } from '$lib/server/adapters/runtime/process-runner';
 import { getAppServices } from '$lib/server/composition';
@@ -887,9 +887,7 @@ function needsComposeRegeneration(composeFile: string, expectedImage?: string, e
 }
 
 function writeComposeEnvironment(shardRoot: string, spec: ReturnType<ServerDriver['createDeployment']>, autoRestart: boolean): void {
-	const envLines = Object.entries(spec.environment).map(([k, v]) => `${k}=${v}`);
-	envLines.push(`WORLDWEAVER_RESTART_POLICY=${autoRestart ? 'unless-stopped' : 'no'}`);
-	writeTextAtomic(join(shardRoot, '.env'), envLines.join('\n') + '\n', 0o600);
+	writeTextAtomic(join(shardRoot, '.env'), formatEnvFile({ ...spec.environment, WORLDWEAVER_RESTART_POLICY: autoRestart ? 'unless-stopped' : 'no' }), 0o600);
 }
 
 function generateCompose(shardRoot: string, manifest: ShardManifestV1, driver: ServerDriver): void {

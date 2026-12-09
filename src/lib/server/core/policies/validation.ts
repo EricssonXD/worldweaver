@@ -62,6 +62,11 @@ function issue(field: string, message: string): ValidationIssue {
 	return { field, message };
 }
 
+/** Versions, catalog IDs and slugs that end up as container env values: no whitespace or line breaks. */
+export function isSafeEnvToken(value: unknown): value is string {
+	return typeof value === 'string' && /^[A-Za-z0-9._+-]{1,128}$/.test(value);
+}
+
 export function validateSlug(slug: unknown): ValidationResult<string> {
 	if (typeof slug !== 'string') {
 		return { success: false, issues: [issue('slug', 'Slug must be a string')] };

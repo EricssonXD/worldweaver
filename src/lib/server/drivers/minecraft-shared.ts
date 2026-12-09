@@ -20,7 +20,8 @@ import {
 	defaultMemoryMb,
 	defaultInitMemoryMb,
 	validateJavaVersion,
-	minecraftImage
+	minecraftImage,
+	isSafeEnvToken
 } from '$lib/server/core/policies/validation';
 
 // ── Shared create input for Minecraft variants ─────────────────────────
@@ -73,8 +74,8 @@ function parseMinecraftCreateInput(raw: unknown, driver: DriverId): MinecraftCre
 		throw new WorldweaverError('VALIDATION_FAILED', nameResult.issues.map(i => i.message).join('; '));
 	}
 
-	if (typeof data.minecraftVersion !== 'string' || data.minecraftVersion.length === 0) {
-		throw new WorldweaverError('VALIDATION_FAILED', 'Minecraft version is required');
+	if (!isSafeEnvToken(data.minecraftVersion)) {
+		throw new WorldweaverError('VALIDATION_FAILED', 'A valid Minecraft version is required');
 	}
 	if (data.loaderVersion !== undefined && (typeof data.loaderVersion !== 'string' || !/^[A-Za-z0-9._+-]{1,64}$/.test(data.loaderVersion))) {
 		throw new WorldweaverError('VALIDATION_FAILED', 'Loader version is invalid');

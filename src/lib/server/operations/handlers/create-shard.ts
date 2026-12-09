@@ -8,7 +8,7 @@ import { WorldweaverError } from '$lib/server/core/errors';
 
 import { readManifest, writeManifest } from '$lib/server/adapters/filesystem/manifest-repo';
 import { writeTextAtomic, moveAtomic } from '$lib/server/adapters/filesystem/atomic';
-import { renderCompose } from '$lib/server/adapters/compose/render';
+import { formatEnvFile, renderCompose } from '$lib/server/adapters/compose/render';
 import { validateDeploymentSpec } from '$lib/server/adapters/compose/policy';
 import { selectFreePort } from '$lib/server/adapters/runtime/port-selection';
 import { updateOperationStage, completeOperation } from '$lib/server/adapters/persistence/operation-store';
@@ -159,11 +159,10 @@ async function executeCreate(
 	writeTextAtomic(join(shardRoot, 'compose.yaml'), composeYaml);
 
 	// Write .env
-	const envLines = Object.entries(spec.environment).map(
-		([key, value]) => `${key}=${value}`
-	);
-	envLines.push(`WORLDWEAVER_RESTART_POLICY=${updatedManifest.runtime.autoRestart === true ? 'unless-stopped' : 'no'}`);
-	writeTextAtomic(join(shardRoot, '.env'), envLines.join('\n') + '\n', 0o600);
+	writeTextAtomic(join(shardRoot, '.env'), formatEnvFile({
+		...spec.environment,
+		WORLDWEAVER_RESTART_POLICY: updatedManifest.runtime.autoRestart === true ? 'unless-stopped' : 'no'
+	}), 0o600);
 
 	// Stage: validate compose
 	updateOperationStage(db, op.id, 'validate-compose', 'Validating docker-compose configuration');

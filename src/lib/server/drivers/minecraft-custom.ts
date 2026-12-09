@@ -36,7 +36,7 @@ const GAME_PORT = 25565;
 
 function customServerPath(value: unknown): string {
 	const path = typeof value === 'string' && value.startsWith('data/') ? value.slice('data/'.length) : value;
-	if (typeof path !== 'string' || !path || path.length > 256 || path.includes('\0') || path.includes('\\') || path.startsWith('/') || path.includes('/') || path === '.' || path === '..' || !path.toLowerCase().endsWith('.jar')) {
+	if (typeof path !== 'string' || !path || path.length > 256 || /[\r\n\0]/.test(path) || path.includes('\\') || path.startsWith('/') || path.includes('/') || path === '.' || path === '..' || !path.toLowerCase().endsWith('.jar')) {
 		throw new WorldweaverError('VALIDATION_FAILED', 'A safe root-level custom JAR path is required');
 	}
 	return path;

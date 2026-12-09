@@ -1,5 +1,5 @@
 import type { ServerDriver, CreateShardContext, BackupPreparationResult } from '$lib/server/contracts/server-driver';
-import { defaultInitMemoryMb, validateInitMemoryMb, validateSlug, validateDisplayName, validateMemoryMb, validateCpuLimit, validatePort, defaultMemoryMb, validateJavaVersion, minecraftImage } from '$lib/server/core/policies/validation';
+import { defaultInitMemoryMb, validateInitMemoryMb, validateSlug, validateDisplayName, validateMemoryMb, validateCpuLimit, validatePort, defaultMemoryMb, validateJavaVersion, minecraftImage, isSafeEnvToken } from '$lib/server/core/policies/validation';
 import type { ContainerRuntime } from '$lib/server/contracts/container-runtime';
 import type { ShardManifestV1 } from '$lib/server/core/shard';
 import type { JavaVersion } from '$lib/shared/constants';
@@ -33,7 +33,15 @@ function required(data: Record<string, unknown>, name: string): string {
 	if (typeof data[name] !== 'string' || data[name].trim() === '') {
 		throw new WorldweaverError('VALIDATION_FAILED', `${name} is required`);
 	}
-	return data[name] as string;
+	return optional(data, name) as string;
+}
+
+/** Optional catalog field: absent/empty, or a safe env token. */
+function optional(data: Record<string, unknown>, name: string): string | undefined {
+	const value = data[name];
+	if (typeof value !== 'string' || value === '') return undefined;
+	if (!isSafeEnvToken(value)) throw new WorldweaverError('VALIDATION_FAILED', `${name} is invalid`);
+	return value;
 }
 
 function parseInput(raw: unknown, platform: Platform): ModPlatformCreateInput {
@@ -52,10 +60,10 @@ function parseInput(raw: unknown, platform: Platform): ModPlatformCreateInput {
 	if (platform === 'curseforge') required(data, 'curseforgeSlug');
 	else required(data, 'ftbModpackId');
 	return {
-		displayName: name.value!, slug: slug.value!, minecraftVersion: typeof data.minecraftVersion === 'string' ? data.minecraftVersion : 'LATEST',
+		displayName: name.value!, slug: slug.value!, minecraftVersion: optional(data, 'minecraftVersion') ?? 'LATEST',
 		javaVersion: javaResult.value!,
 		memoryMb: memory.value!, initMemoryMb: initMemory.value!, cpuLimit: cpu.value!, port: Number(port), onlineMode: data.onlineMode !== false, whitelistEnabled: data.whitelistEnabled === true,
-		...(platform === 'curseforge' ? { curseforgeSlug: data.curseforgeSlug as string, curseforgeFileId: typeof data.curseforgeFileId === 'string' ? data.curseforgeFileId : undefined } : { ftbModpackId: data.ftbModpackId as string, ftbVersionId: typeof data.ftbVersionId === 'string' ? data.ftbVersionId : undefined })
+		...(platform === 'curseforge' ? { curseforgeSlug: data.curseforgeSlug as string, curseforgeFileId: optional(data, 'curseforgeFileId') } : { ftbModpackId: data.ftbModpackId as string, ftbVersionId: optional(data, 'ftbVersionId') })
 	};
 }
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect } from 'bun:test';
-import { renderCompose } from '../../../src/lib/server/adapters/compose/render';
+import { formatEnvFile, renderCompose } from '../../../src/lib/server/adapters/compose/render';
 import { validateDeploymentSpec } from '../../../src/lib/server/adapters/compose/policy';
 import type { ShardDeploymentSpec } from '../../../src/lib/server/core/deployment';
 import type { ShardManifestV1 } from '../../../src/lib/server/core/shard';
@@ -183,5 +183,22 @@ describe('renderCompose', () => {
 		});
 
 		expect(yaml).toContain('- /srv/worldweaver/shards/minecraft/my-world/data:/data');
+	});
+});
+
+describe('formatEnvFile', () => {
+	it('renders one KEY=value line per entry', () => {
+		expect(formatEnvFile({ EULA: 'TRUE', CF_SLUG: 'atm8' })).toBe('EULA=TRUE\nCF_SLUG=atm8\n');
+	});
+
+	it('rejects values that would inject extra variables and invalid keys', () => {
+		for (const entries of [{ VERSION: '1.21\nJVM_OPTS=-Dx' }, { VERSION: '1.21\rX=1' }, { VERSION: 'a\0b' }, { 'BAD KEY': 'x' }, { 'A\nB': 'x' }, { lower: 'x' }]) {
+			try {
+				formatEnvFile(entries);
+				throw new Error('expected rejection');
+			} catch (err) {
+				expect((err as WorldweaverError).code).toBe('VALIDATION_FAILED');
+			}
+		}
 	});
 });

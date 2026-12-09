@@ -6,7 +6,7 @@ import type { MutationLockStore } from '$lib/server/contracts/mutation-lock';
 import type { Catalog } from '$lib/server/contracts/catalog';
 import { readManifest, writeManifest } from '$lib/server/adapters/filesystem/manifest-repo';
 import { writeTextAtomic } from '$lib/server/adapters/filesystem/atomic';
-import { renderCompose } from '$lib/server/adapters/compose/render';
+import { formatEnvFile, renderCompose } from '$lib/server/adapters/compose/render';
 import { validateDeploymentSpec } from '$lib/server/adapters/compose/policy';
 import { createBackupArchive } from '$lib/server/adapters/backup/archive';
 import { updateOperationStage, completeOperation } from '$lib/server/adapters/persistence/operation-store';
@@ -167,6 +167,11 @@ async function executeUpdate(
 		dataPath: join(shardRoot, 'data'),
 		envFilePath: join(shardRoot, '.env')
 	});
+	// Format before anything is published so a rejected value leaves the live shard untouched.
+	const envFile = formatEnvFile({
+		...spec.environment,
+		WORLDWEAVER_RESTART_POLICY: candidateManifest.runtime.autoRestart === true ? 'unless-stopped' : 'no'
+	});
 
 	const opTmp = join(root, 'tmp', op.id);
 	const candidateComposePath = join(opTmp, 'compose.yaml');
@@ -179,9 +184,7 @@ async function executeUpdate(
 	// Stage: atomically publish configuration.
 	updateOperationStage(db, op.id, 'publish', 'Publishing new configuration');
 	writeManifest(shardRoot, candidateManifest);
-	const envLines = Object.entries(spec.environment).map(([k, v]) => `${k}=${v}`);
-	envLines.push(`WORLDWEAVER_RESTART_POLICY=${candidateManifest.runtime.autoRestart === true ? 'unless-stopped' : 'no'}`);
-	writeTextAtomic(join(shardRoot, '.env'), envLines.join('\n') + '\n', 0o600);
+	writeTextAtomic(join(shardRoot, '.env'), envFile, 0o600);
 	writeTextAtomic(composeFile, candidateCompose);
 
 	// Stage: start and verify readiness.

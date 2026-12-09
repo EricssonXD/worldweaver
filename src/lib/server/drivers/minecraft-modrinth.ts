@@ -16,7 +16,8 @@ import {
 	defaultInitMemoryMb,
 	validateInitMemoryMb,
 	validateJavaVersion,
-	minecraftImage
+	minecraftImage,
+	isSafeEnvToken
 } from '$lib/server/core/policies/validation';
 
 // ── Types ──────────────────────────────────────────────────────────────
@@ -57,14 +58,14 @@ function parseModrinthInput(raw: unknown): ModrinthCreateInput {
 		throw new WorldweaverError('VALIDATION_FAILED', nameResult.issues.map(i => i.message).join('; '));
 	}
 
-	if (typeof data.modpackProjectId !== 'string' || data.modpackProjectId.length === 0) {
-		throw new WorldweaverError('VALIDATION_FAILED', 'Modpack project ID is required');
+	if (!isSafeEnvToken(data.modpackProjectId)) {
+		throw new WorldweaverError('VALIDATION_FAILED', 'A valid modpack project ID is required');
 	}
-	if (typeof data.modpackVersionId !== 'string' || data.modpackVersionId.length === 0) {
-		throw new WorldweaverError('VALIDATION_FAILED', 'Modpack version ID is required');
+	if (!isSafeEnvToken(data.modpackVersionId)) {
+		throw new WorldweaverError('VALIDATION_FAILED', 'A valid modpack version ID is required');
 	}
-	if (typeof data.minecraftVersion !== 'string' || data.minecraftVersion.length === 0) {
-		throw new WorldweaverError('VALIDATION_FAILED', 'Minecraft version is required');
+	if (!isSafeEnvToken(data.minecraftVersion)) {
+		throw new WorldweaverError('VALIDATION_FAILED', 'A valid Minecraft version is required');
 	}
 
 	const javaResult = validateJavaVersion(data.javaVersion ?? 'auto');

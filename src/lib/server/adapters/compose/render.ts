@@ -3,6 +3,16 @@ import type { ShardManifestV1 } from '$lib/server/core/shard';
 import type { ShardDeploymentSpec } from '$lib/server/core/deployment';
 import { isPtyTerminalEnabled } from '$lib/server/terminal/config';
 import { CURSEFORGE_API_KEY_CONTAINER_PATH } from '$lib/server/adapters/filesystem/curseforge-secret';
+import { WorldweaverError } from '$lib/server/core/errors';
+
+/** Render a Compose env_file; a newline in any value would inject extra container variables. */
+export function formatEnvFile(entries: Record<string, string>): string {
+	return Object.entries(entries).map(([key, value]) => {
+		if (!/^[A-Z0-9_]+$/.test(key)) throw new WorldweaverError('VALIDATION_FAILED', `Invalid environment variable name: ${JSON.stringify(key)}`);
+		if (/[\r\n\0]/.test(value)) throw new WorldweaverError('VALIDATION_FAILED', `Environment value for ${key} contains a line break or NUL`);
+		return `${key}=${value}\n`;
+	}).join('');
+}
 
 export interface RenderComposeInput {
 	manifest: ShardManifestV1;
