@@ -1,0 +1,38 @@
+{
+  "nextId": 4,
+  "tasks": [
+    {
+      "id": "1",
+      "subject": "Map and audit application flows",
+      "description": "Inspect runtime, UI, persistence and deployment flows for concrete problems with source evidence.",
+      "status": "completed",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796790136160,
+      "updatedAt": 1796790344914
+    },
+    {
+      "id": "2",
+      "subject": "Verify the current checkout",
+      "description": "Check build, types and tests where safe, noting limits and environment.",
+      "status": "completed",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796790136160,
+      "updatedAt": 1796790344914
+    },
+    {
+      "id": "3",
+      "subject": "Rank findings and recommend fixes",
+      "description": "Cross-check findings and present the smallest actionable fixes in priority order.",
+      "status": "completed",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796790136160,
+      "updatedAt": 1796790372974
+    }
+  ]
+}
