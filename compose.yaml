@@ -134,6 +134,9 @@ services:
       WORLDWEAVER_ORIGINS: "${WORLDWEAVER_ORIGINS:-http://localhost:25555}"
       WORLDWEAVER_HTTPS_HOST: "${WORLDWEAVER_HTTPS_HOST:-}"
       COMPOSE_PROFILES: "${COMPOSE_PROFILES:-}"
+      # X-Forwarded-* is trusted only with the https profile or this flag (set it when
+      # running behind your own TLS proxy that overwrites those headers).
+      WORLDWEAVER_TRUST_PROXY: "${WORLDWEAVER_TRUST_PROXY:-}"
       TZ: "${TZ:-UTC}"
       WORLDWEAVER_ROOT: *worldweaver-root
       WORLDWEAVER_HOST_ROOT: *worldweaver-root

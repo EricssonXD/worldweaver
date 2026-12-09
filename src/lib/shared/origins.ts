@@ -1,5 +1,7 @@
 const DEFAULT_ORIGIN = 'http://localhost:25555';
 
+type Env = Record<string, string | undefined>;
+
 export function parseOrigins(value: string | undefined, fallback = DEFAULT_ORIGIN): string[] {
 	const origins = (value?.trim() ? value : fallback)
 		.split(',')
@@ -16,18 +18,31 @@ export function parseOrigins(value: string | undefined, fallback = DEFAULT_ORIGI
 	return [...new Set(origins)];
 }
 
-export function configuredOrigins(env: Record<string, string | undefined> = process.env): string[] {
+export function configuredOrigins(env: Env = process.env): string[] {
 	return parseOrigins(env.WORLDWEAVER_ORIGINS, env.ORIGIN ?? DEFAULT_ORIGIN);
 }
 
-export function requestProtocol(request: Request, fallback: URL): string {
-	return request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim() || fallback.protocol.slice(0, -1);
+/**
+ * X-Forwarded-* is client-controlled unless a proxy we deploy overwrites it: the https
+ * Compose profile's nginx, the dev HTTPS proxy, or an operator's own (WORLDWEAVER_TRUST_PROXY=1).
+ */
+export function trustsForwardedHeaders(env: Env = process.env): boolean {
+	return env.WORLDWEAVER_TRUST_PROXY === '1' ||
+		env.WORLDWEAVER_DEV_BEHIND_HTTPS_PROXY === '1' ||
+		(env.COMPOSE_PROFILES ?? '').split(',').map((profile) => profile.trim()).includes('https');
 }
 
-export function requestOrigin(request: Request, fallback: URL): string {
-	const forwardedHost = request.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
-	const host = forwardedHost || request.headers.get('host') || fallback.host;
-	return new URL(`${requestProtocol(request, fallback)}://${host}`).origin;
+function forwardedHeader(request: Request, name: string, env: Env): string | undefined {
+	return trustsForwardedHeaders(env) ? request.headers.get(name)?.split(',')[0]?.trim() : undefined;
+}
+
+export function requestProtocol(request: Request, fallback: URL, env: Env = process.env): string {
+	return forwardedHeader(request, 'x-forwarded-proto', env) || fallback.protocol.slice(0, -1);
+}
+
+export function requestOrigin(request: Request, fallback: URL, env: Env = process.env): string {
+	const host = forwardedHeader(request, 'x-forwarded-host', env) || request.headers.get('host') || fallback.host;
+	return new URL(`${requestProtocol(request, fallback, env)}://${host}`).origin;
 }
 
 export function originError(origin: string | null, _configured: string[], request?: Request): Response {
@@ -42,8 +57,8 @@ export function originError(origin: string | null, _configured: string[], reques
 	});
 }
 
-export function validateRequestOrigin(request: Request, fallback: URL, env?: Record<string, string | undefined>): Response | null {
-	if ((env ?? process.env).NODE_ENV !== 'production') return null;
+export function validateRequestOrigin(request: Request, fallback: URL, env: Env = process.env): Response | null {
+	if (env.NODE_ENV !== 'production') return null;
 
 	let configured: string[];
 	try {
@@ -55,7 +70,7 @@ export function validateRequestOrigin(request: Request, fallback: URL, env?: Rec
 	const originHeader = request.headers.get('origin');
 	let current: string;
 	try {
-		current = originHeader || requestOrigin(request, fallback);
+		current = originHeader || requestOrigin(request, fallback, env);
 	} catch {
 		return originError(originHeader, configured, request);
 	}
