@@ -44,33 +44,42 @@ function hashSessionToken(token: string): string {
 	return createHash('sha256').update(token).digest('hex');
 }
 
-function getCookie(request: Request, name: string): string | null {
-	const value = request.headers.get('cookie')
-		?.split(';')
-		.map((part) => part.trim())
-		.find((part) => part.startsWith(`${name}=`))
-		?.slice(name.length + 1);
-	return value ? decodeURIComponent(value) : null;
-}
-
-function isAuthenticated(request: Request): boolean {
-	const token = getCookie(request, 'session');
-	if (!token) return false;
-
-	const session = getSession(getDatabaseSync(resolveRoot()), hashSessionToken(token));
-	return Boolean(session && new Date(session.expires_at) > new Date());
-}
-
-function isNodeAuthenticated(request: IncomingMessage): boolean {
-	const token = request.headers.cookie
+function sessionHashFromCookies(cookieHeader: string | null | undefined): string | null {
+	const value = cookieHeader
 		?.split(';')
 		.map((part) => part.trim())
 		.find((part) => part.startsWith('session='))
 		?.slice('session='.length);
-	if (!token) return false;
+	return value ? hashSessionToken(decodeURIComponent(value)) : null;
+}
 
-	const session = getSession(getDatabaseSync(resolveRoot()), hashSessionToken(decodeURIComponent(token)));
+function isSessionActive(sessionHash: string | null | undefined): boolean {
+	if (!sessionHash) return false;
+	const session = getSession(getDatabaseSync(resolveRoot()), sessionHash);
 	return Boolean(session && new Date(session.expires_at) > new Date());
+}
+
+function isAuthenticated(request: Request): boolean {
+	return isSessionActive(sessionHashFromCookies(request.headers.get('cookie')));
+}
+
+function isNodeAuthenticated(request: IncomingMessage): boolean {
+	return isSessionActive(sessionHashFromCookies(request.headers.cookie));
+}
+
+/** Auth is checked at handshake only, so re-check before acting and drop sockets whose login ended. */
+function assertSocketSession(socket: Socket): boolean {
+	if (isSessionActive(socket.data.sessionHash as string | undefined)) return true;
+	socket.emit('terminal:error', 'Session expired');
+	socket.disconnect(); // not (true): closing the transport could drop the error before it is flushed
+	return false;
+}
+
+/** Called on logout: close every terminal socket opened with that login session. */
+export function disconnectTerminalSockets(sessionHash: string): void {
+	for (const socket of io.sockets.sockets.values()) {
+		if (socket.data.sessionHash === sessionHash) socket.disconnect(true);
+	}
 }
 
 function getShard(shardId: string) {
@@ -333,13 +342,17 @@ export async function initializeTerminalSocket(): Promise<void> {
 }
 
 io.on('connection', (socket) => {
+	socket.data.sessionHash = sessionHashFromCookies(socket.handshake.headers.cookie);
+
 	socket.on('terminal:attach', (payload) => {
+		if (!assertSocketSession(socket)) return;
 		void attachSocket(socket, payload).catch((error) => {
 			socket.emit('terminal:error', error instanceof Error ? error.message : 'Terminal attach failed');
 		});
 	});
 
 	socket.on('terminal:input', (payload) => {
+		if (!assertSocketSession(socket)) return;
 		const shardId = socket.data.terminalShardId as string | undefined;
 		const data = typeof payload === 'object' && payload !== null
 			? (payload as { data?: unknown }).data
@@ -357,6 +370,8 @@ io.on('connection', (socket) => {
 		const shardId = socket.data.terminalShardId as string | undefined;
 		const session = shardId && sessions.get(shardId);
 		if (!session || !payload || typeof payload !== 'object') return;
+		try { getAppServices().mutationLocks.assertAvailable(shardId); }
+		catch (error) { if (error instanceof WorldweaverError && error.code === 'SHARD_BUSY') return; }
 		const { cols, rows } = payload as Record<string, unknown>;
 		if (validDimension(cols, 400) && validDimension(rows, 200)) session.pty.resize(cols, rows);
 	});
