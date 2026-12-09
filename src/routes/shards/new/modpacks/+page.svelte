@@ -9,10 +9,9 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Package, Search as SearchIcon } from '@lucide/svelte';
+	import { isCurrentVersionsResponse, sourceKey, type InstallSource } from '$lib/client/modpack-source';
 
 	type Platform = 'all' | 'modrinth' | 'curseforge' | 'ftb';
-	type InstallPlatform = Exclude<Platform, 'all'>;
-	type InstallSource = { platform: InstallPlatform; projectId: string; projectSlug: string; url?: string };
 	type Result = { modpackIndexId?: string; modpackIndexUrl?: string; installSources: InstallSource[]; title: string; description: string; versions: string[]; iconUrl?: string; author?: string };
 	type Version = { versionId: string; versionNumber: string; releaseDate: string; gameVersions: string[]; loader: string | null };
 
@@ -59,10 +58,6 @@
 
 	function createPageHref(): string {
 		return `/shards/new?${withDraft(new URLSearchParams({ driver: 'minecraft.modpack' }))}`;
-	}
-
-	function sourceKey(source: InstallSource): string {
-		return `${source.platform}:${source.projectId}`;
 	}
 
 	function clearSelection() {
@@ -145,7 +140,7 @@
 		}
 	}
 
-	async function loadVersions(result: Result, source: InstallSource) {
+	async function loadVersions(source: InstallSource) {
 		versionsController?.abort();
 		const controller = new AbortController();
 		versionsController = controller;
@@ -159,7 +154,7 @@
 			const response = await fetch(`/shards/new/modrinth/versions?${params}`, { signal: controller.signal });
 			const body = await response.json();
 			if (!response.ok) throw new Error(body.message ?? 'Could not load versions');
-			if (request !== versionsRequest || selected !== result || selectedSource !== source) return;
+			if (!isCurrentVersionsResponse(request, versionsRequest, source, selectedSource)) return;
 			versions = body;
 		} catch (cause) {
 			if ((cause as Error).name !== 'AbortError' && request === versionsRequest) {
@@ -175,7 +170,7 @@
 		selectedSource = source;
 		selectedSourceKey = sourceKey(source);
 		selectedVersionId = '';
-		void loadVersions(selected, source);
+		void loadVersions(source);
 	}
 
 	function chooseSourceFromInput(key: string | undefined) {
@@ -307,7 +302,7 @@
 					{:else if versionsLoading}
 						<p class="rounded-md border border-dashed p-4 text-sm text-muted-foreground" aria-live="polite">Loading {sourceName(selectedSource)} releases…</p>
 					{:else if versionsError}
-						<div class="flex items-center justify-between gap-3 rounded-md bg-destructive/10 p-3 text-sm text-destructive" role="alert"><span>{versionsError}</span><Button size="sm" variant="outline" onclick={() => void loadVersions(selected!, selectedSource!)}>Retry</Button></div>
+						<div class="flex items-center justify-between gap-3 rounded-md bg-destructive/10 p-3 text-sm text-destructive" role="alert"><span>{versionsError}</span><Button size="sm" variant="outline" onclick={() => void loadVersions(selectedSource!)}>Retry</Button></div>
 					{:else if !versions.length}
 						<p class="rounded-md border border-dashed p-4 text-sm text-muted-foreground">No installable releases found on {sourceName(selectedSource)}.</p>
 					{:else}
