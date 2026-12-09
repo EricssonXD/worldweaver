@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, statfsSync, rmSync } from 'node:fs';
 import { open, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { runProcess } from '$lib/server/adapters/runtime/process-runner';
 import { WorldweaverError } from '$lib/server/core/errors';
 import { detectImportRuntimeHints, normalizeImportArchivePath, validateImportArchive, type ImportArchiveEntry, type ImportRuntimeHints } from '$lib/server/use-cases/imports/contract';
@@ -475,17 +475,26 @@ function discoverCandidates(entries: ImportPreflightEntry[]): ImportRootCandidat
 	return result;
 }
 
+type MappedImportEntry = { from?: string; entry: ImportPreflightEntry };
+
 function normalizeImportEntries(entries: ImportPreflightEntry[], layout: ImportArchiveLayout): ImportPreflightEntry[] {
-	const normalized = new Map<string, ImportPreflightEntry>();
+	return mapImportEntries(entries, layout).map((mapped) => mapped.entry);
+}
+
+/** Map archive paths to their data/ paths. Review and extraction both use it so they agree on the runtime layout. */
+function mapImportEntries(entries: ImportPreflightEntry[], layout: ImportArchiveLayout): MappedImportEntry[] {
+	const normalized = new Map<string, MappedImportEntry>();
+	let from: string | undefined;
 	const add = (path: string, kind: 'file' | 'directory', size = 0): void => {
 		const previous = normalized.get(path);
-		if (previous && (previous.kind !== kind || previous.size !== size)) {
+		if (previous && (previous.entry.kind !== kind || previous.entry.size !== size)) {
 			throw new WorldweaverError('IMPORT_ARCHIVE_PATH_FORBIDDEN', `Archive layout maps multiple entries to ${path}`);
 		}
-		if (!previous) normalized.set(path, { path, kind, size });
+		if (!previous) normalized.set(path, { from, entry: { path, kind, size } });
 	};
 	if (layout.kind === 'data') {
 		for (const entry of entries) {
+			from = entry.path;
 			if (entry.path === 'data' || isBelow(entry.path, 'data')) add(entry.path, entry.kind, entry.size);
 		}
 		return [...normalized.values()];
@@ -498,6 +507,7 @@ function normalizeImportEntries(entries: ImportPreflightEntry[], layout: ImportA
 	if (layout.mode === 'direct') add('data/world', 'directory');
 
 	for (const entry of entries) {
+		from = entry.path;
 		if (runtimeRoot && entry.path !== runtimeRoot && !isBelow(entry.path, runtimeRoot)) continue;
 		if (entry.path === runtimeRoot || (layout.source !== 'root' && entry.path === layout.worldsPath)) continue;
 		const relativeToRuntime = runtimePrefix ? entry.path.slice(runtimePrefix.length) : entry.path;
@@ -706,15 +716,23 @@ function removeExcludedImportEntries(root: string): void {
 }
 
 function extractRootIntoData(destination: string, extractionRoot: string, layout: ImportArchiveLayout, preserveRuntime = true): void {
+	const extracted = walk(extractionRoot).map((path): ImportPreflightEntry => {
+		const entry = lstatSync(path);
+		return { path: relative(extractionRoot, path), kind: entry.isDirectory() ? 'directory' : 'file', size: entry.isDirectory() ? 0 : entry.size };
+	});
+	const mapped = mapImportEntries(extracted, layout);
+	if (!mapped.some((item) => item.from !== undefined)) throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Import archive root is missing');
 	const data = join(destination, 'data');
-	const rootPath = layout.kind === 'data' ? 'data' : layout.runtimeRootPath ?? layout.rootPath;
-	const source = rootPath ? join(extractionRoot, rootPath) : extractionRoot;
-	if (!existsSync(source) || !lstatSync(source).isDirectory()) throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Import archive root is missing');
 	mkdirSync(data, { recursive: true, mode: 0o700 });
-	for (const entry of readdirSync(source, { withFileTypes: true })) {
-		const target = join(data, entry.name);
+	for (const { from, entry } of mapped) {
+		const target = join(destination, entry.path);
+		if (entry.kind === 'directory') {
+			mkdirSync(target, { recursive: true, mode: 0o700 });
+			continue;
+		}
 		if (existsSync(target)) throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Import archive contains a competing data root');
-		renameSync(join(source, entry.name), target);
+		mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+		renameSync(join(extractionRoot, from!), target);
 	}
 	if (!preserveRuntime) removeExcludedImportEntries(data);
 }

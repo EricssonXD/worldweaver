@@ -66,10 +66,10 @@ for (const wrapper of ['', 'server']) {
 			const destination = join(root, 'out');
 			if (!result.ok) throw new Error('expected legacy preflight');
 			await extractImportArchive(archive, destination, result.layout);
-			expect(readFileSync(join(destination, 'data', 'worlds', 'level.dat'), 'utf8')).toBe('world');
-			expect(readFileSync(join(destination, 'data', 'worlds', 'region', 'r.0.0.mca'), 'utf8')).toBe('region');
-			expect(readFileSync(join(destination, 'data', 'worlds', 'DIM-1', 'r.0.0.mca'), 'utf8')).toBe('nether');
-			expect(readFileSync(join(destination, 'data', 'worlds', 'data', 'idcounts.dat'), 'utf8')).toBe('nested-data');
+			expect(readFileSync(join(destination, 'data', 'world', 'level.dat'), 'utf8')).toBe('world');
+			expect(readFileSync(join(destination, 'data', 'world', 'region', 'r.0.0.mca'), 'utf8')).toBe('region');
+			expect(readFileSync(join(destination, 'data', 'world', 'DIM-1', 'r.0.0.mca'), 'utf8')).toBe('nether');
+			expect(readFileSync(join(destination, 'data', 'world', 'data', 'idcounts.dat'), 'utf8')).toBe('nested-data');
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
@@ -155,7 +155,7 @@ it('preserves a direct world data/ directory as world data', async () => {
 			expect(result.entries.some((entry) => entry.path === 'data/world/data/idcounts.dat')).toBe(true);
 			const destination = join(root, 'out');
 			await extractImportArchive(archive, destination, result.layout);
-			expect(readFileSync(join(destination, 'data', 'data', 'idcounts.dat'), 'utf8')).toBe('nested-data');
+			expect(readFileSync(join(destination, 'data', 'world', 'data', 'idcounts.dat'), 'utf8')).toBe('nested-data');
 		}
 	} finally {
 		rmSync(root, { recursive: true, force: true });
@@ -183,6 +183,8 @@ it('extracts root contents into data', async () => {
 			expect(result.entries.some((entry) => entry.path.endsWith('server.properties'))).toBe(true);
 			const destination = join(root, 'out');
 			await extractImportArchive(archive, destination, result.layout);
+			expect(readFileSync(join(destination, 'data', 'world', 'level.dat'), 'utf8')).toBe('world');
+			expect(readFileSync(join(destination, 'data', 'world', 'region', 'r.0.0.mca'), 'utf8')).toBe('region');
 			expect(readFileSync(join(destination, 'data', 'config', 'settings.txt'), 'utf8')).toBe('settings');
 			expect(readFileSync(join(destination, 'data', 'ops.json'), 'utf8')).toBe('ops');
 			expect(readFileSync(join(destination, 'data', 'server.properties'), 'utf8')).toContain('level-name=world');
@@ -209,7 +211,8 @@ it('preserves named world roots inside worlds/', async () => {
 		const destination = join(root, 'out');
 		if (!result.ok) throw new Error('expected named preflight');
 		await extractImportArchive(archive, destination, result.layout);
-		expect(readFileSync(join(destination, 'data', 'worlds', 'world_nether', 'level.dat'), 'utf8')).toBe('nether');
+		expect(readFileSync(join(destination, 'data', 'world', 'level.dat'), 'utf8')).toBe('overworld');
+		expect(readFileSync(join(destination, 'data', 'world_nether', 'level.dat'), 'utf8')).toBe('nether');
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
@@ -251,7 +254,7 @@ it('uses one valid launcher as fallback without copying or executing it', async 
 			expect(result.layout.kind).toBe('worlds');
 			const destination = join(root, 'out');
 			await extractImportArchive(archive, destination, result.layout);
-			expect(readFileSync(join(destination, 'data', 'worlds', 'level.dat'), 'utf8')).toBe('world');
+			expect(readFileSync(join(destination, 'data', 'world', 'level.dat'), 'utf8')).toBe('world');
 			expect(() => readFileSync(join(root, 'PWNED'))).toThrow();
 			expect(() => readFileSync(join(destination, 'data', 'start;touch-PWNED.sh'))).not.toThrow();
 		}
@@ -421,7 +424,7 @@ it('extracts the explicitly selected root from an ambiguous archive', async () =
 		expect(result.status).toBe('ready');
 		const destination = join(root, 'out');
 		await extractImportArchive(archive, destination, layout);
-		expect(readFileSync(join(destination, 'data', 'worlds', 'level.dat'), 'utf8')).toBe('two');
+		expect(readFileSync(join(destination, 'data', 'world', 'level.dat'), 'utf8')).toBe('two');
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
@@ -478,9 +481,9 @@ it('preserves server files from a direct worlds container', async () => {
 		if (!result.ok) throw new Error('expected direct preflight');
 		const destination = join(root, 'out');
 		await extractImportArchive(archive, destination, result.layout);
-		expect(readFileSync(join(destination, 'data', 'worlds', 'level.dat'), 'utf8')).toBe('world');
-		expect(readFileSync(join(destination, 'data', 'worlds', 'eula.txt'), 'utf8')).toBe('eula');
-		expect(readFileSync(join(destination, 'data', 'worlds', 'mods', 'bad.jar'), 'utf8')).toBe('jar');
+		expect(readFileSync(join(destination, 'data', 'world', 'level.dat'), 'utf8')).toBe('world');
+		expect(readFileSync(join(destination, 'data', 'world', 'eula.txt'), 'utf8')).toBe('eula');
+		expect(readFileSync(join(destination, 'data', 'world', 'mods', 'bad.jar'), 'utf8')).toBe('jar');
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}

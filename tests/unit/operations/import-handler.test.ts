@@ -30,9 +30,10 @@ function runtime(): ContainerRuntime {
 	} as ContainerRuntime;
 }
 
-async function seed(stagedContents = 'imported-world', legacy = false): Promise<{ archive: string; digest: string; size: number; data: string }> {
+async function seed(stagedContents = 'imported-world', layout: 'data' | 'container' | 'flat' = 'data'): Promise<{ archive: string; digest: string; size: number; data: string }> {
 	mkdirSync(join(root, 'tmp', 'session-1'), { recursive: true });
-	const sourceRoot = legacy ? join(root, 'source', 'server', 'worlds') : join(root, 'source', 'data', 'world');
+	const legacy = layout !== 'data';
+	const sourceRoot = { data: join(root, 'source', 'data', 'world'), container: join(root, 'source', 'server', 'worlds', 'world'), flat: join(root, 'source', 'server') }[layout];
 	mkdirSync(sourceRoot, { recursive: true });
 	writeFileSync(join(sourceRoot, 'level.dat'), stagedContents);
 	if (legacy) writeFileSync(join(root, 'source', 'server', 'server.properties'), 'level-name=world');
@@ -115,13 +116,21 @@ describe('IMPORT_APPLY operation', () => {
 		expect(existsSync(join(target, 'data', 'world', 'level.dat'))).toBe(false);
 	});
 
-	it('applies a selected legacy layout without rediscovering roots', async () => {
-		const archive = await seed('legacy-world', true); const target = seedTarget();
-		setupSession(archive.archive, archive.size, archive.digest, 'applying', { kind: 'worlds', rootPath: 'server', worldsPath: 'server/worlds', mode: 'direct', source: 'container' });
-		await createImportShardHandler(root, runtime())(db, operation());
-		expect((db.query('SELECT status FROM operations WHERE id = ?').get('apply-1') as any).status).toBe('succeeded');
-		expect(readFileSync(join(target, 'data', 'worlds', 'level.dat'), 'utf8')).toBe('legacy-world');
-	});
+	// The runtime reads data/world/level.dat; review normalizes every layout there, so apply must too.
+	for (const [layout, selected] of [
+		['container', { kind: 'worlds', rootPath: 'server', worldsPath: 'server/worlds', mode: 'named', source: 'container' }],
+		['flat', { kind: 'worlds', rootPath: 'server', worldsPath: 'server', mode: 'direct', source: 'root' }]
+	] as const) {
+		it(`applies a selected ${layout} legacy layout into data/world without rediscovering roots`, async () => {
+			const archive = await seed('legacy-world', layout); const target = seedTarget();
+			setupSession(archive.archive, archive.size, archive.digest, 'applying', selected);
+			await createImportShardHandler(root, runtime())(db, operation());
+			expect((db.query('SELECT status FROM operations WHERE id = ?').get('apply-1') as any).status).toBe('succeeded');
+			expect(readFileSync(join(target, 'data', 'world', 'level.dat'), 'utf8')).toBe('legacy-world');
+			expect(existsSync(join(target, 'data', 'worlds'))).toBe(false);
+			expect(existsSync(join(target, 'data', 'level.dat'))).toBe(false);
+		});
+	}
 
 	it('rejects a non-empty newly created target', async () => {
 		const archive = await seed(); const target = seedTarget('existing.txt'); setupSession(archive.archive, archive.size, archive.digest);
