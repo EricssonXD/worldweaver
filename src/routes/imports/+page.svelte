@@ -13,6 +13,8 @@
 	let errorMessage = $state<string | null>(null);
 	let progress = $state(0);
 	let fileInput: HTMLInputElement;
+	// The last failed browser upload, so retrying the same file resumes its session and reservation.
+	let pendingUpload: { key: string; id: string } | null = null;
 
 	async function responseError(response: Response, fallback: string): Promise<Error> {
 		try { return new Error(((await response.json()) as { message?: string }).message ?? fallback); } catch { return new Error(fallback); }
@@ -44,8 +46,19 @@
 		const file = (event.currentTarget as HTMLInputElement).files?.[0];
 		if (!file) return;
 		busy = true; errorMessage = null; progress = 0;
+		const key = `${file.name}:${file.size}:${file.lastModified}`;
 		try {
-			const result = await uploadImportArchive(file, { onProgress: (offset, total) => { progress = Math.round(offset / total * 100); } });
+			if (pendingUpload && pendingUpload.key !== key) {
+				// A different file: give up the old session so its disk reservation does not block this one.
+				await fetch(`/imports/${encodeURIComponent(pendingUpload.id)}/abort`, { method: 'POST' }).catch(() => undefined);
+				pendingUpload = null;
+			}
+			const result = await uploadImportArchive(file, {
+				sessionId: pendingUpload?.id,
+				onSession: (id) => { pendingUpload = { key, id }; },
+				onProgress: (offset, total) => { progress = Math.round(offset / total * 100); }
+			});
+			pendingUpload = null;
 			await goto(`/imports/${result.id}`);
 		} catch (error) { errorMessage = error instanceof Error ? error.message : 'Could not upload archive'; }
 		finally { busy = false; if (fileInput) fileInput.value = ''; }

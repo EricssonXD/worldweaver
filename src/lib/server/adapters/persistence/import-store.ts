@@ -141,9 +141,10 @@ export function finalizeImportSession(db: Database, id: string, verifyOperationI
 		const row = getImportSession(db, id);
 		if (!row) throw new WorldweaverError('IMPORT_NOT_FOUND', 'Import session not found');
 		if (row.state === 'verifying') { db.run('COMMIT'); return row; }
-		if (!['transferring', 'paused'].includes(row.state)) throw new WorldweaverError('IMPORT_STATE_INVALID', 'Import cannot be finalized');
+		// transfer_interrupted: a restart after the last chunk; the caller re-verified the staged file.
+		if (!['transferring', 'paused', 'transfer_interrupted'].includes(row.state)) throw new WorldweaverError('IMPORT_STATE_INVALID', 'Import cannot be finalized');
 		if (row.expectedSize === null || row.receivedOffset !== row.expectedSize) throw new WorldweaverError('VALIDATION_FAILED', 'Import size is incomplete');
-		const updated = db.run("UPDATE import_sessions SET expected_digest = COALESCE(?, expected_digest), received_offset = expected_size, state = 'verifying', verify_operation_id = ?, detected_inventory_json = NULL, root_detection_json = NULL, selected_layout_json = NULL, verification_error_json = NULL, revision = revision + 1, updated_at = ? WHERE id = ? AND state IN ('transferring', 'paused') AND received_offset = expected_size", [digest ?? null, verifyOperationId, now, id]);
+		const updated = db.run("UPDATE import_sessions SET expected_digest = COALESCE(?, expected_digest), received_offset = expected_size, state = 'verifying', verify_operation_id = ?, detected_inventory_json = NULL, root_detection_json = NULL, selected_layout_json = NULL, verification_error_json = NULL, revision = revision + 1, updated_at = ? WHERE id = ? AND state IN ('transferring', 'paused', 'transfer_interrupted') AND received_offset = expected_size", [digest ?? null, verifyOperationId, now, id]);
 		if (updated.changes !== 1) throw new WorldweaverError('IMPORT_STATE_INVALID', 'Import changed while it was being finalized');
 		createOperation(db, verifyOperationId, 'IMPORT_VERIFY', null, null, null);
 		db.run('COMMIT');

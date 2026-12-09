@@ -93,7 +93,7 @@ const transitions: Record<ImportSessionState, readonly ImportSessionState[]> = {
 	failed: [],
 	cancelled: [],
 	expired: [],
-	transfer_interrupted: ['transferring', 'expired', 'cancelled', 'manual_recovery_required'],
+	transfer_interrupted: ['transferring', 'verifying', 'expired', 'cancelled', 'manual_recovery_required'],
 	apply_interrupted: ['rolling_back', 'manual_recovery_required'],
 	rollback_interrupted: ['manual_recovery_required'],
 	manual_recovery_required: []
