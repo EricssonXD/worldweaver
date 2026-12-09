@@ -64,6 +64,7 @@ describe('legacy shards/ storage migration', () => {
 		await start();
 		const generated = compose();
 		expect(generated).toContain('WORLDWEAVER_RESTART_POLICY');
+		expect(generated).toContain('mem_limit: 3072m'); // 2048 MiB heap + headroom
 		expect(generated).toContain(`env_file: ${CURRENT}/.env\n`);
 
 		// Otherwise current, but its absolute paths name a workspace that no longer exists.

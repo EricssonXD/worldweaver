@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect } from 'bun:test';
-import { formatEnvFile, renderCompose } from '../../../src/lib/server/adapters/compose/render';
+import { containerMemoryLimitMb, formatEnvFile, renderCompose } from '../../../src/lib/server/adapters/compose/render';
 import { validateDeploymentSpec } from '../../../src/lib/server/adapters/compose/policy';
 import type { ShardDeploymentSpec } from '../../../src/lib/server/core/deployment';
 import type { ShardManifestV1 } from '../../../src/lib/server/core/shard';
@@ -107,6 +107,14 @@ describe('renderCompose', () => {
 		expect(yaml).not.toContain('CF_API_KEY:');
 	});
 
+	it('caps container memory above the JVM heap in valid Compose YAML', () => {
+		const yaml = renderCompose({ manifest: validManifest, spec: validSpec, workspacePath: '/tmp', dataPath: '/tmp/data', envFilePath: '/tmp/.env' });
+		const service = (Bun.YAML.parse(yaml) as { services: Record<string, { mem_limit: string }> }).services[validManifest.slug];
+		expect(service.mem_limit).toBe(`${containerMemoryLimitMb(validSpec.resources.memoryMb)}m`);
+		expect(containerMemoryLimitMb(2048)).toBe(3072);
+		expect(containerMemoryLimitMb(8192)).toBe(10240);
+	});
+
 	it('uses the restart policy from the generated environment', () => {
 		const yaml = renderCompose({ manifest: validManifest, spec: validSpec, workspacePath: '/tmp', dataPath: '/tmp/data', envFilePath: '/tmp/.env' });
 		expect(yaml).toContain('restart: ${WORLDWEAVER_RESTART_POLICY:-no}');
@@ -128,7 +136,7 @@ describe('renderCompose', () => {
 		expect(yaml).toContain('worldweaver.shard-id: "abc-123"');
 		expect(yaml).toContain('worldweaver.shard-type: "minecraft.paper"');
 		expect(yaml).toContain('worldweaver.shard-slug: "my-world"');
-		expect(yaml).not.toContain('mem_limit:');
+		expect(yaml).toContain('mem_limit: 3072m');
 		expect(yaml).toContain('cpus: 2');
 		expect(yaml).toContain('pids_limit: 512');
 		expect(yaml).toContain('stop_grace_period: 30s');

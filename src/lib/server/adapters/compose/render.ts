@@ -23,6 +23,11 @@ export interface RenderComposeInput {
 	secrets?: { rconPassword?: string };
 }
 
+// memoryMb is the JVM heap (-Xmx); allow 25% (at least 1 GiB) on top for metaspace, threads, GC and direct buffers.
+export function containerMemoryLimitMb(memoryMb: number): number {
+	return memoryMb + Math.max(1024, Math.ceil(memoryMb / 4));
+}
+
 export function renderCompose(input: RenderComposeInput): string {
 	validateDeploymentSpec(input.spec);
 
@@ -65,6 +70,7 @@ ${serviceSecret}    volumes:
 ${ports}
     labels:
 ${labels}
+    mem_limit: ${containerMemoryLimitMb(spec.resources.memoryMb)}m
     cpus: ${spec.resources.cpuLimit}
     pids_limit: ${spec.resources.pidsLimit}
     stop_grace_period: ${spec.stopGracePeriodSeconds}s

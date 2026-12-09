@@ -891,6 +891,7 @@ function needsComposeRegeneration(composeFile: string, expectedImage?: string, e
 		return (expectedImage !== undefined && !compose.includes(`image: ${expectedImage}`)) ||
 			!compose.includes('WORLDWEAVER_RESTART_POLICY') ||
 			!hasCurrentPaths ||
+			!compose.includes('mem_limit:') ||
 			!hasReliableDns ||
 			hasCurseforgeSecret !== needsCurseforgeSecret ||
 			(isPtyTerminalEnabled() ? !stdinEnabled || !rconDisabled : stdinEnabled || !rconEnabled);
