@@ -252,25 +252,25 @@ status: in-progress
 
 ## Phase 6 — Drivers, Catalogs, Streaming & UI Polish
 
-- [ ] **6.1 Fix Modrinth shard update UI missing `platform=modrinth`** *(New #9)*
+- [x] **6.1 Fix Modrinth shard update UI missing `platform=modrinth`** *(New #9)* — `e19f38c`
   - **Files:** `src/routes/shards/[id]/settings/+page.svelte:28`, `src/routes/shards/new/modrinth/versions/+server.ts:13`
   - **Problem:** Settings page requests `/shards/new/modrinth/versions?project=...` without `&platform=modrinth`, always receiving HTTP `400`.
   - **Fix:** Append `&platform=modrinth` in `settings/+page.svelte` (and verify CurseForge/FTB settings if applicable).
   - **Test:** Integration test calling the exact URL pattern from `settings/+page.svelte` against a stubbed catalog and asserting HTTP `200`.
 
-- [ ] **6.2 Fix pasted modpack URLs silently discarding loaded releases (`$state` proxy mismatch)** *(Earlier audit / re-confirmed)*
+- [x] **6.2 Fix pasted modpack URLs silently discarding loaded releases (`$state` proxy mismatch)** *(Earlier audit / re-confirmed)* — `fe35210`
   - **Files:** `src/routes/shards/new/modpacks/+page.svelte:31-32,104,162,175-178`
   - **Problem:** Strict identity comparison `selectedSource !== source` compares a Svelte 5 `$state` proxy against the raw JSON object passed into `selectSource()`, always returning `true` and discarding resolved versions.
   - **Fix:** Compare stable primitive source keys (`platform:projectId`) or a monotonic request generation counter instead of object reference identity.
   - **Test:** Component/browser test pasting a modpack URL and asserting the version picker populates.
 
-- [ ] **6.3 Fix File Copy/Move/Delete UI silently swallowing SvelteKit `fail()` errors** *(New #13)*
+- [x] **6.3 Fix File Copy/Move/Delete UI silently swallowing SvelteKit `fail()` errors** *(New #13)* — `e21e081`
   - **Files:** `src/routes/shards/[id]/files/+page.svelte:191-216`
   - **Problem:** Uses raw `fetch('?/copy|move|delete', { headers: { 'x-sveltekit-action': 'true' } })` and checks only `if (!response.ok)`. SvelteKit action failures return HTTP `200` with `{"type":"failure",...}`, so errors are ignored and clipboard/selection are cleared.
   - **Fix:** Parse responses with SvelteKit's `deserialize(await response.text())`, handle `result.type === 'failure' || result.type === 'error'` by surfacing `result.data?.message`, and only clear clipboard/selection on `result.type === 'success'`.
   - **Test:** Integration/UI test triggering a failing copy/move/delete (e.g., destination already exists) and verifying the error banner displays and clipboard/selection remain intact.
 
-- [ ] **6.4 Stream shard file downloads & uploads instead of buffering whole files in RAM** *(Prev #12 + expansion)*
+- [x] **6.4 Stream shard file downloads & uploads instead of buffering whole files in RAM** *(Prev #12 + expansion)* — `01289b8`
   - **Files:** `src/routes/shards/[id]/files/download/+server.ts:18-27`, `src/routes/shards/[id]/files/upload/+server.ts:28`
   - **Problem:** Download calls `readFileSync()` before sending; upload calls `await file.arrayBuffer()`, blocking the event loop and spiking memory on large files.
   - **Fix:**
@@ -278,7 +278,7 @@ status: in-progress
     - In upload: stream `file.stream()` to a temp file (under size cap + `O_NOFOLLOW`) instead of `arrayBuffer()`.
   - **Test:** Integration test downloading and uploading a multi-MiB file verifying exact byte integrity and proper cleanup on aborted download.
 
-- [ ] **6.5 Eliminate unnecessary UI polling & discarded Docker inspections** *(Prev #13)*
+- [x] **6.5 Eliminate unnecessary UI polling & discarded Docker inspections** *(Prev #13)* — `c2ac9fc`
   - **Files:** `src/routes/shards/[id]/+page.svelte:251-265,359-362`, `src/routes/shards/[id]/stats/+server.ts:6-10`, `src/routes/shards/[id]/status/+server.ts:18-32`, `src/lib/server/operations/handlers/create-shard.ts:94-108`
   - **Problem:** Open shard tabs poll `/stats` every 2s even when stopped or hidden (rescanning manifests + invoking Docker each time); `/status` separately inspects every 2s; `create-shard.ts` serially inspects every managed container and discards the results.
   - **Fix:**
@@ -286,7 +286,7 @@ status: in-progress
     - Remove the dead serial `inspect` loop in `create-shard.ts` (or use a single listing if live published port checks are actually used).
   - **Test:** Fake-clock unit test verifying zero `/stats` requests while stopped or hidden and immediate refresh on visibility return; unit test on `create-shard` asserting zero per-shard `inspect` calls.
 
-- [ ] **6.6 Fix driver & catalog correctness bugs** *(New #17a-e)*
+- [x] **6.6 Fix driver & catalog correctness bugs** *(New #17a-e)* — `82c0634`
   - **Files:** `src/lib/server/drivers/minecraft-shared.ts:188-189`, `src/lib/server/drivers/minecraft-mod-platform.ts:72`, `src/lib/server/adapters/catalogs/modrinth.ts:57-65,141`, `src/routes/shards/new/+page.server.ts:96`, `src/lib/server/adapters/catalogs/http.ts:4,30-56`, `src/lib/server/operations/handlers/update-shard.ts:189`
   - **Fixes:**
     - Emit `FABRIC_LOADER_VERSION` / `QUILT_LOADER_VERSION` when `loaderVersion` is set on Fabric/Quilt shards.
@@ -296,7 +296,7 @@ status: in-progress
     - In `update-shard.ts`, record whether the shard was running before stopping it, and only call `runtime.up()` + readiness wait if it was previously running (or requested).
   - **Test:** Unit tests for each of the five fixes (Fabric/Quilt env vars, CF/FTB UUID container names, mismatched Modrinth `project_id` rejection, slow-body catalog timeout, updating a stopped shard leaves it stopped).
 
-- [ ] **6.7 Fix terminal socket init order, cookie decoding, and concurrent attach race** *(New #17f)*
+- [x] **6.7 Fix terminal socket init order, cookie decoding, and concurrent attach race** *(New #17f)* — `36ba25c`
   - **Files:** `src/hooks.server.ts:51-62`, `src/lib/server/terminal/socket.ts:53,72,268-296`
   - **Problem:** `/socket.io/` is handled before `initialize()` runs migrations (fresh DB has no `sessions` table); `decodeURIComponent()` throws uncaught `URIError` on malformed cookie `%` escapes; concurrent `terminal:attach` calls across two shards race and leak the first shard's `clients` entry and Docker attach session.
   - **Fix:**
