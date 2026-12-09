@@ -254,7 +254,8 @@ describe('spawnProcess — cancellation', () => {
 	const { mkdtempSync, writeFileSync, chmodSync, readFileSync, rmSync } = require('node:fs');
 	const bin = mkdtempSync('/tmp/worldweaver-test-spawn-');
 	// Fake `docker`: records its pid, optionally ignores SIGTERM, and writes output forever.
-	writeFileSync(`${bin}/docker`, `#!/bin/sh\necho $$ > "$1"\n[ "$2" = ignore-term ] && trap '' TERM\nwhile :; do echo tick; sleep 0.05; done\n`);
+	// flood-on-term: on SIGTERM write 1 MiB (far over a pipe buffer), then mark that the write finished.
+	writeFileSync(`${bin}/docker`, `#!/bin/sh\necho $$ > "$1"\n[ "$2" = ignore-term ] && trap '' TERM\n[ "$2" = flood-on-term ] && trap 'head -c 1048576 /dev/zero; touch "$1.drained"; trap "" TERM' TERM\nwhile :; do echo tick; sleep 0.05; done\n`);
 	chmodSync(`${bin}/docker`, 0o755);
 
 	function alive(pid: number): boolean {
@@ -296,6 +297,14 @@ describe('spawnProcess — cancellation', () => {
 		const result = await cancelMidStream('ignore-term');
 		expect(result.stillAlive).toBe(false);
 		expect(result.ms).toBeGreaterThan(1500);
+		expect(result.errors).toEqual([]);
+	}, 10000);
+
+	it('keeps draining output after cancel so the child never blocks on a full pipe', async () => {
+		const { existsSync } = require('node:fs');
+		const result = await cancelMidStream('flood-on-term');
+		expect(existsSync(`${bin}/flood-on-term.pid.drained`)).toBe(true);
+		expect(result.stillAlive).toBe(false);
 		expect(result.errors).toEqual([]);
 	}, 10000);
 

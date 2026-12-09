@@ -256,8 +256,14 @@ export function spawnProcess(options: SpawnProcessOptions): ReadableStream<Uint8
 				end();
 			}
 
+			const onClose = () => finish(() => controller.close());
+
 			stop = () => {
 				finish(() => {});
+				// Detach from the dead controller but keep draining, so a chatty child can't block on a full pipe before SIGKILL.
+				child.stdout?.off('data', push).resume();
+				child.stderr?.off('data', push).resume();
+				child.off('close', onClose);
 				terminate();
 			};
 
@@ -278,7 +284,7 @@ export function spawnProcess(options: SpawnProcessOptions): ReadableStream<Uint8
 					)
 				));
 			});
-			child.on('close', () => finish(() => controller.close()));
+			child.on('close', onClose);
 
 			if (signal?.aborted) terminate();
 			else signal?.addEventListener('abort', terminate, { once: true });
