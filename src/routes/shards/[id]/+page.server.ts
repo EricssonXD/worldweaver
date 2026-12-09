@@ -177,17 +177,14 @@ export const actions = {
 		};
 		startupProgressMap.set(entry.manifest.id, progress);
 
-		const runtime = new DockerCliRuntime();
-		if (await runtime.inspect(entry.manifest.runtime.containerName)) {
-			await runtime.updateRestartPolicy(entry.manifest.runtime.containerName, manifest.runtime.autoRestart === true);
-		}
 		void runStart({
 			shardId: entry.manifest.id,
 			shardSlug: entry.manifest.slug,
 			containerName: entry.manifest.runtime.containerName,
 			projectName: entry.manifest.runtime.projectName,
 			composeFile,
-			runtime,
+			autoRestart: manifest.runtime.autoRestart === true,
+			runtime: new DockerCliRuntime(),
 			db,
 			operationId,
 			progress,
@@ -214,7 +211,8 @@ export const actions = {
 
 		updateOperationStage(db, operation.id, 'cancelling', 'Stopping startup');
 		const progress = startupProgressMap.get(entry.manifest.id);
-		if (progress) {
+		// Only a live runStart observes the abort; otherwise fail the row here.
+		if (progress && !progress.done) {
 			progress.controller.abort();
 		} else {
 			completeOperation(db, operation.id, 'failed', 'Startup cancelled', 'CANCELLED');
@@ -748,6 +746,7 @@ interface StartRun {
 	containerName: string;
 	projectName: string;
 	composeFile: string;
+	autoRestart: boolean;
 	runtime: DockerCliRuntime;
 	db: ReturnType<typeof getDatabaseSync>;
 	operationId: string;
@@ -763,6 +762,11 @@ function writeProgress(progress: StartRun['progress'], db: ReturnType<typeof get
 
 async function runStart(task: StartRun): Promise<void> {
 	try {
+		// Docker calls after the claim live here so any failure fails the operation.
+		if (await task.runtime.inspect(task.containerName)) {
+			await task.runtime.updateRestartPolicy(task.containerName, task.autoRestart);
+		}
+
 		// Ensure data dir is writable by container UID 1000
 		const dataDir = join(dirname(task.composeFile), 'data');
 		if (!existsSync(dataDir)) {
