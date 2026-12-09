@@ -44,13 +44,18 @@ function hashSessionToken(token: string): string {
 	return createHash('sha256').update(token).digest('hex');
 }
 
-function sessionHashFromCookies(cookieHeader: string | null | undefined): string | null {
+export function sessionHashFromCookies(cookieHeader: string | null | undefined): string | null {
 	const value = cookieHeader
 		?.split(';')
 		.map((part) => part.trim())
 		.find((part) => part.startsWith('session='))
 		?.slice('session='.length);
-	return value ? hashSessionToken(decodeURIComponent(value)) : null;
+	if (!value) return null;
+	try {
+		return hashSessionToken(decodeURIComponent(value));
+	} catch {
+		return null; // malformed % escape: URIError would otherwise escape the auth check
+	}
 }
 
 function isSessionActive(sessionHash: string | null | undefined): boolean {
@@ -286,10 +291,16 @@ async function attachSocket(socket: Socket, payload: unknown): Promise<void> {
 	catch (error) { if (error instanceof WorldweaverError && error.code === 'SHARD_BUSY') throw new WorldweaverError('SHARD_BUSY', 'Shard is busy'); throw error; }
 	const currentShardId = socket.data.terminalShardId as string | undefined;
 	if (currentShardId && currentShardId !== shardId) removeClient(currentShardId, socket);
+	// Only the newest attach (or detach) for this socket may join a session; older pending ones clean up.
+	const generation = socket.data.attachGeneration = ((socket.data.attachGeneration as number | undefined) ?? 0) + 1;
+	socket.data.attachShardId = shardId;
 
 	const session = await getOrCreateSession(shardId, entry.manifest.runtime.containerName, cols, rows);
-	if (!socket.connected) {
-		if (session.clients.size === 0 && sessions.get(shardId) === session) {
+	const superseded = socket.data.attachGeneration !== generation;
+	if (!socket.connected || superseded) {
+		// A newer attach to this same shard will reuse the session, so leave it running for that one.
+		const reused = superseded && socket.connected && socket.data.attachShardId === shardId;
+		if (!reused && session.clients.size === 0 && sessions.get(shardId) === session) {
 			session.pty.kill();
 			sessions.delete(shardId);
 		}
@@ -377,6 +388,8 @@ io.on('connection', (socket) => {
 	});
 
 	socket.on('terminal:detach', () => {
+		socket.data.attachGeneration = ((socket.data.attachGeneration as number | undefined) ?? 0) + 1;
+		socket.data.attachShardId = undefined;
 		const shardId = socket.data.terminalShardId as string | undefined;
 		if (shardId) removeClient(shardId, socket);
 		socket.data.terminalShardId = undefined;

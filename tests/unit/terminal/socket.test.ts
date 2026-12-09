@@ -6,13 +6,24 @@ import { tmpdir } from 'node:os';
 
 const socketPath = join(mkdtempSync(join(tmpdir(), 'worldweaver-docker-')), 'docker.sock');
 process.env.DOCKER_SOCKET_PATH = socketPath;
-const { attachDockerContainer, limitTerminalHistory, parseDockerAttachHeaders } = await import('../../../src/lib/server/terminal/socket');
+const { attachDockerContainer, limitTerminalHistory, parseDockerAttachHeaders, sessionHashFromCookies } = await import('../../../src/lib/server/terminal/socket');
 
 describe('Docker terminal history', () => {
 	it('keeps the newest output within the history cap', () => {
 		const history = limitTerminalHistory(`${'old output\n'.repeat(30_000)}latest command output`);
 		expect(history.length).toBeLessThanOrEqual(256_000);
 		expect(history.endsWith('latest command output')).toBe(true);
+	});
+});
+
+describe('terminal session cookie', () => {
+	it('treats a malformed % escape as no session instead of throwing URIError', () => {
+		expect(sessionHashFromCookies('theme=dark; session=%E0%A4%A')).toBeNull();
+	});
+
+	it('hashes the decoded session token', () => {
+		expect(sessionHashFromCookies('session=a%2Bb')).toBe(sessionHashFromCookies('session=a+b'));
+		expect(sessionHashFromCookies('theme=dark')).toBeNull();
 	});
 });
 

@@ -48,6 +48,12 @@ export const handle: Handle = async ({ event, resolve }) => {
 		if (originError) return originError;
 	}
 
+	// Run startup initialization once, before the terminal socket: its auth reads the migrated sessions table.
+	if (!initialized) {
+		initialized = true;
+		initialize();
+	}
+
 	if (isTerminalSocketEnabled() && event.url.pathname.startsWith('/socket.io/')) {
 		const platform = event.platform as { server?: Bun.Server<any>; request?: Request } | undefined;
 		// Bun requires the original request object for server.upgrade(); SvelteKit clones event.request.
@@ -55,11 +61,6 @@ export const handle: Handle = async ({ event, resolve }) => {
 		return handleTerminalSocket(isUpgrade ? (platform?.request ?? event.request) : event.request, platform?.server);
 	}
 
-	// Run startup initialization once
-	if (!initialized) {
-		initialized = true;
-		initialize();
-	}
 	const db = await getDatabaseSync();
 	const { pathname } = event.url;
 	const isPublic = PUBLIC_PATHS.some(p => pathname === p || pathname.startsWith(p + '/'));
