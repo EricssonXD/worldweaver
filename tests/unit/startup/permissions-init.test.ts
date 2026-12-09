@@ -3,11 +3,13 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-// Runs compose.yaml's worldweaver-permissions script as the current user against a temp root.
-const compose = Bun.YAML.parse(readFileSync(resolve(import.meta.dir, '../../../compose.yaml'), 'utf8')) as {
-	services: Record<string, { command: string[] }>;
-};
-const [shell, flags, script] = compose.services['worldweaver-permissions'].command;
+// Runs each compose file's permissions script as the current user against a temp root.
+function permissionsCommand(file: string, service: string) {
+	const compose = Bun.YAML.parse(readFileSync(resolve(import.meta.dir, '../../..', file), 'utf8')) as {
+		services: Record<string, { command: string[] }>;
+	};
+	return compose.services[service].command;
+}
 
 const roots: string[] = [];
 afterEach(() => {
@@ -16,8 +18,12 @@ afterEach(() => {
 
 const mode = (path: string) => statSync(path).mode & 0o777;
 
-describe('worldweaver-permissions boot script', () => {
+describe.each([
+	['compose.yaml', 'worldweaver-permissions'],
+	['compose.dev.yaml', 'worldweaver-dev-permissions']
+])('%s permissions boot script', (file, service) => {
 	it('keeps secrets and .env owner-only and shard data writable by game containers', () => {
+		const [shell, flags, script] = permissionsCommand(file, service);
 		const root = mkdtempSync('/tmp/worldweaver-test-permissions-');
 		roots.push(root);
 		const shard = join(root, 'servers/minecraft/paper');
@@ -28,8 +34,16 @@ describe('worldweaver-permissions boot script', () => {
 		writeFileSync(join(shard, 'compose.yaml'), 'services: {}\n', { mode: 0o644 });
 		writeFileSync(join(shard, 'data/world/level.dat'), '', { mode: 0o644 });
 
-		const result = spawnSync(shell, [flags, script.replaceAll('$$', '$')], {
-			env: { ...process.env, WORLDWEAVER_HOST_ROOT: root, WORLDWEAVER_UID: String(process.getuid!()), WORLDWEAVER_GID: String(process.getgid!()) },
+		// The dev script also prepares the node_modules volume at /app/node_modules.
+		const nodeModules = join(root, 'node_modules-volume');
+		const result = spawnSync(shell, [flags, script.replaceAll('$$', '$').replaceAll('/app/node_modules', nodeModules)], {
+			env: {
+				...process.env,
+				WORLDWEAVER_HOST_ROOT: root,
+				WORLDWEAVER_ROOT: root,
+				WORLDWEAVER_UID: String(process.getuid!()),
+				WORLDWEAVER_GID: String(process.getgid!())
+			},
 			encoding: 'utf8'
 		});
 		expect(result.stderr).toBe('');

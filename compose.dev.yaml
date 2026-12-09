@@ -11,6 +11,7 @@ services:
     user: "0:0"
     restart: "no"
     environment:
+      WORLDWEAVER_ROOT: /srv/worldweaver
       WORLDWEAVER_UID: "${WORLDWEAVER_UID:-1000}"
       WORLDWEAVER_GID: "${WORLDWEAVER_GID:-1000}"
     volumes:
@@ -28,22 +29,30 @@ services:
       - sh
       - -euc
       - |
+        root="$${WORLDWEAVER_ROOT}"
         uid="$${WORLDWEAVER_UID}"
         gid="$${WORLDWEAVER_GID}"
 
         mkdir -p \
-          /srv/worldweaver/servers \
-          /srv/worldweaver/state/tls \
-          /srv/worldweaver/tmp \
-          /srv/worldweaver/imports \
-          /srv/worldweaver/trash \
-          /srv/worldweaver/secrets \
-          /srv/worldweaver/migration-backups \
+          "$${root}/servers" \
+          "$${root}/state/tls" \
+          "$${root}/tmp" \
+          "$${root}/imports" \
+          "$${root}/trash" \
+          "$${root}/secrets" \
+          "$${root}/migration-backups" \
           /app/node_modules
 
-        chown -R "$${uid}:$${gid}" /srv/worldweaver /app/node_modules
-        chmod -R u+rwX,g+rwX,o-rwx /srv/worldweaver /app/node_modules
-        find /srv/worldweaver /app/node_modules -type d -exec chmod g+s {} +
+        chown -R "$${uid}:$${gid}" "$${root}" /app/node_modules
+        chmod -R u+rwX,g+rwX,o-rwx /app/node_modules
+        # Same targeted modes as compose.yaml's worldweaver-permissions (secrets/.env owner-only).
+        find "$${root}" \( -path "$${root}/secrets" -o -path "$${root}/servers/*/*/data" -o -name .env \) -prune \
+          -o -exec chmod u+rwX,g+rwX,o-rwx {} +
+        find "$${root}/secrets" -type d -exec chmod 700 {} +
+        find "$${root}/secrets" -type f -exec chmod 600 {} +
+        find "$${root}" -path "$${root}/servers/*/*/data" -prune -o -type f -name .env -exec chmod 600 {} +
+        find "$${root}/servers" -mindepth 3 -maxdepth 3 -type d -name data -exec chmod -R u+rwX,g+rwX,o+rwX {} +
+        find "$${root}" /app/node_modules -type d -exec chmod g+s {} +
     cap_drop:
       - ALL
     cap_add:
