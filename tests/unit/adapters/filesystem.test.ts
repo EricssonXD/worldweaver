@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
-import { existsSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
+import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 
 // Test subject imports
@@ -176,5 +176,27 @@ describe('atomic file operations', () => {
 		writeJsonAtomic(path, { updated: true });
 		const data = readJsonFile<{ updated: boolean }>(path);
 		expect(data.updated).toBe(true);
+	});
+
+	it('does not reuse a same-pid, same-millisecond temp name held by another writer', () => {
+		// Sync writes cannot interleave in one process; the collision is a second
+		// process with the same pid (another PID namespace) in the same millisecond.
+		const now = spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
+		try {
+			const json = join(TEST_ROOT, 'shard.json');
+			const text = join(TEST_ROOT, '.env');
+			for (const target of [json, text]) {
+				mkdirSync(`${target}.tmp.${process.pid}.${Date.now()}`); // the other writer's in-flight temp
+			}
+			for (let i = 0; i < 20; i++) {
+				writeJsonAtomic(json, { i });
+				writeTextAtomic(text, `I=${i}\n`);
+			}
+			expect(readJsonFile(json)).toEqual({ i: 19 });
+			expect(readFileSync(text, 'utf-8')).toBe('I=19\n');
+			expect(existsSync(`${json}.tmp.${process.pid}.${Date.now()}`)).toBe(true);
+		} finally {
+			now.mockRestore();
+		}
 	});
 });

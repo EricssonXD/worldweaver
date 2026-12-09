@@ -1,10 +1,16 @@
 import { writeFileSync, renameSync, readFileSync, mkdirSync, existsSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { randomBytes } from 'node:crypto';
 
 export { existsSync };
 
+// pid + time alone collide across PID namespaces (containers sharing a volume) within 1 ms.
+function tmpPath(filePath: string): string {
+	return `${filePath}.tmp.${process.pid}.${Date.now()}.${randomBytes(6).toString('hex')}`;
+}
+
 export function writeJsonAtomic(filePath: string, data: unknown, mode = 0o640): void {
-	const tmp = `${filePath}.tmp.${process.pid}.${Date.now()}`;
+	const tmp = tmpPath(filePath);
 	const dir = dirname(filePath);
 	if (!existsSync(dir)) {
 		mkdirSync(dir, { recursive: true });
@@ -15,7 +21,7 @@ export function writeJsonAtomic(filePath: string, data: unknown, mode = 0o640): 
 }
 
 export function writeTextAtomic(filePath: string, content: string, mode = 0o640): void {
-	const tmp = `${filePath}.tmp.${process.pid}.${Date.now()}`;
+	const tmp = tmpPath(filePath);
 	const dir = dirname(filePath);
 	if (!existsSync(dir)) {
 		mkdirSync(dir, { recursive: true });
