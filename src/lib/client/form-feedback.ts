@@ -11,9 +11,10 @@ export type Feedback = { kind: 'success' | 'error'; message: string };
 
 /** Decide which toast (if any) a form action result deserves. */
 export function resultFeedback(result: ActionResult, options: FeedbackOptions = {}): Feedback | null {
-	if (result.type === 'redirect') return null;
-	if (result.type === 'success') {
-		const message = typeof options.success === 'function' ? options.success(result.data) : options.success;
+	// Redirects are successful actions too (e.g. delete → list), so they share the success copy.
+	if (result.type === 'success' || result.type === 'redirect') {
+		const data = result.type === 'success' ? result.data : undefined;
+		const message = typeof options.success === 'function' ? options.success(data) : options.success;
 		return message ? { kind: 'success', message } : null;
 	}
 	if (options.error === false) return null;

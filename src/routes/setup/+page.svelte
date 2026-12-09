@@ -1,31 +1,34 @@
 <script lang="ts">
+	import SubmitButton from '$lib/components/submit-button.svelte';
 	import { page } from '$app/state';
 	import { enhance } from '$app/forms';
 	import * as Card from '$lib/components/ui/card';
 	import * as Field from '$lib/components/ui/field';
 	import { Input } from '$lib/components/ui/input';
-	import { Button } from '$lib/components/ui/button';
 
 	let error = $state('');
 	let success = $state(false);
+	let submitting = $state(false);
 </script>
 
-<div class="flex min-h-screen items-center justify-center p-4">
-	<Card.Root class="w-full max-w-md">
+<svelte:head><title>Set up · Worldweaver</title></svelte:head>
+
+<div class="flex min-h-[calc(100dvh-3.5rem)] items-center justify-center p-4">
+	<Card.Root class="w-full max-w-md animate-enter">
 		<Card.Header>
-			<Card.Title>Setup Worldweaver</Card.Title>
+			<Card.Title class="text-lg">Set up Worldweaver</Card.Title>
 			<Card.Description>
 				Create the owner account to get started. The setup token is printed by <code>run.sh</code> when no owner account exists.
 			</Card.Description>
 		</Card.Header>
 		<Card.Content>
 			{#if error}
-				<p class="text-destructive text-sm mb-4">{error}</p>
+				<p class="mb-4 rounded-md bg-destructive/10 p-3 text-sm text-destructive" role="alert">{error}</p>
 			{/if}
 
 			{#if success}
-				<p class="text-green-600 text-sm mb-4">
-					Owner account created! <a href="/login" class="underline">Sign in</a>
+				<p class="mb-4 text-sm text-success" role="status">
+					Owner account created. <a href="/login" class="underline">Sign in</a>
 				</p>
 			{/if}
 
@@ -37,7 +40,9 @@
 					cancel();
 					return;
 				}
+				submitting = true;
 				return async ({ result }) => {
+					if (result.type !== 'success') submitting = false;
 					if (result.type === 'failure') {
 						error = (result.data as Record<string, string>)?.message ?? 'Setup failed';
 					} else if (result.type === 'success') {
@@ -48,7 +53,7 @@
 			}}>
 				<Field.FieldGroup class="gap-4">
 					<Field.Field>
-						<Field.FieldLabel for="token">Setup Token</Field.FieldLabel>
+						<Field.FieldLabel for="token">Setup token</Field.FieldLabel>
 						<Input id="token" name="token" type="text" value={page.url.searchParams.get('token') ?? ''} required />
 					</Field.Field>
 					<Field.Field>
@@ -60,11 +65,11 @@
 						<Input id="password" name="password" type="password" required minlength={12} />
 					</Field.Field>
 					<Field.Field>
-						<Field.FieldLabel for="confirmPassword">Confirm Password</Field.FieldLabel>
+						<Field.FieldLabel for="confirmPassword">Confirm password</Field.FieldLabel>
 						<Input id="confirmPassword" name="confirmPassword" type="password" required />
 					</Field.Field>
 				</Field.FieldGroup>
-				<Button type="submit" class="w-full mt-4">Create Owner Account</Button>
+				<SubmitButton class="mt-4 w-full" pending={submitting} pendingLabel="Creating account…">Create owner account</SubmitButton>
 			</form>
 		</Card.Content>
 	</Card.Root>

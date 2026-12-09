@@ -22,7 +22,7 @@ export class FormPending {
 			return async (event) => {
 				try {
 					if (typeof after === 'function') await after(event);
-					else await event.update();
+					else await event.update({ reset: false }); // keep typed input after a failure
 				} finally {
 					if (this.current === key) this.current = null;
 				}

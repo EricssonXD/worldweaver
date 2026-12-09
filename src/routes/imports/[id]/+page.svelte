@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { LoaderCircle } from '@lucide/svelte';
 	import * as Card from '$lib/components/ui/card';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -266,13 +267,13 @@
 
 <svelte:head><title>Import review · Worldweaver</title></svelte:head>
 
-<main class="mx-auto max-w-4xl p-6">
+<div class="mx-auto max-w-4xl p-4 sm:p-6">
 	<header class="mb-6 flex items-start justify-between gap-4">
-		<div><p class="text-sm font-medium text-muted-foreground">Worldweaver / import review</p><h1 class="mt-2 text-3xl font-bold tracking-tight">Review before creating</h1><p class="mt-2 text-muted-foreground">Detected values are suggestions only. Nothing is created until the final confirmation.</p></div>
+		<div><p class="text-sm font-medium text-muted-foreground"><a href="/imports" class="rounded-md transition-colors duration-150 hover:text-foreground">Import</a> / Review</p><h1 class="mt-2 text-3xl font-bold tracking-tight">Review before creating</h1><p class="mt-2 text-muted-foreground">Detected values are suggestions only. Nothing is created until the final confirmation.</p></div>
 		<Button variant="outline" onclick={cancel} disabled={busy || !canCancel()}>Cancel</Button>
 	</header>
 
-	<p class="mb-4 rounded-md border bg-muted/30 p-3 text-sm" role="status" aria-live="polite"><strong>{session.state.replaceAll('_', ' ')}</strong>{session.receivedOffset && session.expectedSize ? ` · ${session.receivedOffset} / ${session.expectedSize} bytes` : ''}</p>
+	<p class="mb-4 rounded-xl border bg-muted/30 p-3 text-sm tabular-nums" role="status" aria-live="polite"><strong>{session.state.replaceAll('_', ' ')}</strong>{session.receivedOffset && session.expectedSize ? ` · ${session.receivedOffset} / ${session.expectedSize} bytes` : ''}</p>
 	{#if errorMessage}<p class="mb-4 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive" role="alert">{errorMessage}</p>{/if}
 
 	{#if session.state === 'root_selection_required'}
@@ -314,7 +315,7 @@
 					<p><span class="font-medium">Archive bytes:</span> {inventory().totalBytes ?? '—'}</p>
 					<p><span class="font-medium">World roots:</span> {(inventory().worldRoots ?? []).join(', ') || 'none detected'}</p>
 					<p><span class="font-medium">Imported entries:</span> {includePaths().length}</p>
-					{#if inventory().warnings?.length}<ul class="list-disc pl-5 text-amber-700">{#each inventory().warnings ?? [] as warning}<li>{warning}</li>{/each}</ul>{/if}
+					{#if inventory().warnings?.length}<ul class="list-disc pl-5 text-warning">{#each inventory().warnings ?? [] as warning}<li>{warning}</li>{/each}</ul>{/if}
 				</Card.Content>
 			</Card.Root>
 
@@ -385,16 +386,16 @@
 				<Card.Header><Card.Title>Final confirmation</Card.Title><Card.Description>This creates a new shard and applies only the exact include set above.</Card.Description></Card.Header>
 				<Card.Content class="grid gap-4">
 					<label class="flex items-start gap-2 text-sm" for="include-confirm"><input id="include-confirm" type="checkbox" bind:checked={confirmInclude} /><span>I reviewed the archive contents and understand the source must remain stopped. The new server will run the selected custom JAR.</span></label>
-					<p class="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm" role="alert">All regular files from this archive, including JARs, mods, scripts, and configs, will be imported. Only safe archive paths and file types are accepted.</p>
+					<p class="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm" role="alert">All regular files from this archive, including JARs, mods, scripts, and configs, will be imported. Only safe archive paths and file types are accepted.</p>
 					<Button onclick={attach} disabled={busy || !confirmInclude}>Create, import, and start</Button>
 				</Card.Content>
 			</Card.Root>
 		{/if}
 	{:else if session.state === 'verifying'}
-		<Card.Root><Card.Content class="grid gap-2 py-10 text-center"><p class="font-medium">Verifying archive</p><p class="text-sm text-muted-foreground">{stateMessage()}</p></Card.Content></Card.Root>
+		<Card.Root><Card.Content class="grid justify-items-center gap-2 py-10 text-center"><LoaderCircle class="size-5 animate-spin text-muted-foreground" aria-hidden="true" /><p class="font-medium">Verifying archive…</p><p class="text-sm text-muted-foreground">{stateMessage()}</p></Card.Content></Card.Root>
 	{:else if ['transfer_interrupted', 'apply_interrupted', 'rollback_interrupted', 'manual_recovery_required', 'failed', 'cancelled', 'expired', 'succeeded', 'applied_unverified'].includes(session.state)}
 		<Card.Root><Card.Content class="grid gap-4 py-10 text-center"><p class="font-medium">{stateMessage()}</p><p class="text-sm text-muted-foreground">This page will not continue polling.</p>{#if canReturnToImports()}<div class="flex flex-wrap justify-center gap-2"><Button variant="outline" onclick={chooseAnotherArchive}>Return to imports</Button>{#if canRemoveSession()}<Button variant="ghost" onclick={removeSession} disabled={busy}>Remove session</Button>{/if}</div>{/if}</Card.Content></Card.Root>
 	{:else}
-		<Card.Root><Card.Content class="grid gap-2 py-10 text-center"><p class="font-medium">{stateMessage()}</p><p class="text-sm text-muted-foreground">This page will refresh while the import is in progress.</p></Card.Content></Card.Root>
+		<Card.Root><Card.Content class="grid justify-items-center gap-2 py-10 text-center"><LoaderCircle class="size-5 animate-spin text-muted-foreground" aria-hidden="true" /><p class="font-medium">{stateMessage()}</p><p class="text-sm text-muted-foreground">This page will refresh while the import is in progress.</p></Card.Content></Card.Root>
 	{/if}
-</main>
+</div>

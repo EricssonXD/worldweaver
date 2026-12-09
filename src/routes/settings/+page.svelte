@@ -1,8 +1,9 @@
 <script lang="ts">
+	import SubmitButton from '$lib/components/submit-button.svelte';
+	import { FormPending } from '$lib/client/form-pending.svelte';
 	import { enhance } from '$app/forms';
 	import * as Card from '$lib/components/ui/card';
 	import * as Field from '$lib/components/ui/field';
-	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { untrack } from 'svelte';
 
@@ -15,6 +16,7 @@
 	let message = $state('');
 	let updateMessage = $state('');
 	let httpsMessage = $state('');
+	const pending = new FormPending();
 
 	const submit = () => {
 		message = '';
@@ -63,10 +65,9 @@
 
 <svelte:head><title>Settings · Worldweaver</title></svelte:head>
 
-<div class="mx-auto max-w-3xl p-6">
+<div class="mx-auto max-w-3xl p-4 sm:p-6">
 	<div class="mb-6">
-		<p class="text-sm font-medium text-primary">Worldweaver</p>
-		<h1 class="text-3xl font-bold tracking-tight">Settings</h1>
+		<h1 class="text-3xl font-semibold">Settings</h1>
 		<p class="mt-2 text-muted-foreground">Manage integrations used across your shards.</p>
 	</div>
 
@@ -76,15 +77,15 @@
 			<Card.Description>The API key is stored on the server and is never sent back to the browser.</Card.Description>
 		</Card.Header>
 		<Card.Content>
-			{#if message}<p class="mb-4 rounded-md border bg-muted/30 p-3 text-sm" role="status">{message}</p>{/if}
+			{#if message}<p class="mb-4 rounded-md border bg-muted/30 p-3 text-sm" role="status" aria-live="polite">{message}</p>{/if}
 			{#if form?.message}<p class="mb-4 rounded-md bg-destructive/10 p-3 text-sm text-destructive" role="alert">{form.message}</p>{/if}
-			<form method="post" action="?/save" use:enhance={submit} class="flex flex-col gap-4">
+			<form method="post" action="?/save" use:enhance={pending.enhance('save', submit, { error: false })} class="flex flex-col gap-4">
 				<Field.Field>
 					<Field.FieldLabel for="curseforgeApiKey">API key</Field.FieldLabel>
 					<Input id="curseforgeApiKey" name="curseforgeApiKey" type="password" autocomplete="new-password" placeholder={configured ? 'Enter a new key to replace it' : 'Paste your CurseForge API key'} />
 					<Field.FieldDescription>{configured ? `Configured: ${preview}. Leave blank to clear it.` : 'Required for CurseForge modpack search and installation.'}</Field.FieldDescription>
 				</Field.Field>
-				<Button type="submit">Save API key</Button>
+				<SubmitButton class="self-start" pending={pending.is('save')} pendingLabel="Saving…">Save API key</SubmitButton>
 			</form>
 		</Card.Content>
 	</Card.Root>
@@ -97,11 +98,11 @@
 		<Card.Content>
 			{#if httpsMessage}<p class="mb-4 rounded-md border bg-muted/30 p-3 text-sm" role="status" aria-live="polite">{httpsMessage}</p>{/if}
 			{#if httpsApplyState === 'failed'}<p class="mb-4 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive" role="alert">The last HTTPS settings apply failed. Check the deployment logs and try again.</p>{/if}
-			<form method="post" action="?/saveHttps" use:enhance={submitHttps} class="flex flex-col gap-4">
+			<form method="post" action="?/saveHttps" use:enhance={pending.enhance('https', submitHttps, { error: false })} class="flex flex-col gap-4">
 				<Field.FieldGroup class="gap-4">
 					<Field.Field>
 						<Field.FieldLabel for="httpsEnabled">Enable LAN HTTPS</Field.FieldLabel>
-						<label class="flex items-start gap-2 text-sm"><input id="httpsEnabled" name="httpsEnabled" type="checkbox" value="on" checked={httpsSettings.enabled} /><span>Expose the optional HTTPS gateway on port 25555 on every IPv4 host interface.</span></label>
+						<label class="flex items-start gap-2 text-sm font-normal"><input class="mt-0.5" id="httpsEnabled" name="httpsEnabled" type="checkbox" value="on" checked={httpsSettings.enabled} /><span>Expose the optional HTTPS gateway on port 25555 on every IPv4 host interface.</span></label>
 					</Field.Field>
 					<Field.Field>
 						<Field.FieldLabel for="httpsHost">Certificate host or IPv4 address</Field.FieldLabel>
@@ -115,11 +116,11 @@
 					</Field.Field>
 					<Field.Field>
 						<Field.FieldLabel for="httpsOrigins">Allowed browser origins</Field.FieldLabel>
-						<textarea id="httpsOrigins" name="httpsOrigins" rows="3" spellcheck="false" class="min-h-20 rounded-md border bg-background px-3 py-2 text-sm" value={httpsSettings.origins}></textarea>
+						<textarea id="httpsOrigins" name="httpsOrigins" rows="3" spellcheck="false" class="min-h-20 rounded-2xl border-input bg-background px-3 py-2 text-sm shadow-xs dark:bg-input/30" value={httpsSettings.origins}></textarea>
 						<Field.FieldDescription>Comma-separated exact origins. Paths, wildcards, and query strings are rejected.</Field.FieldDescription>
 					</Field.Field>
 				</Field.FieldGroup>
-				<Button type="submit" disabled={httpsApplyState === 'applying'}>{httpsApplyState === 'applying' ? 'Applying…' : 'Save and apply HTTPS settings'}</Button>
+				<SubmitButton class="self-start" pending={pending.is('https') || httpsApplyState === 'applying'} pendingLabel="Applying…">Save and apply HTTPS settings</SubmitButton>
 			</form>
 		</Card.Content>
 	</Card.Root>
@@ -131,14 +132,15 @@
 		</Card.Header>
 		<Card.Content>
 			{#if updateMessage || updateState === 'complete' || updateState === 'failed'}
-				<p class="mb-4 rounded-md border bg-muted/30 p-3 text-sm" role="status">
+				<p class="mb-4 rounded-md border bg-muted/30 p-3 text-sm" role="status" aria-live="polite">
 					{updateMessage || data.updateStatus.message}
 				</p>
 			{/if}
-			<form method="post" action="?/update" use:enhance={submitUpdate}>
-				<Button type="submit" disabled={updateState === 'updating' || updateState === 'restarting'}>
-					{updateState === 'updating' ? 'Downloading…' : updateState === 'restarting' ? 'Restarting…' : 'Update Worldweaver'}
-				</Button>
+			<form method="post" action="?/update" use:enhance={pending.enhance('update', submitUpdate, { error: false })}>
+				<SubmitButton
+					pending={pending.is('update') || updateState === 'updating' || updateState === 'restarting'}
+					pendingLabel={updateState === 'restarting' ? 'Restarting…' : updateState === 'updating' ? 'Downloading…' : 'Starting update…'}
+				>Update Worldweaver</SubmitButton>
 			</form>
 		</Card.Content>
 	</Card.Root>

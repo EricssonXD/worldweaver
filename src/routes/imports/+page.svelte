@@ -1,4 +1,5 @@
 <script lang="ts">
+	import SubmitButton from '$lib/components/submit-button.svelte';
 	import * as Card from '$lib/components/ui/card';
 	import { Button } from '$lib/components/ui/button';
 	import { uploadImportArchive } from '$lib/client/import-upload';
@@ -67,9 +68,9 @@
 
 <svelte:head><title>Import a world · Worldweaver</title></svelte:head>
 
-<main class="mx-auto max-w-3xl p-6">
+<div class="mx-auto max-w-3xl p-4 sm:p-6">
 	<header class="mb-8">
-		<p class="text-sm font-medium text-muted-foreground">Worldweaver / migration</p>
+		<p class="text-sm font-medium text-muted-foreground">Import</p>
 		<h1 class="mt-2 text-3xl font-bold tracking-tight">Import an existing world</h1>
 		<p class="mt-2 max-w-2xl text-muted-foreground">Start from a stopped and flushed Minecraft server. Worldweaver imports the archive into a custom-JAR shard without pinning a Minecraft version.</p>
 	</header>
@@ -79,10 +80,10 @@
 	{#if sessions.length}
 		<section class="mb-6 grid gap-3" aria-labelledby="sessions-heading">
 			<div><h2 id="sessions-heading" class="text-lg font-semibold">Import sessions</h2><p class="text-sm text-muted-foreground">Open an active session to monitor it, cancel it, or start over.</p></div>
-			{#each sessions as session}
-				<Card.Root><Card.Content class="flex flex-wrap items-center justify-between gap-3 p-4">
-					<div class="min-w-0"><a class="font-medium hover:text-primary" href={`/imports/${session.id}`}>{session.sourceMode.replaceAll('_', ' ')}</a><p class="text-sm text-muted-foreground">{session.state.replaceAll('_', ' ')} · {session.receivedOffset}{session.expectedSize ? ` / ${session.expectedSize} bytes` : ''}</p></div>
-					<div class="flex items-center gap-2"><a class="rounded-md border px-3 py-2 text-sm hover:bg-muted" href={`/imports/${session.id}`}>Manage</a>{#if ['succeeded', 'applied_unverified', 'failed', 'cancelled', 'expired'].includes(session.state)}<Button variant="ghost" size="sm" onclick={() => removeSession(session.id)}>Remove</Button>{/if}</div>
+			{#each sessions as session, index (session.id)}
+				<Card.Root size="sm" class="animate-enter" style="--i: {index}"><Card.Content class="flex flex-wrap items-center justify-between gap-3">
+					<div class="min-w-0"><a class="font-medium hover:text-primary" href={`/imports/${session.id}`}>{session.sourceMode.replaceAll('_', ' ')}</a><p class="text-sm text-muted-foreground tabular-nums">{session.state.replaceAll('_', ' ')} · {session.receivedOffset}{session.expectedSize ? ` / ${session.expectedSize} bytes` : ''}</p></div>
+					<div class="flex items-center gap-2"><Button variant="outline" size="sm" href={`/imports/${session.id}`}>Manage</Button>{#if ['succeeded', 'applied_unverified', 'failed', 'cancelled', 'expired'].includes(session.state)}<Button variant="ghost" size="sm" onclick={() => removeSession(session.id)}>Remove</Button>{/if}</div>
 				</Card.Content></Card.Root>
 			{/each}
 		</section>
@@ -93,13 +94,13 @@
 			<Card.Header><Card.Title id="source-heading">On this host</Card.Title><Card.Description>Select a <code>.tar.zst</code>, <code>.tar</code>, or <code>.zip</code> from the service-owned imports folder.</Card.Description></Card.Header>
 			<Card.Content class="grid gap-4">
 				<label class="grid gap-2 text-sm font-medium" for="source">Archive
-					<select id="source" bind:value={sourceName} class="h-10 rounded-md border bg-background px-3" disabled={busy}>
+					<select id="source" bind:value={sourceName} class="h-9 rounded-4xl border-input bg-background px-3 text-sm font-normal shadow-xs dark:bg-input/30" disabled={busy}>
 						<option value="">Choose an archive</option>
 						{#each data.sources as source}<option value={source.name}>{source.name} · {Math.ceil(source.size / 1024 / 1024)} MB</option>{/each}
 					</select>
 				</label>
 				<label class="flex items-start gap-2 text-sm" for="host-stopped"><input id="host-stopped" type="checkbox" bind:checked={sourceStopped} disabled={busy} /><span>I stopped the source server and ran <code>save-all flush</code>.</span></label>
-				<Button disabled={busy || !sourceName || !sourceStopped} onclick={importHostArchive}>{busy ? 'Staging…' : 'Inspect archive'}</Button>
+				<SubmitButton type="button" disabled={busy || !sourceName || !sourceStopped} pending={busy && progress === 0} pendingLabel="Staging…" onclick={importHostArchive}>Inspect archive</SubmitButton>
 				{#if data.sources.length === 0}<p class="text-sm text-muted-foreground">No eligible archives found.</p>{/if}
 			</Card.Content>
 		</Card.Root>
@@ -108,11 +109,11 @@
 			<Card.Header><Card.Title>From this computer</Card.Title><Card.Description>Upload a prebuilt archive in resumable chunks. No server folder or URL is accepted.</Card.Description></Card.Header>
 			<Card.Content class="grid gap-4">
 				<label class="grid gap-2 text-sm font-medium" for="archive">Archive file
-					<input id="archive" bind:this={fileInput} type="file" accept=".tar.zst,.tar,.zip,application/zstd,application/x-tar,application/zip" onchange={importLocalArchive} disabled={busy} class="block w-full rounded-md border p-2 text-sm" />
+					<input id="archive" bind:this={fileInput} type="file" accept=".tar.zst,.tar,.zip,application/zstd,application/x-tar,application/zip" onchange={importLocalArchive} disabled={busy} class="block w-full rounded-2xl border border-input p-2 text-sm font-normal file:mr-3 file:rounded-4xl file:border-0 file:bg-muted file:px-3 file:py-1 file:text-sm file:font-medium" />
 				</label>
-				{#if busy && progress > 0}<p class="text-sm text-muted-foreground" role="status" aria-live="polite">Uploading {progress}%</p>{/if}
+				{#if busy && progress > 0}<div class="flex flex-col gap-1.5"><div class="h-1.5 overflow-hidden rounded-full bg-muted"><div class="h-full origin-left bg-brand transition-transform duration-300 ease-out" style="transform: scaleX({progress / 100})"></div></div><p class="text-sm text-muted-foreground tabular-nums" role="status" aria-live="polite">Uploading… {progress}%</p></div>{/if}
 				<p class="text-sm text-muted-foreground">The source must already be stopped and flushed. Regular files, including the server JAR, are imported as-is.</p>
 			</Card.Content>
 		</Card.Root>
 	</section>
-</main>
+</div>

@@ -16,8 +16,9 @@ describe('resultFeedback', () => {
 		expect(resultFeedback({ type: 'error', error: new Error('boom') })).toEqual({ kind: 'error', message: 'boom' });
 	});
 
-	test('error toasts can be disabled and redirects are silent', () => {
+	test('error toasts can be disabled; redirects count as success', () => {
 		expect(resultFeedback({ type: 'failure', status: 400, data: { message: 'x' } }, { error: false })).toBeNull();
-		expect(resultFeedback({ type: 'redirect', status: 303, location: '/' }, { success: 'Saved' })).toBeNull();
+		expect(resultFeedback({ type: 'redirect', status: 303, location: '/' })).toBeNull();
+		expect(resultFeedback({ type: 'redirect', status: 303, location: '/' }, { success: 'Deleted' })).toEqual({ kind: 'success', message: 'Deleted' });
 	});
 });
