@@ -100,6 +100,22 @@ HTTPS access**. Saving validates the exact origins, writes the deployment
 configuration, and recreates the Worldweaver Compose services; the current
 browser session may briefly reconnect.
 
+## Add extra mods to a managed pack
+
+Start an exact Modrinth or CurseForge pack release once to install it, then stop
+it. In the shard's **Settings → Mods**, select **Add mod**. Upload a trusted
+`.jar` (up to 15 MiB), or search Modrinth or CurseForge and choose an exact
+release compatible with the installed Minecraft version and loader. CurseForge
+search requires a configured CurseForge API key; only files the provider makes
+available for download are listed. CurseForge does not confirm server support;
+check the mod’s documentation before adding it.
+
+Extra mods are separate from pack mods and included in shard backups. Back up
+your world and install any dependencies yourself. Start the shard to load new
+mods. Remove all extra mods before updating the pack; verified runtime copies
+are cleared on removal while the shard is stopped. Duplicate-ID checks skip
+descriptors in existing JARs larger than 64 MiB, but filename checks still apply.
+
 ## Development
 
 ```sh

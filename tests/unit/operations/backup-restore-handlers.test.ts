@@ -3,11 +3,15 @@ import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createTestDatabase } from '../../../src/lib/server/adapters/persistence/database';
-import { createOperation } from '../../../src/lib/server/adapters/persistence/operation-store';
+import { claimOperation, createOperation, hasPendingBackupOrRestore } from '../../../src/lib/server/adapters/persistence/operation-store';
 import { createBackupShardHandler } from '../../../src/lib/server/operations/handlers/backup-shard';
 import { createRestoreShardHandler } from '../../../src/lib/server/operations/handlers/restore-shard';
 import { DriverRegistry } from '../../../src/lib/server/drivers/registry';
 import { PaperDriver } from '../../../src/lib/server/drivers/minecraft-paper';
+import { ModrinthDriver } from '../../../src/lib/server/drivers/minecraft-modrinth';
+import { installExtraMod } from '../../../src/lib/server/adapters/filesystem/extra-mods';
+import { EXTRA_MODS_DIRECTORY } from '../../../src/lib/server/core/extra-mods';
+import { modJar } from '../../helpers/mod-jar';
 import { createBackupArchive } from '../../../src/lib/server/adapters/backup/archive';
 import { readManifest } from '../../../src/lib/server/adapters/filesystem/manifest-repo';
 import type { ContainerRuntime, CommandResult } from '../../../src/lib/server/contracts/container-runtime';
@@ -29,6 +33,10 @@ class FakeRuntime implements ContainerRuntime {
 	streamPull(): ReadableStream<Uint8Array> { return new ReadableStream(); }
 	async up(): Promise<void> { this.state = 'running'; this.upCalls++; }
 	async stop(): Promise<void> { this.state = 'stopped'; this.stopCalls++; }
+	async assertStopped(): Promise<void> {
+		if (!['created', 'stopped', 'exited'].includes(this.state)) throw new Error('Container is not stopped');
+	}
+	async removeContainer(): Promise<void> { this.state = 'stopped'; }
 	async down(): Promise<void> { this.state = 'stopped'; }
 	async inspect(): Promise<ContainerObservation | null> {
 		return { containerName: 'ww-test-1', state: this.state, status: this.state, labels: {} };
@@ -95,7 +103,7 @@ function makeDb(): Database {
 }
 
 function getOp(db: Database, id: string) {
-	return db.query('SELECT * FROM operations WHERE id = ?').get(id) as { status: string; stage: string };
+	return db.query('SELECT * FROM operations WHERE id = ?').get(id) as { status: string; stage: string; message: string };
 }
 
 let db: Database;
@@ -145,12 +153,38 @@ describe('BACKUP operation', () => {
 		const opId = 'op-backup-2';
 		createOperation(db, opId, 'BACKUP', SHARD_ID, 'minecraft', 'test-world');
 
+		expect(hasPendingBackupOrRestore(db, SHARD_ID)).toBe(true);
+		claimOperation(db, opId);
+		const up = runtime.up.bind(runtime);
+		runtime.up = async () => {
+			expect(getOp(db, opId)).toMatchObject({ status: 'running', stage: 'restart' });
+			expect(hasPendingBackupOrRestore(db, SHARD_ID)).toBe(true);
+			await up();
+		};
 		await handler(db, { ...getOp(db, opId), id: opId, kind: 'BACKUP', shardId: SHARD_ID, shardType: 'minecraft', shardSlug: 'test-world' } as never);
 
 		expect(getOp(db, opId).status).toBe('succeeded');
+		expect(hasPendingBackupOrRestore(db, SHARD_ID)).toBe(false);
 		expect(runtime.stopCalls).toBe(1); // stopped for consistency
 		expect(runtime.upCalls).toBe(1); // restarted after
 		expect(runtime.execCalls).toHaveLength(0); // no rcon
+	});
+
+	it.each([false, true])('reports archive or restart failure (archive fails: %s)', async (noData) => {
+		process.env.WORLDWEAVER_TERMINAL_TRANSPORT = 'pty';
+		const stop = runtime.stop.bind(runtime);
+		runtime.stop = async () => {
+			await stop();
+			if (noData) rmSync(join(SHARD_ROOT, 'data'), { recursive: true });
+		};
+		runtime.up = async () => { throw new Error('restart failed'); };
+		const opId = 'op-backup-cleanup';
+		createOperation(db, opId, 'BACKUP', SHARD_ID, 'minecraft', 'test-world');
+		await createBackupShardHandler(ROOT, registry, runtime)(db, { id: opId, shardId: SHARD_ID, shardType: 'minecraft', shardSlug: 'test-world' } as never);
+		const op = getOp(db, opId);
+		expect(op.status).toBe('failed');
+		if (noData) expect(op.message).not.toBe('restart failed');
+		else expect(op.message).toBe('restart failed');
 	});
 
 	it('marks the operation failed when a save command fails', async () => {
@@ -166,7 +200,7 @@ describe('BACKUP operation', () => {
 });
 
 describe('RESTORE operation', () => {
-	it('restores data via atomic swap and keeps a safety backup', async () => {
+	it.each([false, true])('checks live state after extraction and never swaps before a confirmed stop (stop works: %s)', async (stopWorks) => {
 		// Create a backup, then corrupt the live data.
 		const created = await createBackupArchive({
 			shardRoot: SHARD_ROOT,
@@ -180,17 +214,54 @@ describe('RESTORE operation', () => {
 		const opId = 'op-restore-1';
 		createOperation(db, opId, 'RESTORE', SHARD_ID, 'minecraft', 'test-world');
 		db.run('UPDATE operations SET details_json = ? WHERE id = ?', [JSON.stringify({ backupId: created.backupId }), opId]);
+		const inspect = runtime.inspect.bind(runtime);
+		runtime.state = 'stopped';
+		runtime.inspect = async () => {
+			if (getOp(db, opId).stage === 'extract') runtime.state = 'running';
+			return inspect();
+		};
+		if (!stopWorks) runtime.stop = async () => { runtime.stopCalls++; };
 
 		await handler(db, { ...getOp(db, opId), id: opId, kind: 'RESTORE', shardId: SHARD_ID, shardType: 'minecraft', shardSlug: 'test-world', detailsJson: JSON.stringify({ backupId: created.backupId }) } as never);
 
 		const op = getOp(db, opId);
-		expect(op.status).toBe('succeeded');
-		// Data restored, safety backup retained in the operation tmp dir.
-		expect(readFileSync(join(SHARD_ROOT, 'data', 'world', 'level.dat'), 'utf8')).toBe('original-world');
-		expect(readFileSync(join(ROOT, 'tmp', opId, 'previous-data', 'world', 'level.dat'), 'utf8')).toBe('corrupted-world');
-		// Shard was running → stopped, then started.
 		expect(runtime.stopCalls).toBe(1);
+		const previous = join(ROOT, 'tmp', opId, 'previous-data', 'world', 'level.dat');
+		if (!stopWorks) {
+			expect(op.status).toBe('failed');
+			expect(readFileSync(join(SHARD_ROOT, 'data', 'world', 'level.dat'), 'utf8')).toBe('corrupted-world');
+			expect(existsSync(previous)).toBe(false);
+			return;
+		}
+		expect(op.status).toBe('succeeded');
+		expect(readFileSync(join(SHARD_ROOT, 'data', 'world', 'level.dat'), 'utf8')).toBe('original-world');
+		expect(readFileSync(previous, 'utf8')).toBe('corrupted-world');
 		expect(runtime.upCalls).toBe(1);
+	});
+
+	it.each(['packA', 'packB'])('restores extra mods only when their installed pack matches %s', async (currentPin) => {
+		const data = join(SHARD_ROOT, 'data');
+		const manifest = { ...readManifest(SHARD_ROOT)!, driver: 'minecraft.modrinth' as const, game: { modpackProjectId: 'packP', modpackVersionId: 'packA' } };
+		writeFileSync(join(data, '.modrinth-modpack-manifest.json'), JSON.stringify({ versionId: 'packA', files: [], dependencies: { minecraft: '1.20.1', 'fabric-loader': '0.15.0' } }));
+		installExtraMod(data, manifest, 'extra.jar', modJar('extra'));
+		const created = await createBackupArchive({ shardRoot: SHARD_ROOT, manifest, consistencyMethod: 'stopped', tmpWorkspace: join(ROOT, 'tmp', 'prior') });
+		writeFileSync(join(SHARD_ROOT, 'shard.json'), JSON.stringify({ ...manifest, game: { ...manifest.game, modpackVersionId: currentPin } }));
+		rmSync(join(data, EXTRA_MODS_DIRECTORY), { recursive: true });
+		registry.register(ModrinthDriver);
+		const handler = createRestoreShardHandler(ROOT, runtime, undefined, registry);
+		const opId = 'op-restore-extras';
+		createOperation(db, opId, 'RESTORE', SHARD_ID, 'minecraft', 'test-world');
+		await handler(db, { ...getOp(db, opId), id: opId, kind: 'RESTORE', shardId: SHARD_ID, shardType: 'minecraft', shardSlug: 'test-world', detailsJson: JSON.stringify({ backupId: created.backupId }) } as never);
+		if (currentPin === 'packA') {
+			expect(getOp(db, opId).status).toBe('succeeded');
+			expect(readFileSync(join(data, EXTRA_MODS_DIRECTORY, 'extra.jar'))).toEqual(modJar('extra'));
+			expect(readFileSync(join(SHARD_ROOT, 'compose.yaml'), 'utf8')).toContain('MODS: /extras');
+			expect(runtime.upCalls).toBe(1);
+		} else {
+			expect(getOp(db, opId).status).toBe('failed');
+			expect(existsSync(join(data, EXTRA_MODS_DIRECTORY))).toBe(false);
+			expect(runtime.stopCalls).toBe(0);
+		}
 	});
 
 	it('rejects a backup for a different shard without touching data', async () => {

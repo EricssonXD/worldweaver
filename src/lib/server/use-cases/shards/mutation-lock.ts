@@ -1,6 +1,15 @@
 import type { MutationLockStore } from '$lib/server/contracts/mutation-lock';
 import { WorldweaverError } from '$lib/server/core/errors';
 
+const activeShardActions = new Set<string>();
+
+export async function withShardAction<T>(shardId: string, run: () => Promise<T>): Promise<T> {
+	if (activeShardActions.has(shardId)) throw new WorldweaverError('SHARD_BUSY', 'Another shard action is in progress');
+	activeShardActions.add(shardId);
+	try { return await run(); }
+	finally { activeShardActions.delete(shardId); }
+}
+
 export function acquireShardMutation(options: {
 	locks: MutationLockStore;
 	shardId: string;

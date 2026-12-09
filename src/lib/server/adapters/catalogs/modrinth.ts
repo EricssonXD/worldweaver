@@ -7,6 +7,9 @@ import type {
 } from '$lib/server/contracts/catalog';
 import { WorldweaverError } from '$lib/server/core/errors';
 import { fetchCatalogJson } from './http';
+import type { ModArtifact, ModCatalog } from '$lib/server/contracts/mod-catalog';
+import type { PackCompatibility } from '$lib/server/core/extra-mods';
+import { isDownloadableMod } from './mod-artifact';
 
 const BASE_URL = process.env.WORLDWEAVER_TEST_MODE === '1'
 	? process.env.WORLDWEAVER_MODRINTH_BASE_URL ?? 'https://api.modrinth.com/v2'
@@ -35,10 +38,13 @@ interface ModrinthFile {
 	filename: string;
 	hashes: { sha1?: string; sha512?: string };
 	size: number;
+	primary?: boolean;
 }
 
 interface ModrinthVersion {
 	id: string;
+	project_id?: string;
+	status?: string;
 	version_number: string;
 	game_versions: string[];
 	loaders: string[];
@@ -85,7 +91,20 @@ function isModrinthVersion(value: unknown): value is ModrinthVersion {
 	);
 }
 
-export class ModrinthCatalog implements Catalog {
+function modArtifact(value: unknown, project: string, pack: PackCompatibility): ModArtifact | null {
+	if (!isModrinthVersion(value) || value.project_id !== project || !value.game_versions.includes(pack.minecraft) ||
+		!value.loaders.includes(pack.loader) || value.status === 'draft' || !Array.isArray(value.files)) return null;
+	const files = value.files.filter((file) => typeof file?.filename === 'string' && file.filename.endsWith('.jar'));
+	const file = files.find((item) => item.primary) ?? (files.length === 1 ? files[0] : undefined);
+	if (!file) return null;
+	const artifact: ModArtifact = {
+		id: value.id, label: value.version_number, filename: file.filename, size: file.size, url: file.url,
+		algorithm: file.hashes?.sha512 ? 'sha512' : 'sha1', hash: file.hashes?.sha512 ?? file.hashes?.sha1 ?? ''
+	};
+	return isDownloadableMod(artifact, 'modrinth') ? artifact : null;
+}
+
+export class ModrinthCatalog implements Catalog, ModCatalog {
 	readonly name = 'modrinth';
 
 	async search(query: string, limit = 10): Promise<CatalogSearchResult[]> {
@@ -93,13 +112,23 @@ export class ModrinthCatalog implements Catalog {
 	}
 
 	async searchPage(query: string, options: CatalogSearchOptions = {}): Promise<CatalogSearchPage> {
+		return this.searchProjects(query, options);
+	}
+
+	async searchMods(query: string, pack: PackCompatibility): Promise<CatalogSearchResult[]> {
+		return (await this.searchProjects(query, { limit: 12 }, pack)).results;
+	}
+
+	private async searchProjects(query: string, options: CatalogSearchOptions, pack?: PackCompatibility): Promise<CatalogSearchPage> {
 		if (!query || query.length > 200) {
 			throw new WorldweaverError('VALIDATION_FAILED', 'Search query must be 1-200 characters');
 		}
 
 		const offset = Math.max(options.offset ?? 0, 0);
 		const limit = Math.min(Math.max(options.limit ?? 12, 1), 100);
-		const facets = JSON.stringify([['project_type:modpack']]);
+		const facets = JSON.stringify(pack
+			? [['project_type:mod'], [`versions:${pack.minecraft}`], [`categories:${pack.loader}`], ['server_side:required', 'server_side:optional']]
+			: [['project_type:modpack']]);
 		const params = new URLSearchParams({ query, facets, offset: String(offset), limit: String(limit) });
 		const data = await fetchCatalogJson<ModrinthSearchResponse>({
 			url: `${BASE_URL}/search?${params}`,
@@ -113,12 +142,37 @@ export class ModrinthCatalog implements Catalog {
 		const totalHits = data.total_hits ?? data.hits.length;
 		const pageOffset = data.offset ?? offset;
 		return {
-			results: data.hits.map(toSearchResult),
+			results: (pack ? data.hits.filter((hit) => hit?.project_type === 'mod').slice(0, limit) : data.hits).map(toSearchResult),
 			totalHits,
 			offset: pageOffset,
 			limit: data.limit ?? limit,
 			hasNextPage: pageOffset + data.hits.length < totalHits
 		};
+	}
+
+	private async assertModProject(project: string): Promise<void> {
+		const data = await fetchCatalogJson<{ id: string; project_type: string; server_side: string }>({
+			url: `${BASE_URL}/project/${encodeURIComponent(project)}`, provider: 'Modrinth'
+		});
+		if (data?.id !== project || data.project_type !== 'mod' || !['required', 'optional'].includes(data.server_side)) {
+			throw new WorldweaverError('VALIDATION_FAILED', 'Select a Modrinth mod that supports servers');
+		}
+	}
+
+	async modReleases(project: string, pack: PackCompatibility): Promise<ModArtifact[]> {
+		await this.assertModProject(project);
+		const params = new URLSearchParams({ game_versions: JSON.stringify([pack.minecraft]), loaders: JSON.stringify([pack.loader]), limit: '25', include_changelog: 'false' });
+		const data = await fetchCatalogJson<unknown>({ url: `${BASE_URL}/project/${encodeURIComponent(project)}/version?${params}`, provider: 'Modrinth' });
+		if (!Array.isArray(data)) throw new WorldweaverError('CATALOG_RESPONSE_INVALID', 'Modrinth versions response is malformed');
+		return data.map((version) => modArtifact(version, project, pack)).filter((value) => value !== null).slice(0, 25);
+	}
+
+	async modRelease(project: string, release: string, pack: PackCompatibility): Promise<ModArtifact> {
+		await this.assertModProject(project);
+		const version = await fetchCatalogJson<unknown>({ url: `${BASE_URL}/version/${encodeURIComponent(release)}?include_changelog=false`, provider: 'Modrinth' });
+		const artifact = modArtifact(version, project, pack);
+		if (!artifact || artifact.id !== release) throw new WorldweaverError('VALIDATION_FAILED', 'Release is not an installable match for this pack');
+		return artifact;
 	}
 
 	async getVersions(projectId: string): Promise<CatalogVersion[]> {

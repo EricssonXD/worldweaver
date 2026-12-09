@@ -1,0 +1,101 @@
+import { join } from 'node:path';
+import { getAppServices } from '$lib/server/composition';
+import { DockerCliRuntime } from '$lib/server/adapters/runtime/docker-cli';
+import { resolveRoot } from '$lib/server/adapters/filesystem/root';
+import { scanManifests } from '$lib/server/adapters/filesystem/manifest-repo';
+import { installedExtraModPack, installExtraMod, removeExtraMod } from '$lib/server/adapters/filesystem/extra-mods';
+import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
+import { hasRunningOperation } from '$lib/server/adapters/persistence/operation-store';
+import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
+import { downloadModArtifact } from '$lib/server/adapters/catalogs/mod-artifact';
+import { reconcileShards } from '$lib/server/use-cases/shards/reconcile';
+import { withShardAction } from '$lib/server/use-cases/shards/mutation-lock';
+import { supportsExtraMods, type ModPlatform } from '$lib/server/core/extra-mods';
+import { WorldweaverError } from '$lib/server/core/errors';
+
+function extraModShard(id: string) {
+	const root = resolveRoot();
+	const entry = scanManifests(root).valid.find((item) => item.manifest.id === id);
+	if (!entry) throw new WorldweaverError('SHARD_NOT_FOUND', 'Shard not found');
+	if (!supportsExtraMods(entry.manifest)) throw new WorldweaverError('SHARD_STATE_CONFLICT', 'Extra mods require a pinned Modrinth or CurseForge pack on the managed Minecraft image');
+	return { root, shard: entry.manifest, dataDir: join(entry.shardRoot, 'data') };
+}
+
+function provider(platform: unknown): ModPlatform {
+	if (platform === 'modrinth' || platform === 'curseforge') return platform;
+	throw new WorldweaverError('VALIDATION_FAILED', 'Select a mod provider');
+}
+
+function idFor(input: unknown, platform: ModPlatform): string {
+	const valid = platform === 'modrinth' ? /^[a-zA-Z0-9]{1,32}$/ : /^[1-9]\d{0,9}$/;
+	if (typeof input !== 'string' || !valid.test(input)) throw new WorldweaverError('VALIDATION_FAILED', 'Invalid project or release ID');
+	return input;
+}
+
+export async function browseExtraMods(id: string, params: URLSearchParams) {
+	const platform = provider(params.get('platform'));
+	const catalog = getAppServices().catalogs[platform];
+	const { shard, dataDir } = extraModShard(id);
+	const { minecraft, loader } = installedExtraModPack(dataDir, shard);
+	const pack = { minecraft, loader };
+	if (params.has('project')) {
+		const releases = await catalog.modReleases(idFor(params.get('project'), platform), pack);
+		return { pack, releases: releases.map(({ id, label, filename, size }) => ({ id, label, filename, size })) };
+	}
+	const query = (params.get('q') ?? '').trim();
+	if (!query || query.length > 100) throw new WorldweaverError('VALIDATION_FAILED', 'Search query must be 1–100 characters');
+	const results = await catalog.searchMods(query, pack);
+	return { pack, results: results.map(({ title, description, installSources }) => ({ title, description, project: installSources[0]?.projectId })) };
+}
+
+export function changeExtraMods(id: string, form: FormData) {
+	return withShardAction(id, async () => {
+		const mode = form.get('mode');
+		if (form.get('confirm') !== 'on' || (mode !== 'upload' && mode !== 'online' && mode !== 'remove')) {
+			throw new WorldweaverError('VALIDATION_FAILED', 'Confirm the extra mod change');
+		}
+		const { root, shard, dataDir } = extraModShard(id);
+		const services = getAppServices();
+		const db = getDatabaseSync(root);
+		const assertIdle = () => {
+			services.mutationLocks.assertAvailable(id);
+			if (hasRunningOperation(db, id)) throw new WorldweaverError('SHARD_BUSY', 'Wait for the current shard operation to finish');
+		};
+		assertIdle();
+		const runtime = new DockerCliRuntime();
+		await runtime.assertStopped(shard.runtime.containerName);
+		const report = await reconcileShards(root, db, runtime);
+		if (report.shards.inconsistent.some((item) => item.shardId === id)) throw new WorldweaverError('SHARD_STATE_CONFLICT', 'Repair the shard’s container labels before making changes');
+		let filename: string;
+		let release: { platform: ModPlatform; project: string; releaseId: string } | undefined;
+		if (mode === 'remove') {
+			filename = String(form.get('filename') ?? '');
+			await runtime.assertStopped(shard.runtime.containerName);
+			assertIdle();
+			removeExtraMod(dataDir, shard, filename);
+		} else if (mode === 'upload') {
+			const file = form.get('jar');
+			if (!file || typeof file === 'string') throw new WorldweaverError('VALIDATION_FAILED', 'Select a mod JAR to upload');
+			filename = file.name;
+			const jar = Buffer.from(await file.arrayBuffer());
+			await runtime.assertStopped(shard.runtime.containerName);
+			assertIdle();
+			installExtraMod(dataDir, shard, filename, jar);
+		} else {
+			const platform = provider(form.get('platform'));
+			const project = idFor(form.get('project'), platform);
+			const releaseId = idFor(form.get('release'), platform);
+			const pack = installedExtraModPack(dataDir, shard);
+			const artifact = await services.catalogs[platform].modRelease(project, releaseId, pack);
+			const jar = await downloadModArtifact(artifact, platform);
+			await runtime.assertStopped(shard.runtime.containerName);
+			filename = artifact.filename;
+			release = { platform, project, releaseId };
+			assertIdle();
+			installExtraMod(dataDir, shard, filename, jar);
+		}
+		writeAuditEvent(db, mode === 'remove' ? 'shard.extra_mod.removed' : 'shard.extra_mod.added', shard.slug,
+			{ shardId: id, filename, source: mode, ...release });
+		return { filename, removed: mode === 'remove' };
+	});
+}

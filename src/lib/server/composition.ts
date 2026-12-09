@@ -25,6 +25,8 @@ import { createMutationLockStore } from './adapters/persistence/mutation-lock-st
 import type { MutationLockStore } from './contracts/mutation-lock';
 import { createModpackSearchService, type ModpackSearchService } from './use-cases/modpacks/search';
 import type { Catalog, CatalogPlatform } from './contracts/catalog';
+import type { ModCatalog } from './contracts/mod-catalog';
+import type { ModPlatform } from './core/extra-mods';
 import type { Database } from 'bun:sqlite';
 import type { OperationKind } from './core/operation';
 import type { OperationHandler } from './operations/worker';
@@ -33,7 +35,7 @@ export interface AppServices {
 	drivers: DriverRegistry;
 	worker: OperationWorker;
 	catalog: Catalog;
-	catalogs: Record<CatalogPlatform, Catalog>;
+	catalogs: Record<CatalogPlatform, Catalog> & Record<ModPlatform, ModCatalog>;
 	modpackSearch: ModpackSearchService;
 	mutationLocks: MutationLockStore;
 }
@@ -69,7 +71,7 @@ export function createAppServices(db: Database, root: string): AppServices {
 	handlers.set('CREATE_SHARD', createCreateShardHandler(root, driverRegistry, runtime, mutationLocks));
 	handlers.set('DELETE_SHARD', createDeleteShardHandler(root, runtime, mutationLocks));
 	handlers.set('BACKUP', createBackupShardHandler(root, driverRegistry, runtime, mutationLocks));
-	handlers.set('RESTORE', createRestoreShardHandler(root, runtime, mutationLocks));
+	handlers.set('RESTORE', createRestoreShardHandler(root, runtime, mutationLocks, driverRegistry));
 	handlers.set('UPDATE_SHARD', createUpdateShardHandler(root, driverRegistry, runtime, catalog, { mutationLocks }));
 	handlers.set('IMPORT_VERIFY', createVerifyImportHandler(root, catalog));
 	handlers.set('IMPORT_APPLY', createImportShardHandler(root, runtime, { locks: mutationLocks }));

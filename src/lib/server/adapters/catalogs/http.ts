@@ -1,4 +1,5 @@
 import { WorldweaverError } from '$lib/server/core/errors';
+import { readBoundedBody } from '$lib/server/adapters/runtime/bounded-body';
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_RESPONSE_BYTES = 512 * 1024;
@@ -9,8 +10,7 @@ export async function fetchCatalogJson<T>(options: {
 	provider: string;
 	timeoutMs?: number;
 }): Promise<T> {
-	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+	const signal = AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
 
 	let response: Response;
 	try {
@@ -20,47 +20,28 @@ export async function fetchCatalogJson<T>(options: {
 				'User-Agent': 'worldweaver/0.1 (private single-host appliance)',
 				...options.headers
 			},
-			signal: controller.signal
+			redirect: 'error',
+			signal
 		});
-	} catch (error) {
-		throw new WorldweaverError(
-			'CATALOG_UNAVAILABLE',
-			`${options.provider} request failed: ${error instanceof Error ? error.message : String(error)}`
-		);
-	} finally {
-		clearTimeout(timer);
+	} catch {
+		throw new WorldweaverError('CATALOG_UNAVAILABLE', `${options.provider} request failed`);
 	}
 
 	if (response.status === 429) {
+		await response.body?.cancel();
 		throw new WorldweaverError('CATALOG_UNAVAILABLE', `${options.provider} rate limit reached`, { rateLimited: true });
 	}
 	if (!response.ok) {
+		await response.body?.cancel();
 		throw new WorldweaverError('CATALOG_UNAVAILABLE', `${options.provider} returned HTTP ${response.status}`, {
 			status: response.status
 		});
 	}
 
-	const reader = response.body?.getReader();
-	if (!reader) throw new WorldweaverError('CATALOG_RESPONSE_INVALID', `${options.provider} returned an empty body`);
-
-	const chunks: Uint8Array[] = [];
-	let total = 0;
+	const raw = await readBoundedBody(response.body, MAX_RESPONSE_BYTES, signal,
+		new WorldweaverError('CATALOG_RESPONSE_INVALID', `${options.provider} response is empty, too large or timed out`));
 	try {
-		while (true) {
-			const { done, value } = await reader.read();
-			if (done) break;
-			total += value.byteLength;
-			if (total > MAX_RESPONSE_BYTES) {
-				throw new WorldweaverError('CATALOG_RESPONSE_INVALID', `${options.provider} response is too large`);
-			}
-			chunks.push(value);
-		}
-	} finally {
-		reader.releaseLock();
-	}
-
-	try {
-		return JSON.parse(new TextDecoder().decode(Buffer.concat(chunks))) as T;
+		return JSON.parse(raw.toString('utf8')) as T;
 	} catch {
 		throw new WorldweaverError('CATALOG_RESPONSE_INVALID', `${options.provider} returned invalid JSON`);
 	}

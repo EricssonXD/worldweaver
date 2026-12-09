@@ -75,11 +75,14 @@ export function getLatestOperation(db: Database, shardId: string): OperationReco
 		.get(shardId) as OperationRecord | null;
 }
 
-export function hasRunningOperation(db: Database): boolean {
-	const row = db
-		.query("SELECT 1 FROM operations WHERE status IN ('queued', 'running') LIMIT 1")
-		.get();
-	return row !== null && row !== undefined;
+export function hasRunningOperation(db: Database, shardId?: string): boolean {
+	return Boolean(shardId === undefined
+		? db.query("SELECT 1 FROM operations WHERE status IN ('queued', 'running') LIMIT 1").get()
+		: db.query("SELECT 1 FROM operations WHERE shard_id = ? AND status IN ('queued', 'running') LIMIT 1").get(shardId));
+}
+
+export function hasPendingBackupOrRestore(db: Database, shardId: string): boolean {
+	return Boolean(db.query("SELECT 1 FROM operations WHERE shard_id = ? AND kind IN ('BACKUP', 'RESTORE') AND status IN ('queued', 'running') LIMIT 1").get(shardId));
 }
 
 export function getOperations(db: Database, limit = 50): OperationRecord[] {

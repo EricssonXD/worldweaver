@@ -292,6 +292,19 @@ export class DockerCliRuntime implements ContainerRuntime {
 		}
 	}
 
+	async assertStopped(containerName: string): Promise<void> {
+		try {
+			const result = await runProcess({ executable: this.dockerExecutable, args: ['inspect', '--type', 'container', '--format', '{{.State.Status}}', containerName], timeoutMs: 10_000 });
+			if (result.exitCode !== 0 && /^(?:Error(?: response from daemon)?: )?No such (?:object|container): [^\n]+$/i.test(result.stderr.trim())) return;
+			const status = result.stdout.trim();
+			if (result.exitCode === 0 && ['created', 'exited', 'stopped'].includes(status)) return;
+			if (result.exitCode === 0 && ['running', 'paused', 'restarting', 'removing'].includes(status)) throw new WorldweaverError('SHARD_STATE_CONFLICT', 'Stop the shard before proceeding');
+		} catch (err) {
+			if (err instanceof WorldweaverError && err.code === 'SHARD_STATE_CONFLICT') throw err;
+		}
+		throw new WorldweaverError('DOCKER_UNAVAILABLE', 'Could not verify that the shard is stopped');
+	}
+
 	async inspect(containerName: string): Promise<ContainerObservation | null> {
 		const args = makeInspectArgs(containerName);
 		const result = await runProcess({

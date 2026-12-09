@@ -6,11 +6,12 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import ShardNavigation from '$lib/components/shard-navigation.svelte';
+	import ShardExtraMods from '$lib/components/shard-extra-mods.svelte';
 	import { JAVA_VERSION_OPTIONS } from '$lib/shared/constants';
 
 	let { data } = $props();
 	let shard = $derived(data.shard);
-	let mods = $state((() => data.mods ?? [])());
+	let mods = $derived(data.mods);
 	let port = $state((() => data.shard.port)());
 	let memoryMb = $state((() => data.shard.memoryMb)());
 	let initMemoryMb = $state((() => data.shard.initMemoryMb)());
@@ -66,9 +67,6 @@
 				errorMessage = (result.data as { message?: string })?.message ?? 'Could not toggle mod';
 			} else if (result.type === 'success') {
 				const action = result.data as { filename?: string; disabled?: boolean; restarted?: boolean };
-				if (action.filename && typeof action.disabled === 'boolean') {
-					mods = mods.map((mod) => mod.filename === action.filename ? { ...mod, disabled: action.disabled! } : mod);
-				}
 				statusMessage = action.restarted ? 'Mod changed and shard restarted.' : 'Mod changed.';
 			}
 			await update({ reset: false, invalidateAll: true });
@@ -214,8 +212,11 @@
 								</Select.Content>
 							</Select.Root>
 						</div>
-						<Button type="submit" variant="outline" disabled={updateVersions.length === 0}>Update modpack</Button>
+						<Button type="submit" variant="outline" disabled={updateVersions.length === 0 || data.extraMods.files.length > 0 || data.extraMods.awaitingCleanup}>Update modpack</Button>
 					</form>
+					{#if data.extraMods.files.length || data.extraMods.awaitingCleanup}
+						<p class="mt-2 text-sm text-muted-foreground">Remove extra mods and resolve any unverified runtime copies before updating.</p>
+					{/if}
 				</Card.Content>
 			</Card.Root>
 			{/if}
@@ -225,7 +226,13 @@
 					<Card.Title>Mods</Card.Title>
 					<Card.Description>Disabling a mod restarts a running shard to apply the change.</Card.Description>
 				</Card.Header>
-				<Card.Content>
+				<Card.Content class="flex flex-col gap-4">
+					{#if data.extraMods.enabled}
+						<ShardExtraMods shardId={shard.id} extra={data.extraMods} />
+					{:else}
+						<p class="text-sm text-muted-foreground">Extra mods require an exact pack release on a managed Minecraft image.</p>
+					{/if}
+					<h3 class="text-sm font-medium">Pack mods</h3>
 					{#if mods.length === 0}
 						<p class="text-sm text-muted-foreground">No mods found yet. Start the shard once to install the modpack.</p>
 					{:else}

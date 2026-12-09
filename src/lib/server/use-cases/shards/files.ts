@@ -13,8 +13,10 @@ import {
 } from 'node:fs';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { WorldweaverError } from '$lib/server/core/errors';
+import { isPrivateModPath } from '$lib/server/core/extra-mods';
 import { assertInside, assertNoSymlinkComponents } from '$lib/server/adapters/filesystem/path-guard';
 import { writeTextAtomic } from '$lib/server/adapters/filesystem/atomic';
+import { assertExtraModPathMutable } from '$lib/server/adapters/filesystem/extra-mods';
 
 export interface DataDirEntry {
 	name: string;
@@ -63,7 +65,16 @@ function resolveDataPath(dataDir: string, relPath: string): string {
 		return dataDir;
 	}
 	const resolved = assertInside(dataDir, normalized);
+	if (isPrivateModPath(relative(dataDir, resolved))) {
+		throw new WorldweaverError('VALIDATION_FAILED', 'Manage extra mods through Settings → Mods');
+	}
 	assertNoSymlinkComponents(resolved);
+	return resolved;
+}
+
+function resolveMutableDataPath(dataDir: string, path: string): string {
+	const resolved = resolveDataPath(dataDir, path);
+	assertExtraModPathMutable(dataDir, relative(dataDir, resolved));
 	return resolved;
 }
 
@@ -86,8 +97,8 @@ interface FileTransfer {
 
 function prepareTransfer(dataDir: string, sourcePath: string, destinationPath: string): FileTransfer {
 	if (sourcePath === '') throw new WorldweaverError('VALIDATION_FAILED', 'The data directory itself cannot be transferred');
-	const source = resolveDataPath(dataDir, sourcePath);
-	const destination = resolveDataPath(dataDir, destinationPath);
+	const source = resolveMutableDataPath(dataDir, sourcePath);
+	const destination = resolveMutableDataPath(dataDir, destinationPath);
 	if (!existsSync(source)) throw new WorldweaverError('FILE_NOT_FOUND', `File not found: ${sourcePath}`);
 	if (existsSync(destination)) throw new WorldweaverError('FILE_ALREADY_EXISTS', `An entry named "${destinationPath}" already exists`);
 	if (statSync(source).isDirectory()) {
@@ -152,7 +163,7 @@ export function listShardDataDir(dataDir: string, relPath: string): DataDirListi
 	}
 
 	const entries = readdirSync(target, { withFileTypes: true })
-		.filter((dirent) => !dirent.isSymbolicLink())
+		.filter((dirent) => !dirent.isSymbolicLink() && !isPrivateModPath(relative(dataDir, join(target, dirent.name))))
 		.map((dirent) => {
 			const entryStat = statSync(`${target}/${dirent.name}`);
 			return {
@@ -209,6 +220,7 @@ export function searchShardDataDir(
 			if (results.length >= maxResults) return;
 			const name = dirent.name;
 			const rel = dirRel ? `${dirRel}/${name}` : name;
+			if (isPrivateModPath(rel)) continue;
 			if (name.toLowerCase().includes(needle)) {
 				const entryStat = statSync(join(dirAbs, name));
 				results.push({
@@ -240,12 +252,12 @@ export function renameShardDataEntry(dataDir: string, dirRelPath: string, name: 
 	assertValidName(name);
 	assertValidName(newName);
 
-	const from = resolveDataPath(dataDir, dirRelPath ? `${dirRelPath}/${name}` : name);
+	const from = resolveMutableDataPath(dataDir, dirRelPath ? `${dirRelPath}/${name}` : name);
 	if (!existsSync(from)) {
 		throw new WorldweaverError('FILE_NOT_FOUND', `File not found: ${name}`);
 	}
 
-	const to = resolveDataPath(dataDir, dirRelPath ? `${dirRelPath}/${newName}` : newName);
+	const to = resolveMutableDataPath(dataDir, dirRelPath ? `${dirRelPath}/${newName}` : newName);
 	if (existsSync(to)) {
 		throw new WorldweaverError('FILE_ALREADY_EXISTS', `An entry named "${newName}" already exists`);
 	}
@@ -258,7 +270,7 @@ export function renameShardDataEntry(dataDir: string, dirRelPath: string, name: 
  * Reads at most maxBytes + 1 so huge files never load into memory.
  */
 export function createShardDataEntry(dataDir: string, relPath: string, directory = false): void {
-	const target = resolveDataPath(dataDir, relPath);
+	const target = resolveMutableDataPath(dataDir, relPath);
 	if (existsSync(target)) {
 		throw new WorldweaverError('FILE_ALREADY_EXISTS', `An entry named "${relPath}" already exists`);
 	}
@@ -269,7 +281,7 @@ export function createShardDataEntry(dataDir: string, relPath: string, directory
 
 export function deleteShardDataEntry(dataDir: string, relPath: string): void {
 	if (relPath === '') throw new WorldweaverError('VALIDATION_FAILED', 'The data directory itself cannot be deleted');
-	const target = resolveDataPath(dataDir, relPath);
+	const target = resolveMutableDataPath(dataDir, relPath);
 	if (!existsSync(target)) throw new WorldweaverError('FILE_NOT_FOUND', `File not found: ${relPath}`);
 	rmSync(target, { recursive: true, force: false });
 }
@@ -277,7 +289,7 @@ export function deleteShardDataEntry(dataDir: string, relPath: string): void {
 export function deleteShardDataEntries(dataDir: string, relPaths: string[]): void {
 	const targets = [...new Set(relPaths)].map((relPath) => {
 		if (relPath === '') throw new WorldweaverError('VALIDATION_FAILED', 'The data directory itself cannot be deleted');
-		const target = resolveDataPath(dataDir, relPath);
+		const target = resolveMutableDataPath(dataDir, relPath);
 		if (!existsSync(target)) throw new WorldweaverError('FILE_NOT_FOUND', `File not found: ${relPath}`);
 		return target;
 	});
@@ -317,14 +329,14 @@ export function moveShardDataEntries(dataDir: string, sourcePaths: string[], des
 }
 
 export function uploadShardDataFile(dataDir: string, relPath: string, content: Uint8Array): void {
-	const target = resolveDataPath(dataDir, relPath);
+	const target = resolveMutableDataPath(dataDir, relPath);
 	if (existsSync(target)) throw new WorldweaverError('FILE_ALREADY_EXISTS', `An entry named "${relPath}" already exists`);
 	mkdirSync(dirname(target), { recursive: true });
 	writeFileSync(target, content);
 }
 
 export function writeShardDataFile(dataDir: string, relPath: string, content: string): void {
-	const target = resolveDataPath(dataDir, relPath);
+	const target = resolveMutableDataPath(dataDir, relPath);
 	if (!existsSync(target)) throw new WorldweaverError('FILE_NOT_FOUND', `File not found: ${relPath}`);
 	if (statSync(target).isDirectory()) throw new WorldweaverError('FILE_IS_DIRECTORY', `Not a file: ${relPath}`);
 	if (Buffer.byteLength(content, 'utf8') > MAX_EDIT_BYTES) {

@@ -5,6 +5,7 @@ import type { ContainerRuntime } from '$lib/server/contracts/container-runtime';
 import type { MutationLockStore } from '$lib/server/contracts/mutation-lock';
 import { WorldweaverError } from '$lib/server/core/errors';
 import { readManifest } from '$lib/server/adapters/filesystem/manifest-repo';
+import { assertExtraModsReady } from '$lib/server/adapters/filesystem/extra-mods';
 import { updateOperationStage, completeOperation } from '$lib/server/adapters/persistence/operation-store';
 import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
 import { createBackupArchive } from '$lib/server/adapters/backup/archive';
@@ -79,6 +80,8 @@ async function executeBackup(
 
 	let savingDisabled = false;
 	let stoppedForBackup = false;
+	let created: Awaited<ReturnType<typeof createBackupArchive>>;
+	let cleanupError: unknown;
 
 	try {
 		if (needsStop && wasRunning) {
@@ -100,39 +103,39 @@ async function executeBackup(
 		}
 
 		updateOperationStage(db, op.id, 'archive', 'Creating archive');
-		const created = await createBackupArchive({
+		created = await createBackupArchive({
 			shardRoot,
 			manifest,
 			consistencyMethod: stoppedForBackup ? 'stopped' : 'save-commands',
 			tmpWorkspace: join(root, 'tmp', op.id)
 		});
-
-		updateOperationStage(db, op.id, 'completed', 'Backup created');
-		completeOperation(db, op.id, 'succeeded', 'Backup created');
-		writeAuditEvent(db, 'shard.backup.succeeded', manifest.slug, {
-			shardId: manifest.id,
-			backupId: created.backupId,
-			archiveSizeBytes: created.backupManifest.archiveSizeBytes
-		});
 	} finally {
-		// Always re-enable saving if we disabled it.
 		if (savingDisabled && wasRunning) {
 			try {
-				await runtime.execute(containerName, ['rcon-cli', 'save-on']);
-			} catch {
-				// Re-enable failure — log and continue; the next backup will retry.
-				writeAuditEvent(db, 'shard.backup.save-reenable-failed', manifest.slug, {
-					shardId: manifest.id
-				});
+				const result = await runtime.execute(containerName, ['rcon-cli', 'save-on']);
+				if (result.exitCode !== 0) throw new Error(`Could not re-enable saving: ${result.stderr || result.stdout}`);
+			} catch (error) {
+				cleanupError = error;
+				writeAuditEvent(db, 'shard.backup.save-reenable-failed', manifest.slug, { shardId: manifest.id });
 			}
 		}
-		// Restart a shard we stopped for the backup.
 		if (stoppedForBackup) {
 			try {
+				updateOperationStage(db, op.id, 'restart', 'Restarting server');
+				assertExtraModsReady(join(shardRoot, 'data'), manifest);
 				await runtime.up(join(shardRoot, 'compose.yaml'), manifest.runtime.projectName);
-			} catch {
-				// Shard stays stopped; evidence remains in the operation record.
+			} catch (error) {
+				cleanupError = error;
+				writeAuditEvent(db, 'shard.backup.restart-failed', manifest.slug, { shardId: manifest.id });
 			}
 		}
 	}
+	// Only reached if archive creation did not throw; never mask that failure with cleanup failure.
+	if (cleanupError) throw cleanupError;
+	writeAuditEvent(db, 'shard.backup.succeeded', manifest.slug, {
+		shardId: manifest.id,
+		backupId: created.backupId,
+		archiveSizeBytes: created.backupManifest.archiveSizeBytes
+	});
+	completeOperation(db, op.id, 'succeeded', 'Backup created');
 }
