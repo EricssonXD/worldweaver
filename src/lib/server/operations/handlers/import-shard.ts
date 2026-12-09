@@ -7,6 +7,7 @@ import { getImportSessionByApplyOperation, getImportReservation, markImportReadi
 import { completeOperation, updateOperationStage } from '$lib/server/adapters/persistence/operation-store';
 import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
 import { readManifest } from '$lib/server/adapters/filesystem/manifest-repo';
+import { prepareExtraModsMount } from '$lib/server/adapters/filesystem/extra-mods';
 import { extractImportArchive, preflightImportArchive, validateImportLayout, type ImportArchiveLayout, type ImportExtractionContext } from '$lib/server/adapters/import/preflight';
 import { hashFile } from '$lib/server/adapters/backup/archive';
 import { probePublishedPort, type HostTcpConnect } from '$lib/server/adapters/runtime/readiness';
@@ -185,6 +186,7 @@ export function createImportShardHandler(root: string, runtime: ContainerRuntime
 			if (session.startChoice === 'start') {
 				applyStage = 'start';
 				updateOperationStage(db, operation.id, 'start', 'Starting server');
+				prepareExtraModsMount(currentData, manifest);
 				await runtime.up(join(shardRoot, 'compose.yaml'), manifest.runtime.projectName);
 				applyStage = 'readiness';
 				updateOperationStage(db, operation.id, 'readiness', 'Checking server readiness');

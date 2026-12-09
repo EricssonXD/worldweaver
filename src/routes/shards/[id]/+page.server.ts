@@ -2,14 +2,16 @@ import { error, fail, redirect } from '@sveltejs/kit';
 import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
 import { resolveRoot } from '$lib/server/adapters/filesystem/root';
 import { scanManifests, readManifest, writeManifest } from '$lib/server/adapters/filesystem/manifest-repo';
-import { writeTextAtomic } from '$lib/server/adapters/filesystem/atomic';
-import { formatEnvFile, renderCompose } from '$lib/server/adapters/compose/render';
+import { generateCompose, writeComposeEnvironment } from '$lib/server/adapters/compose/write-shard';
+import { assertExtraModsAllowPackUpdate, assertExtraModsReady, listExtraMods, prepareExtraModsMount, trackedExtraMods } from '$lib/server/adapters/filesystem/extra-mods';
+import { EXTRA_MODS_TARGET, isModFilename, supportsExtraMods } from '$lib/server/core/extra-mods';
+import { withShardAction } from '$lib/server/use-cases/shards/mutation-lock';
+import type { Actions, RequestEvent } from './$types';
 import { DockerCliRuntime, makePullArgs } from '$lib/server/adapters/runtime/docker-cli';
 import { runProcess, spawnProcess } from '$lib/server/adapters/runtime/process-runner';
 import { getAppServices } from '$lib/server/composition';
 import { allocatedStats, type DerivedRuntimeState } from '$lib/server/core/runtime-state';
 import type { ShardManifestV1 } from '$lib/server/core/shard';
-import type { ServerDriver } from '$lib/server/contracts/server-driver';
 import { getTerminalTransport, isPtyTerminalEnabled } from '$lib/server/terminal/config';
 import { dispatchTerminalCommand } from '$lib/server/terminal/command';
 import { ensureTerminalSession, releaseTerminalSession, sendTerminalInput } from '$lib/server/terminal/socket';
@@ -27,6 +29,8 @@ import {
 	createOperation,
 	getLatestOperation,
 	shardBusyMessage,
+	hasPendingBackupOrRestore,
+	hasRunningOperation,
 	updateOperationStage
 } from '$lib/server/adapters/persistence/operation-store';
 import { finishStartup, startupProgressMap } from '$lib/server/startup-state';
@@ -135,8 +139,8 @@ export async function load({ params }) {
 	};
 }
 
-export const actions = {
-	start: async ({ params }) => {
+const shardActions = {
+	start: async ({ params }: RequestEvent) => {
 		const root = resolveRoot();
 		const scan = scanManifests(root);
 		const entry = scan.valid.find(e => e.manifest.id === params.id);
@@ -153,7 +157,8 @@ export const actions = {
 		const manifest = readManifest(entry.shardRoot);
 		if (!manifest) return fail(400, { message: 'Shard manifest not found' });
 		const spec = driver.createDeployment(manifest, { rconPassword: crypto.randomUUID() });
-		if (needsComposeRegeneration(composeFile, spec.image, manifest.driver === 'minecraft.curseforge')) generateCompose(entry.shardRoot, manifest, driver);
+		prepareExtraModsMount(join(entry.shardRoot, 'data'), manifest);
+		if (needsComposeRegeneration(composeFile, spec.image, manifest)) generateCompose(entry.shardRoot, manifest, driver);
 		writeComposeEnvironment(entry.shardRoot, spec, manifest.runtime.autoRestart === true);
 
 		const db = getDatabaseSync(root);
@@ -334,7 +339,8 @@ export const actions = {
 		const manifest = readManifest(entry.shardRoot);
 		if (manifest) {
 			const spec = driver.createDeployment(manifest, { rconPassword: crypto.randomUUID() });
-			if (needsComposeRegeneration(composeFile, spec.image, manifest.driver === 'minecraft.curseforge')) generateCompose(entry.shardRoot, manifest, driver);
+			prepareExtraModsMount(join(entry.shardRoot, 'data'), manifest);
+			if (needsComposeRegeneration(composeFile, spec.image, manifest)) generateCompose(entry.shardRoot, manifest, driver);
 			writeComposeEnvironment(entry.shardRoot, spec, manifest.runtime.autoRestart === true);
 		}
 
@@ -413,6 +419,7 @@ export const actions = {
 			const runtime = new DockerCliRuntime();
 			if ((await runtime.inspect(updated.runtime.containerName))?.state === 'running') {
 				await runtime.stop(composeFile, updated.runtime.projectName, 30);
+				prepareExtraModsMount(join(entry.shardRoot, 'data'), updated);
 				await runtime.up(composeFile, updated.runtime.projectName);
 				restarted = true;
 			}
@@ -466,6 +473,7 @@ export const actions = {
 			generateCompose(entry.shardRoot, updated, getAppServices().drivers.get(updated.driver));
 			if (running) {
 				await runtime.stop(composeFile, updated.runtime.projectName, 30);
+				prepareExtraModsMount(join(entry.shardRoot, 'data'), updated);
 				await runtime.up(composeFile, updated.runtime.projectName);
 			}
 		} catch {
@@ -504,6 +512,7 @@ export const actions = {
 			const runtime = new DockerCliRuntime();
 			if ((await runtime.inspect(updated.runtime.containerName))?.state === 'running') {
 				await runtime.stop(composeFile, updated.runtime.projectName, 30);
+				prepareExtraModsMount(join(entry.shardRoot, 'data'), updated);
 				await runtime.up(composeFile, updated.runtime.projectName);
 				restarted = true;
 			}
@@ -537,6 +546,7 @@ export const actions = {
 		const inconsistent = await mutationBlocked(entry.manifest);
 		if (inconsistent) return inconsistent;
 
+		assertExtraModsAllowPackUpdate(join(entry.shardRoot, 'data'));
 		const db = getDatabaseSync(root);
 		const operationId = crypto.randomUUID();
 		createOperation(db, operationId, 'UPDATE_SHARD', entry.manifest.id, shardFamily(entry.manifest.driver), entry.manifest.slug);
@@ -565,8 +575,12 @@ export const actions = {
 
 		const data = await request.formData();
 		const filename = String(data.get('filename') ?? '').trim();
-		if (!/^[A-Za-z0-9._+-]+\.jar$/.test(filename)) {
+		if (!isModFilename(filename)) {
 			return fail(400, { message: 'Invalid mod filename' });
+		}
+		const dataDir = join(entry.shardRoot, 'data');
+		if ([...listExtraMods(dataDir), ...trackedExtraMods(dataDir)].some((name) => name.toLowerCase() === filename.toLowerCase())) {
+			return fail(409, { message: 'Use the extra mods list to remove this mod' });
 		}
 
 		const manifest = readManifest(entry.shardRoot);
@@ -604,7 +618,8 @@ export const actions = {
 		const driver = services.drivers.get(manifest.driver);
 		const composeFile = join(entry.shardRoot, 'compose.yaml');
 		const spec = driver.createDeployment(updated, { rconPassword: crypto.randomUUID() });
-		if (needsComposeRegeneration(composeFile, spec.image)) generateCompose(entry.shardRoot, updated, driver);
+		assertExtraModsReady(dataDir, updated);
+		if (needsComposeRegeneration(composeFile, spec.image, updated)) generateCompose(entry.shardRoot, updated, driver);
 		writeComposeEnvironment(entry.shardRoot, spec, updated.runtime.autoRestart === true);
 
 		const db = getDatabaseSync(root);
@@ -622,6 +637,7 @@ export const actions = {
 				await runtime.stop(composeFile, entry.manifest.runtime.projectName, 30);
 				const dataDir = join(entry.shardRoot, 'data');
 				if (!existsSync(dataDir)) mkdirSync(dataDir, { recursive: true, mode: 0o777 });
+				prepareExtraModsMount(dataDir, updated);
 				await runtime.up(composeFile, entry.manifest.runtime.projectName);
 				restarted = true;
 			}
@@ -679,6 +695,7 @@ export const actions = {
 		if (inconsistent) return inconsistent;
 
 		const db = getDatabaseSync(root);
+		if (hasRunningOperation(db, entry.manifest.id)) return fail(409, { message: 'Wait for the current shard operation to finish' });
 		const operationId = crypto.randomUUID();
 		createOperation(db, operationId, 'BACKUP', entry.manifest.id, shardFamily(entry.manifest.driver), entry.manifest.slug);
 		writeAuditEvent(db, 'shard.backup.requested', entry.manifest.slug, { shardId: entry.manifest.id });
@@ -709,12 +726,41 @@ export const actions = {
 		}
 
 		const db = getDatabaseSync(root);
+		if (hasRunningOperation(db, entry.manifest.id)) return fail(409, { message: 'Wait for the current shard operation to finish' });
 		const operationId = crypto.randomUUID();
 		createOperation(db, operationId, 'RESTORE', entry.manifest.id, shardFamily(entry.manifest.driver), entry.manifest.slug);
 		db.run('UPDATE operations SET details_json = ? WHERE id = ?', [JSON.stringify({ backupId }), operationId]);
 		writeAuditEvent(db, 'shard.restore.requested', entry.manifest.slug, { shardId: entry.manifest.id, backupId });
 		return { success: true, operationId };
 	}
+} satisfies Actions;
+
+function guardedAction<T>(action: (event: RequestEvent) => Promise<T>) {
+	return async (event: RequestEvent) => {
+		try { return await withShardAction(event.params.id, () => action(event)); }
+		catch (err) {
+			if (err instanceof WorldweaverError) return fail(409, err.toSafe());
+			throw err;
+		}
+	};
+}
+
+export const actions = {
+	...shardActions,
+	start: guardedAction(shardActions.start),
+	cancel: guardedAction(shardActions.cancel),
+	command: guardedAction(shardActions.command),
+	stop: guardedAction(shardActions.stop),
+	restart: guardedAction(shardActions.restart),
+	setAutoRestart: guardedAction(shardActions.setAutoRestart),
+	delete: guardedAction(shardActions.delete),
+	updateJavaVersion: guardedAction(shardActions.updateJavaVersion),
+	updatePort: guardedAction(shardActions.updatePort),
+	updateMemory: guardedAction(shardActions.updateMemory),
+	update: guardedAction(shardActions.update),
+	toggleMod: guardedAction(shardActions.toggleMod),
+	backup: guardedAction(shardActions.backup),
+	restore: guardedAction(shardActions.restore)
 };
 
 /**
@@ -727,7 +773,7 @@ async function mutationBlocked(manifest: ShardManifestV1, checkWorkerOperations 
 		getAppServices().mutationLocks.assertAvailable(manifest.id);
 	} catch (err) {
 		if (err instanceof WorldweaverError && err.code === 'SHARD_BUSY') {
-			return fail(409, { message: 'Shard is busy while an import is being applied' });
+			return fail(409, { message: 'Another shard operation is in progress' });
 		}
 		throw err;
 	}
@@ -874,7 +920,7 @@ async function waitForContainerState(
 		: 'Container did not stop within 30 seconds');
 }
 
-function needsComposeRegeneration(composeFile: string, expectedImage?: string, expectsCurseforgeSecret = false): boolean {
+function needsComposeRegeneration(composeFile: string, expectedImage: string, manifest: ShardManifestV1): boolean {
 	if (!existsSync(composeFile)) return true;
 	try {
 		const compose = readFileSync(composeFile, 'utf8');
@@ -887,8 +933,9 @@ function needsComposeRegeneration(composeFile: string, expectedImage?: string, e
 		const stdinEnabled = compose.includes('stdin_open: true') && compose.includes('tty: true');
 		const hasReliableDns = compose.includes('dns:\n      - 1.1.1.1\n      - 8.8.8.8');
 		const hasCurseforgeSecret = compose.includes('CF_API_KEY_FILE: /run/secrets/cf_api_key');
-		const needsCurseforgeSecret = expectsCurseforgeSecret && Boolean(readCurseforgeApiKey());
-		return (expectedImage !== undefined && !compose.includes(`image: ${expectedImage}`)) ||
+		const needsCurseforgeSecret = manifest.driver === 'minecraft.curseforge' && Boolean(readCurseforgeApiKey());
+		return !compose.includes(`image: ${expectedImage}`) ||
+			compose.includes(`target: ${EXTRA_MODS_TARGET}\n`) !== supportsExtraMods(manifest) ||
 			!compose.includes('WORLDWEAVER_RESTART_POLICY') ||
 			!hasCurrentPaths ||
 			!compose.includes('mem_limit:') ||
@@ -898,22 +945,4 @@ function needsComposeRegeneration(composeFile: string, expectedImage?: string, e
 	} catch {
 		return true;
 	}
-}
-
-function writeComposeEnvironment(shardRoot: string, spec: ReturnType<ServerDriver['createDeployment']>, autoRestart: boolean): void {
-	writeTextAtomic(join(shardRoot, '.env'), formatEnvFile({ ...spec.environment, WORLDWEAVER_RESTART_POLICY: autoRestart ? 'unless-stopped' : 'no' }), 0o600);
-}
-
-function generateCompose(shardRoot: string, manifest: ShardManifestV1, driver: ServerDriver): void {
-	const rconPassword = crypto.randomUUID();
-	const spec = driver.createDeployment(manifest, { rconPassword });
-	const composeYaml = renderCompose({
-		manifest,
-		spec,
-		workspacePath: shardRoot,
-		dataPath: join(shardRoot, 'data'),
-		envFilePath: join(shardRoot, '.env')
-	});
-	writeTextAtomic(join(shardRoot, 'compose.yaml'), composeYaml);
-	writeComposeEnvironment(shardRoot, spec, manifest.runtime.autoRestart === true);
 }

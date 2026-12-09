@@ -8,12 +8,17 @@ import type {
 import { WorldweaverError } from '$lib/server/core/errors';
 import { readCurseforgeApiKey } from '$lib/server/adapters/filesystem/curseforge-secret';
 import { fetchCatalogJson } from './http';
+import type { ModArtifact, ModCatalog } from '$lib/server/contracts/mod-catalog';
+import type { PackCompatibility } from '$lib/server/core/extra-mods';
+import { isDownloadableMod } from './mod-artifact';
 
 const BASE_URL = process.env.WORLDWEAVER_TEST_MODE === '1'
 	? process.env.WORLDWEAVER_CURSEFORGE_BASE_URL ?? 'https://api.curseforge.com/v1'
 	: 'https://api.curseforge.com/v1';
 const MINECRAFT_GAME_ID = 432;
 const MODPACK_CLASS_ID = 4471;
+const MOD_CLASS_ID = 6;
+const LOADERS = { forge: 1, fabric: 4, quilt: 5, neoforge: 6 };
 
 interface CurseForgeHit {
 	id: number;
@@ -32,6 +37,10 @@ interface CurseForgeSearchResponse {
 
 interface CurseForgeFile {
 	id: number;
+	modId?: number;
+	fileLength?: number;
+	isAvailable?: boolean;
+	hashes?: { algo: number; value: string }[];
 	displayName?: string;
 	fileName?: string;
 	releaseType?: number;
@@ -84,7 +93,17 @@ function toVersion(file: CurseForgeFile, projectId: string): CatalogVersion {
 	};
 }
 
-export class CurseForgeCatalog implements Catalog {
+function modArtifact(file: CurseForgeFile | undefined, project: string, pack: PackCompatibility): ModArtifact | null {
+	if (!file || file.isAvailable === false || String(file.modId) !== project || !Array.isArray(file.gameVersions) || !file.gameVersions.includes(pack.minecraft) ||
+		(file.modLoaderType !== LOADERS[pack.loader] && !file.gameVersions.some((name) => typeof name === 'string' && name.toLowerCase() === pack.loader))) return null;
+	const artifact: ModArtifact = {
+		id: String(file.id), label: file.displayName || file.fileName || String(file.id), filename: file.fileName ?? '', size: file.fileLength ?? 0,
+		url: file.downloadUrl ?? '', algorithm: 'sha1', hash: (Array.isArray(file.hashes) ? file.hashes.find((hash) => hash?.algo === 1)?.value : null) ?? ''
+	};
+	return Number.isSafeInteger(file.id) && isDownloadableMod(artifact, 'curseforge') ? artifact : null;
+}
+
+export class CurseForgeCatalog implements Catalog, ModCatalog {
 	readonly name = 'curseforge';
 
 	async search(query: string, limit = 10): Promise<CatalogSearchResult[]> {
@@ -92,12 +111,21 @@ export class CurseForgeCatalog implements Catalog {
 	}
 
 	async searchPage(query: string, options: CatalogSearchOptions = {}): Promise<CatalogSearchPage> {
+		return this.searchProjects(query, options);
+	}
+
+	async searchMods(query: string, pack: PackCompatibility): Promise<CatalogSearchResult[]> {
+		return (await this.searchProjects(query, { limit: 12 }, pack)).results;
+	}
+
+	private async searchProjects(query: string, options: CatalogSearchOptions, pack?: PackCompatibility): Promise<CatalogSearchPage> {
 		if (!query || query.length > 200) throw new WorldweaverError('VALIDATION_FAILED', 'Search query must be 1-200 characters');
 		const offset = Math.max(options.offset ?? 0, 0);
 		const limit = Math.min(Math.max(options.limit ?? 12, 1), 50);
 		const params = new URLSearchParams({
 			gameId: String(MINECRAFT_GAME_ID),
-			classId: String(MODPACK_CLASS_ID),
+			classId: String(pack ? MOD_CLASS_ID : MODPACK_CLASS_ID),
+			...(pack ? { gameVersion: pack.minecraft, modLoaderType: String(LOADERS[pack.loader]) } : {}),
 			searchFilter: query,
 			index: String(offset),
 			pageSize: String(limit)
@@ -112,12 +140,39 @@ export class CurseForgeCatalog implements Catalog {
 		const pageLimit = data.pagination?.pageSize ?? limit;
 		const totalHits = data.pagination?.totalCount ?? data.data.length;
 		return {
-			results: data.data.map(toSearchResult),
+			results: (pack ? data.data.slice(0, limit) : data.data).map(toSearchResult),
 			totalHits,
 			offset: pageOffset,
 			limit: pageLimit,
 			hasNextPage: pageOffset + data.data.length < totalHits
 		};
+	}
+
+	private async modRequest<T>(path: string): Promise<T> {
+		return fetchCatalogJson<T>({ url: `${BASE_URL}/mods/${path}`, headers: { 'x-api-key': apiKey() }, provider: 'CurseForge' });
+	}
+
+	private async assertModProject(project: string): Promise<void> {
+		const result = await this.modRequest<{ data?: { id: number; classId: number; gameId: number } }>(encodeURIComponent(project));
+		if (String(result?.data?.id) !== project || result?.data?.classId !== MOD_CLASS_ID || result.data.gameId !== MINECRAFT_GAME_ID) {
+			throw new WorldweaverError('VALIDATION_FAILED', 'Select a CurseForge Minecraft mod');
+		}
+	}
+
+	async modReleases(project: string, pack: PackCompatibility): Promise<ModArtifact[]> {
+		await this.assertModProject(project);
+		const params = new URLSearchParams({ gameVersion: pack.minecraft, modLoaderType: String(LOADERS[pack.loader]), pageSize: '25', index: '0' });
+		const data = await this.modRequest<CurseForgeFilesResponse>(`${encodeURIComponent(project)}/files?${params}`);
+		if (!Array.isArray(data?.data)) throw new WorldweaverError('CATALOG_RESPONSE_INVALID', 'CurseForge versions response is malformed');
+		return data.data.map((file) => modArtifact(file, project, pack)).filter((value) => value !== null).slice(0, 25);
+	}
+
+	async modRelease(project: string, release: string, pack: PackCompatibility): Promise<ModArtifact> {
+		await this.assertModProject(project);
+		const result = await this.modRequest<CurseForgeFileResponse>(`${encodeURIComponent(project)}/files/${encodeURIComponent(release)}`);
+		const artifact = modArtifact(result?.data, project, pack);
+		if (!artifact || artifact.id !== release) throw new WorldweaverError('VALIDATION_FAILED', 'Release is not an installable match for this pack');
+		return artifact;
 	}
 
 	async getVersions(projectId: string): Promise<CatalogVersion[]> {

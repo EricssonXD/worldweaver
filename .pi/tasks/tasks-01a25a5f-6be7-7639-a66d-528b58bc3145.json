@@ -1,0 +1,31 @@
+{
+  "nextId": 3,
+  "tasks": [
+    {
+      "id": "1",
+      "subject": "Implement extra mods for existing modpacks",
+      "description": "Build the Settings Mods Upload .jar and Search online paths for existing Modrinth and CurseForge modpacks, persist extra JARs across image pulls and prevent damage to pack-owned files. Follow existing browser and server patterns.",
+      "status": "completed",
+      "metadata": {},
+      "blocks": [
+        "2"
+      ],
+      "blockedBy": [],
+      "createdAt": 1796813994046,
+      "updatedAt": 1796815725251
+    },
+    {
+      "id": "2",
+      "subject": "Verify add-on installation and search",
+      "description": "Review the full flow, run repository required checks and focused integration and runtime tests, record any blocked Docker/dev verification, and commit the feature if checks pass.",
+      "status": "completed",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [
+        "1"
+      ],
+      "createdAt": 1796813998646,
+      "updatedAt": 1796816875971
+    }
+  ]
+}

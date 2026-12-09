@@ -13,6 +13,8 @@ export function formatEnvFile(entries: Record<string, string>): string {
 		return `${key}=${value}\n`;
 	}).join('');
 }
+import { EXTRA_MODS_DIRECTORY, EXTRA_MODS_TARGET, supportsExtraMods } from '$lib/server/core/extra-mods';
+import { join } from 'node:path';
 
 export interface RenderComposeInput {
 	manifest: ShardManifestV1;
@@ -50,9 +52,14 @@ export function renderCompose(input: RenderComposeInput): string {
 	const secretConfig = curseforgeSecretPath
 		? `\nsecrets:\n  cf_api_key:\n    file: ${curseforgeSecretPath}\n`
 		: '';
-	const serviceSecret = curseforgeSecretPath
-		? `    environment:\n      CF_API_KEY_FILE: ${CURSEFORGE_API_KEY_CONTAINER_PATH}\n    secrets:\n      - cf_api_key\n`
-		: '';
+	const extras = supportsExtraMods(manifest);
+	const environment = [
+		...(curseforgeSecretPath ? [`      CF_API_KEY_FILE: ${CURSEFORGE_API_KEY_CONTAINER_PATH}`] : []),
+		...(extras ? [`      MODS: ${EXTRA_MODS_TARGET}`] : [])
+	];
+	const serviceEnvironment = environment.length ? `    environment:\n${environment.join('\n')}\n` : '';
+	const serviceSecret = curseforgeSecretPath ? '    secrets:\n      - cf_api_key\n' : '';
+	const extraMount = extras ? `\n      - type: bind\n        source: ${JSON.stringify(join(dataPath, EXTRA_MODS_DIRECTORY).replaceAll('$', '$$'))}\n        target: ${EXTRA_MODS_TARGET}\n        read_only: true\n        bind:\n          create_host_path: false` : '';
 
 	// ponytail: fixed public DNS avoids broken Docker bridge forwarding; make DNS configurable per host if restricted networks need internal resolvers.
 	return `name: ${runtime.projectName}
@@ -64,8 +71,8 @@ services:
     restart: \${WORLDWEAVER_RESTART_POLICY:-no}
     init: true
     env_file: ${envFile}
-${serviceSecret}    volumes:
-      - ${dataPath}:${spec.containerDataPath}
+${serviceEnvironment}${serviceSecret}    volumes:
+      - ${dataPath}:${spec.containerDataPath}${extraMount}
     ports:
 ${ports}
     labels:

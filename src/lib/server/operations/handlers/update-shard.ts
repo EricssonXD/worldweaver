@@ -7,6 +7,7 @@ import type { Catalog } from '$lib/server/contracts/catalog';
 import { readManifest, writeManifest } from '$lib/server/adapters/filesystem/manifest-repo';
 import { writeTextAtomic } from '$lib/server/adapters/filesystem/atomic';
 import { formatEnvFile, renderCompose } from '$lib/server/adapters/compose/render';
+import { assertExtraModsAllowPackUpdate, prepareExtraModsMount } from '$lib/server/adapters/filesystem/extra-mods';
 import { validateDeploymentSpec } from '$lib/server/adapters/compose/policy';
 import { createBackupArchive } from '$lib/server/adapters/backup/archive';
 import { updateOperationStage, completeOperation } from '$lib/server/adapters/persistence/operation-store';
@@ -53,7 +54,7 @@ export function createUpdateShardHandler(
 			await executeUpdate(db, op, root, registry, runtime, catalog, options?.readinessTimeoutMs ?? 600_000);
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
-			completeOperation(db, op.id, 'failed', message, 'INTERNAL_ERROR');
+			completeOperation(db, op.id, 'failed', message, err instanceof WorldweaverError ? err.code : 'INTERNAL_ERROR');
 			writeAuditEvent(db, 'shard.update.failed', op.shardSlug, {
 				shardId: op.shardId,
 				message
@@ -103,6 +104,7 @@ async function executeUpdate(
 		return;
 	}
 
+	assertExtraModsAllowPackUpdate(join(shardRoot, 'data'));
 	const projectId = manifest.game.modpackProjectId as string;
 	updateOperationStage(db, op.id, 'validate-version', 'Verifying target version');
 	// The target version is authoritative: its Minecraft version is baked into
@@ -190,6 +192,7 @@ async function executeUpdate(
 	// Stage: start and verify readiness — only if the shard was running; a stopped shard stays stopped.
 	if (wasRunning) {
 		updateOperationStage(db, op.id, 'start', 'Starting updated server');
+		prepareExtraModsMount(join(shardRoot, 'data'), candidateManifest);
 		await runtime.up(composeFile, manifest.runtime.projectName);
 		const deadline = Date.now() + readinessTimeoutMs; // modpack install can take minutes
 		while (Date.now() < deadline) {

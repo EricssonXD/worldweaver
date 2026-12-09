@@ -23,6 +23,7 @@ export async function fetchCatalogJson<T>(options: {
 					'User-Agent': 'worldweaver/0.1 (private single-host appliance)',
 					...options.headers
 				},
+				redirect: 'error',
 				signal: controller.signal
 			});
 		} catch (error) {
