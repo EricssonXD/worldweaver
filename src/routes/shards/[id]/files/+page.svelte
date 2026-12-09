@@ -6,6 +6,10 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import ShardNavigation from '$lib/components/shard-navigation.svelte';
+	import SubmitButton from '$lib/components/submit-button.svelte';
+	import { FormPending } from '$lib/client/form-pending.svelte';
+	import { confirmDialog } from '$lib/client/confirm.svelte';
+	import { toast } from 'svelte-sonner';
 	import {
 		Archive,
 		ArrowDownToLine,
@@ -45,6 +49,9 @@
 	let uploadInput: HTMLInputElement;
 	let folderInput: HTMLInputElement;
 	let uploadError = $state<string | null>(null);
+	let uploading = $state(false);
+	let urlBusy = $state(false);
+	const pending = new FormPending();
 
 	const currentDirectory = $derived(listing?.path ?? search?.path ?? '');
 	const segments = $derived(currentDirectory === '' ? [] : currentDirectory.split('/'));
@@ -204,14 +211,18 @@
 		form.set('destinationDir', currentDirectory);
 		if (!(await submitFileAction(`?/${current.mode}`, form, `${current.mode === 'copy' ? 'Copy' : 'Move'} failed`))) return;
 		if (current.mode === 'move') clipboard = null;
+		toast.success(`${current.mode === 'copy' ? 'Copied' : 'Moved'} ${current.paths.length === 1 ? current.paths[0] : `${current.paths.length} entries`}`);
 		await invalidateAll();
 	}
 
 	async function deleteSelected(): Promise<void> {
-		if (!selectedPaths.length || !confirm(`Delete ${selectedPaths.length} selected entr${selectedPaths.length === 1 ? 'y' : 'ies'}?`)) return;
+		const count = selectedPaths.length;
+		const label = count === 1 ? selectedPaths[0] : `${count} entries`;
+		if (!count || !(await confirmDialog({ title: `Delete ${label}?`, description: 'Deleted files cannot be recovered. Folders are deleted with everything inside them.', confirmLabel: 'Delete', destructive: true }))) return;
 		const form = new FormData();
 		for (const path of selectedPaths) form.append('path', path);
 		if (!(await submitFileAction('?/delete', form, 'Delete failed'))) return;
+		toast.success(count === 1 ? `Deleted ${label}` : `Deleted ${count} entries`);
 		clearSelection();
 		await invalidateAll();
 	}
@@ -219,6 +230,8 @@
 	async function uploadFiles(files: File[]): Promise<void> {
 		if (!files.length) return;
 		uploadError = null;
+		uploading = true;
+		try {
 		for (const file of files) {
 			const relativePath = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
 			const path = currentDirectory ? `${currentDirectory}/${relativePath}` : relativePath;
@@ -232,7 +245,11 @@
 				return;
 			}
 		}
+		toast.success(files.length === 1 ? `Uploaded ${files[0].name}` : `Uploaded ${files.length} files`);
 		await invalidateAll();
+		} finally {
+			uploading = false;
+		}
 	}
 
 	async function uploadSelected(): Promise<void> {
@@ -250,19 +267,27 @@
 	async function submitUrl(event: SubmitEvent): Promise<void> {
 		event.preventDefault();
 		const path = currentDirectory ? `${currentDirectory}/${dialogName}` : dialogName;
-		const response = await fetch(`/shards/${shard.id}/files/download-from-url`, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ url: dialogUrl, path })
-		});
-		if (!response.ok) {
-			previewError = await responseMessage(response, 'Download failed');
-			return;
+		urlBusy = true;
+		try {
+			const response = await fetch(`/shards/${shard.id}/files/download-from-url`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ url: dialogUrl, path })
+			});
+			if (!response.ok) {
+				previewError = await responseMessage(response, 'Download failed');
+				return;
+			}
+		} finally {
+			urlBusy = false;
 		}
 		closeAction();
+		toast.success(`Downloaded ${dialogName}`);
 		await invalidateAll();
 	}
 </script>
+
+<svelte:head><title>Files · {shard.displayName} · Worldweaver</title></svelte:head>
 
 <div class="mx-auto max-w-6xl p-4 sm:p-6">
 	<ShardNavigation />
@@ -276,21 +301,21 @@
 				</div>
 				<div class="flex flex-wrap items-center gap-2">
 					<details class="relative">
-						<summary class="flex cursor-pointer list-none items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-muted"><Plus size={15} /> New</summary>
-						<div class="absolute right-0 z-20 mt-2 w-44 rounded-md border bg-background p-1 shadow-lg">
-							<button class="block w-full rounded px-3 py-2 text-left text-sm hover:bg-muted" onclick={() => openAction('new-file')}><FileIcon size={14} class="mr-2 inline" />File</button>
-							<button class="block w-full rounded px-3 py-2 text-left text-sm hover:bg-muted" onclick={() => openAction('new-folder')}><FolderPlus size={14} class="mr-2 inline" />Folder</button>
+						<summary class="flex h-9 cursor-pointer list-none items-center gap-1.5 rounded-4xl border px-3 text-sm font-medium transition-colors duration-150 hover:bg-muted"><Plus size={15} /> New</summary>
+						<div class="absolute right-0 z-20 mt-2 w-44 animate-enter rounded-xl border bg-popover p-1 shadow-lg">
+							<button class="block w-full rounded-lg px-3 py-2 text-left text-sm transition-colors duration-150 hover:bg-muted" onclick={() => openAction('new-file')}><FileIcon size={14} class="mr-2 inline" />File</button>
+							<button class="block w-full rounded-lg px-3 py-2 text-left text-sm transition-colors duration-150 hover:bg-muted" onclick={() => openAction('new-folder')}><FolderPlus size={14} class="mr-2 inline" />Folder</button>
 						</div>
 					</details>
 					<details class="relative">
-						<summary class="flex cursor-pointer list-none items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-muted"><Upload size={15} /> Upload</summary>
-						<div class="absolute right-0 z-20 mt-2 w-44 rounded-md border bg-background p-1 shadow-lg">
-							<button class="block w-full rounded px-3 py-2 text-left text-sm hover:bg-muted" onclick={() => uploadInput.click()}>Files</button>
-							<button class="block w-full rounded px-3 py-2 text-left text-sm hover:bg-muted" onclick={() => folderInput.click()}>Folder</button>
+						<summary class="flex h-9 cursor-pointer list-none items-center gap-1.5 rounded-4xl border px-3 text-sm font-medium transition-colors duration-150 hover:bg-muted"><Upload size={15} /> Upload</summary>
+						<div class="absolute right-0 z-20 mt-2 w-44 animate-enter rounded-xl border bg-popover p-1 shadow-lg">
+							<button class="block w-full rounded-lg px-3 py-2 text-left text-sm transition-colors duration-150 hover:bg-muted" onclick={() => uploadInput.click()}>Files</button>
+							<button class="block w-full rounded-lg px-3 py-2 text-left text-sm transition-colors duration-150 hover:bg-muted" onclick={() => folderInput.click()}>Folder</button>
 						</div>
 					</details>
-					<Button variant="outline" onclick={() => openAction('url')} data-icon="inline-start"><ArrowDownToLine size={15} /> URL</Button>
-					<Button variant="outline" onclick={() => invalidateAll()} aria-label="Refresh files"><RefreshCw size={15} /></Button>
+					<Button variant="outline" onclick={() => openAction('url')}><ArrowDownToLine data-icon="inline-start" /> URL</Button>
+					<Button variant="outline" size="icon" onclick={() => invalidateAll()} aria-label="Refresh files" title="Refresh"><RefreshCw /></Button>
 				</div>
 			</div>
 
@@ -298,29 +323,32 @@
 				<form method="get" action={`/shards/${shard.id}/files`} class="flex min-w-64 flex-1 gap-2">
 					<input type="hidden" name="path" value={currentDirectory} />
 					<Input name="q" value={search?.query ?? ''} placeholder="Search files…" aria-label="Search files" />
-					<Button type="submit" variant="outline" data-icon="inline-start"><SearchIcon size={15} /> Search</Button>
+					<Button type="submit" variant="outline"><SearchIcon data-icon="inline-start" /> Search</Button>
 				</form>
 				<form onsubmit={(event) => { event.preventDefault(); uploadSelected(); }} class="hidden">
 					<input bind:this={uploadInput} onchange={uploadSelected} type="file" multiple aria-label="Choose files to upload" />
 					<input bind:this={folderInput} onchange={uploadFolderSelected} type="file" webkitdirectory aria-label="Choose folder to upload" />
 				</form>
+				{#if uploading}
+					<span class="inline-flex items-center gap-1.5 text-sm text-muted-foreground" role="status"><RefreshCw class="size-3.5 animate-spin" aria-hidden="true" />Uploading…</span>
+				{/if}
 				{#if clipboard}
 					<span class="text-sm text-muted-foreground">{clipboard.paths.length} ready to {clipboard.mode === 'copy' ? 'copy' : 'move'}</span>
-					<Button variant="outline" size="sm" onclick={pasteClipboard} data-icon="inline-start"><ArrowDownToLine size={15} /> Paste here</Button>
+					<Button variant="outline" size="sm" onclick={pasteClipboard}><ArrowDownToLine data-icon="inline-start" /> Paste here</Button>
 					<Button variant="ghost" size="sm" onclick={clearClipboard}>Cancel</Button>
 				{/if}
 				{#if selectedCount}
-					<span class="text-sm text-muted-foreground">{selectedCount} selected</span>
-					<Button variant="destructive" size="sm" onclick={deleteSelected} data-icon="inline-start"><Trash2 size={15} /> Delete</Button>
-					<Button variant="outline" size="sm" onclick={() => setClipboard('copy')} data-icon="inline-start"><Copy size={15} /> Copy</Button>
-					<Button variant="outline" size="sm" onclick={() => setClipboard('move')} data-icon="inline-start"><ArrowRight size={15} /> Move</Button>
+					<span class="text-sm text-muted-foreground tabular-nums">{selectedCount} selected</span>
+					<Button variant="destructive" size="sm" onclick={deleteSelected}><Trash2 data-icon="inline-start" /> Delete</Button>
+					<Button variant="outline" size="sm" onclick={() => setClipboard('copy')}><Copy data-icon="inline-start" /> Copy</Button>
+					<Button variant="outline" size="sm" onclick={() => setClipboard('move')}><ArrowRight data-icon="inline-start" /> Move</Button>
 					<Button variant="ghost" size="sm" onclick={clearSelection}>Clear</Button>
 				{/if}
 			</div>
 		</Card.Header>
 
 		<Card.Content>
-			{#if uploadError || previewError}
+			{#if (uploadError || previewError) && !dialogMode && !editorPath}
 				<p class="mb-3 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive" role="alert">{uploadError ?? previewError}</p>
 			{/if}
 
@@ -340,7 +368,7 @@
 			{/if}
 
 			{#if loading}
-				<p class="py-12 text-center text-sm text-muted-foreground">Loading…</p>
+				<p class="py-12 text-center text-sm text-muted-foreground" role="status">Loading…</p>
 			{:else if search && search.results.length === 0}
 				<p class="py-12 text-center text-sm text-muted-foreground">No files match “{search.query}”.</p>
 			{:else if listing && listing.entries.length === 0}
@@ -354,24 +382,24 @@
 					{#each search ? search.results : listing?.entries ?? [] as entry}
 						{@const path = entryPath(entry)}
 						{@const isDirectory = entry.isDirectory}
-						<div class="grid min-w-[620px] grid-cols-[2rem_1fr_7rem_7rem_7rem] items-center gap-2 border-b px-3 py-2 last:border-0 hover:bg-muted/30">
+						<div class="grid min-w-[620px] grid-cols-[2rem_1fr_7rem_7rem_7rem] items-center gap-2 border-b px-3 py-2 transition-colors duration-150 last:border-0 hover:bg-muted/30">
 							<input type="checkbox" checked={isSelected(path)} onchange={() => toggleSelection(path)} aria-label={`Select ${path}`} />
 							{#if isDirectory}
 								<a href={dirHref(path)} class="flex min-w-0 items-center gap-2 truncate font-medium hover:underline"><Folder size={16} class="shrink-0 text-primary" />{path}/</a>
 							{:else}
 								<button onclick={() => openFile(path)} class="flex min-w-0 items-center gap-2 truncate text-left hover:underline"><FileIcon size={16} class="shrink-0 text-muted-foreground" />{path}</button>
 							{/if}
-							<span class="text-xs text-muted-foreground">{formatBytes(entry.size)}</span>
-							<span class="text-xs text-muted-foreground">{isDirectory ? '—' : new Date(entry.mtimeMs).toLocaleDateString()}</span>
+							<span class="text-xs text-muted-foreground tabular-nums">{formatBytes(entry.size)}</span>
+							<span class="text-xs text-muted-foreground tabular-nums">{isDirectory ? '—' : new Date(entry.mtimeMs).toLocaleDateString()}</span>
 							<div class="flex justify-end gap-1">
 								{#if !isDirectory}<a href={`/shards/${shard.id}/files/download?path=${encodeURIComponent(path)}`} download aria-label={`Download ${path}`} class="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><Download size={15} /></a>{/if}
 								<button onclick={() => openAction('rename', path)} aria-label={`Rename ${path}`} class="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><Pencil size={15} /></button>
 								<button onclick={() => setClipboard('move', [path])} aria-label={`Move ${path}`} class="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><ArrowRight size={15} /></button>
 								<details class="relative">
 									<summary aria-label={`More actions for ${path}`} class="flex cursor-pointer list-none rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><MoreHorizontal size={15} /></summary>
-									<div class="absolute right-0 z-10 mt-1 w-36 rounded-md border bg-background p-1 shadow-lg">
-										<button class="block w-full rounded px-2 py-1.5 text-left text-xs hover:bg-muted" onclick={() => setClipboard('copy', [path])}><Copy size={13} class="mr-2 inline" />Copy</button>
-										<button class="block w-full rounded px-2 py-1.5 text-left text-xs hover:bg-muted" onclick={() => { selectedPaths = [path]; deleteSelected(); }}><Trash2 size={13} class="mr-2 inline" />Delete</button>
+									<div class="absolute right-0 z-10 mt-1 w-36 animate-enter rounded-xl border bg-popover p-1 shadow-lg">
+										<button class="block w-full rounded-lg px-2 py-1.5 text-left text-xs transition-colors duration-150 hover:bg-muted" onclick={() => setClipboard('copy', [path])}><Copy size={13} class="mr-2 inline" />Copy</button>
+										<button class="block w-full rounded-lg px-2 py-1.5 text-left text-xs transition-colors duration-150 hover:bg-muted" onclick={() => { selectedPaths = [path]; deleteSelected(); }}><Trash2 size={13} class="mr-2 inline" />Delete</button>
 									</div>
 								</details>
 							</div>
@@ -383,17 +411,19 @@
 	</Card.Root>
 </div>
 
-<dialog bind:this={actionDialog} class="w-[min(92vw,32rem)] rounded-lg border bg-background p-0 shadow-xl" onclose={() => (dialogMode = null)}>
+<dialog bind:this={actionDialog} class="m-auto w-[min(92vw,32rem)] open:animate-enter rounded-2xl border bg-popover p-0 text-popover-foreground shadow-xl backdrop:bg-black/40 backdrop:backdrop-blur-[2px]" onclose={() => (dialogMode = null)}>
 	{#if dialogMode === 'url'}
 		<form onsubmit={submitUrl} class="flex flex-col gap-4 p-6">
 			<h2 class="text-lg font-semibold">{actionTitle()}</h2>
+			{#if previewError}<p class="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive" role="alert">{previewError}</p>{/if}
 			<Input bind:value={dialogUrl} type="url" placeholder="https://example.com/file.zip" aria-label="Download URL" required />
 			<Input bind:value={dialogName} placeholder="file.zip" aria-label="File name" required />
-			<div class="flex justify-end gap-2"><Button type="button" variant="ghost" onclick={closeAction}>Cancel</Button><Button type="submit">Download</Button></div>
+			<div class="flex justify-end gap-2"><Button type="button" variant="ghost" onclick={closeAction}>Cancel</Button><SubmitButton pending={urlBusy} pendingLabel="Downloading…">Download</SubmitButton></div>
 		</form>
 	{:else}
-		<form method="post" action={actionTarget()} use:enhance={actionEnhance} class="flex flex-col gap-4 p-6">
+		<form method="post" action={actionTarget()} use:enhance={pending.enhance('action', actionEnhance, { error: false })} class="flex flex-col gap-4 p-6">
 			<h2 class="text-lg font-semibold">{actionTitle()}</h2>
+			{#if previewError}<p class="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive" role="alert">{previewError}</p>{/if}
 			{#if dialogMode === 'rename'}
 				<input type="hidden" name="path" value={dialogPath.includes('/') ? dialogPath.slice(0, dialogPath.lastIndexOf('/')) : ''} />
 				<input type="hidden" name="name" value={dialogSourceName} />
@@ -402,17 +432,19 @@
 				<input type="hidden" name="directory" value={currentDirectory} />
 				<Input name="name" bind:value={dialogName} placeholder={dialogMode === 'new-folder' ? 'Folder name' : 'File name'} aria-label={dialogMode === 'new-folder' ? 'Folder name' : 'File name'} required />
 			{/if}
-			<div class="flex justify-end gap-2"><Button type="button" variant="ghost" onclick={closeAction}>Cancel</Button><Button type="submit">Save</Button></div>
+			<div class="flex justify-end gap-2"><Button type="button" variant="ghost" onclick={closeAction}>Cancel</Button><SubmitButton pending={pending.is('action')} pendingLabel="Saving…">Save</SubmitButton></div>
 		</form>
 	{/if}
 </dialog>
 
-<dialog bind:this={editorDialog} class="h-[min(85vh,52rem)] w-[min(94vw,64rem)] rounded-lg border bg-background p-0 shadow-xl" onclose={() => (editorPath = null)}>
-	<form method="post" action="?/edit" use:enhance={editorEnhance} class="flex h-full flex-col gap-4 p-6">
+<dialog bind:this={editorDialog} class="m-auto h-[min(85vh,52rem)] w-[min(94vw,64rem)] open:animate-enter rounded-2xl border bg-popover p-0 text-popover-foreground shadow-xl backdrop:bg-black/40 backdrop:backdrop-blur-[2px]" onclose={() => (editorPath = null)}>
+	<form method="post" action="?/edit" use:enhance={pending.enhance('edit', editorEnhance, { success: 'File saved', error: false })} class="flex h-full flex-col gap-4 p-6">
 		<div class="flex items-center justify-between gap-3"><div><h2 class="text-lg font-semibold">{preview?.name}</h2><p class="text-sm text-muted-foreground">{editorPath}</p></div><a href={`/shards/${shard.id}/files/download?path=${encodeURIComponent(editorPath ?? '')}`} download class="text-sm text-muted-foreground hover:underline">Download</a></div>
 		{#if preview?.truncated}<p class="text-xs text-muted-foreground">File is too large to edit here; this is a read-only preview of the beginning. Download it to see or change the whole file.</p>{/if}
 		<input type="hidden" name="path" value={editorPath ?? ''} />
+		{#if previewError}<p class="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive" role="alert">{previewError}</p>{/if}
+
 		<textarea name="content" bind:value={editorContent} readonly={preview?.truncated} aria-label="File content" class="min-h-0 flex-1 resize-none rounded-md border bg-muted/20 p-4 font-mono text-sm"></textarea>
-		<div class="flex justify-end gap-2"><Button type="button" variant="ghost" onclick={() => editorDialog.close()}>Cancel</Button><Button type="submit" disabled={preview?.truncated}>Save changes</Button></div>
+		<div class="flex justify-end gap-2"><Button type="button" variant="ghost" onclick={() => editorDialog.close()}>Cancel</Button><SubmitButton disabled={preview?.truncated} pending={pending.is('edit')} pendingLabel="Saving…">Save changes</SubmitButton></div>
 	</form>
 </dialog>

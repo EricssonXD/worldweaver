@@ -2,7 +2,9 @@
 	import { enhance } from '$app/forms';
 	import * as Card from '$lib/components/ui/card';
 	import { Button } from '$lib/components/ui/button';
-	import { Badge } from '$lib/components/ui/badge';
+	import ShardStatus from '$lib/components/shard-status.svelte';
+	import SubmitButton from '$lib/components/submit-button.svelte';
+	import { FormPending } from '$lib/client/form-pending.svelte';
 	import { Input } from '$lib/components/ui/input';
 	import ShardNavigation from '$lib/components/shard-navigation.svelte';
 	import { createStatsPoller } from '$lib/client/stats-poller';
@@ -418,6 +420,16 @@
 		update: (options: { reset: boolean; invalidateAll: boolean }) => Promise<void>;
 	}) => Promise<void>;
 
+	const pending = new FormPending();
+	const actionToasts: Record<string, string> = {
+		start: 'Start requested',
+		stop: 'Stop requested',
+		restart: 'Restart requested',
+		cancel: 'Startup cancelled'
+	};
+	// Failures already print to the terminal; the toast makes them visible when it is scrolled away.
+	const lifecycle = (key: string) => pending.enhance(key, submitAction, { success: actionToasts[key.split(':')[0]] });
+
 	const submitAction: ActionSubmit = () => {
 		return async ({ result, update }) => {
 			if (result.type === 'success') {
@@ -438,10 +450,10 @@
 	if (stopMenu && !stopMenu.contains(event.target as Node)) stopMenu.open = false;
 }} />
 
+<svelte:head><title>{shard.displayName} · Worldweaver</title></svelte:head>
+
 <div class="mx-auto max-w-6xl p-4 sm:p-6">
 	<ShardNavigation />
-
-	<a href="/shards" class="mb-4 inline-block text-sm text-muted-foreground hover:underline">&larr; Back to Shards</a>
 
 	{#if inconsistency}
 		<Card.Root class="mb-4 border-destructive">
@@ -452,7 +464,7 @@
 				</Card.Description>
 			</Card.Header>
 			<Card.Content>
-				<ul class="list-disc pl-5 text-sm space-y-2">
+				<ul class="flex list-disc flex-col gap-2 pl-5 text-sm">
 					{#each inconsistency.reasons as reason}
 						{#if reason.kind === 'duplicate-container'}
 							<li>Container <code>{reason.containerName}</code> duplicates another container with the same shard id. Stop and remove the extra container (<code>docker rm {reason.containerName}</code>).</li>
@@ -481,7 +493,7 @@
 
 	{#if runtimeState === 'starting'}
 		<div class="mb-4 p-3 rounded-md bg-muted text-sm" role="status">
-			<p class="font-medium mb-1">Starting shard — pulling Docker images...</p>
+			<p class="font-medium mb-1">Starting server — pulling Docker images…</p>
 			<progress class="w-full" aria-label="Starting shard, pulling Docker images"></progress>
 		</div>
 	{/if}
@@ -491,39 +503,39 @@
 			<div class="flex flex-wrap items-start justify-between gap-3">
 				<div>
 					<h1 class="text-xl font-semibold sm:text-2xl">{shard.displayName}</h1>
-					<p class="text-sm text-muted-foreground">{shard.driver} &middot; Port {shard.port}</p>
+					<p class="text-sm text-muted-foreground tabular-nums">{shard.driver} &middot; Port {shard.port}</p>
 				</div>
-				<Badge variant={runtimeState === 'running' ? 'default' : 'secondary'}>{runtimeState}</Badge>
+				<ShardStatus state={runtimeState} />
 			</div>
 		</Card.Header>
 		<Card.Content>
 			<div class="flex flex-wrap gap-2">
 				{#if runtimeState === 'starting'}
-					<form method="post" action="?/cancel" use:enhance={submitAction}><Button type="submit" variant="destructive">Force Quit</Button></form>
+					<form method="post" action="?/cancel" use:enhance={lifecycle('cancel')}><SubmitButton variant="destructive" pending={pending.is('cancel')} pendingLabel="Quitting…">Force quit</SubmitButton></form>
 				{:else}
-					<form method="post" action="?/start" use:enhance={submitAction}><Button type="submit" variant="default" disabled={runtimeState !== 'stopped'}>Start</Button></form>
+					<form method="post" action="?/start" use:enhance={lifecycle('start')}><SubmitButton disabled={runtimeState !== 'stopped'} pending={pending.is('start')} pendingLabel="Starting…">Start</SubmitButton></form>
 					<div class="stop-control">
-						<form method="post" action="?/stop" use:enhance={submitAction}>
+						<form method="post" action="?/stop" use:enhance={lifecycle('stop:1')}>
 							<input type="hidden" name="level" value="1" />
-							<Button type="submit" variant="secondary" disabled={runtimeState !== 'running'}>Stop</Button>
+							<SubmitButton variant="secondary" disabled={runtimeState !== 'running'} pending={pending.is('stop:1')} pendingLabel="Stopping…">Stop</SubmitButton>
 						</form>
 						<details class="stop-menu" bind:this={stopMenu}>
 							<summary aria-label="More stop options" title="More stop options"><ChevronDown size={16} /></summary>
 							<div class="stop-menu-items">
-								<form method="post" action="?/stop" use:enhance={submitAction}>
+								<form method="post" action="?/stop" use:enhance={lifecycle('stop:2')}>
 									<input type="hidden" name="level" value="2" />
-									<button type="submit" disabled={runtimeState !== 'running'}>Send Ctrl+C</button>
+									<button type="submit" disabled={runtimeState !== 'running' || pending.current !== null}>Send Ctrl+C</button>
 								</form>
-								<form method="post" action="?/stop" use:enhance={submitAction}>
+								<form method="post" action="?/stop" use:enhance={lifecycle('stop:3')}>
 									<input type="hidden" name="level" value="3" />
-									<button type="submit" disabled={runtimeState !== 'running'}>Stop container</button>
+									<button type="submit" disabled={runtimeState !== 'running' || pending.current !== null}>Stop container</button>
 								</form>
 							</div>
 						</details>
 					</div>
-					<form method="post" action="?/restart" use:enhance={submitAction}><Button type="submit" variant="outline" disabled={runtimeState !== 'running'}>Restart</Button></form>
+					<form method="post" action="?/restart" use:enhance={lifecycle('restart')}><SubmitButton variant="outline" disabled={runtimeState !== 'running'} pending={pending.is('restart')} pendingLabel="Restarting…">Restart</SubmitButton></form>
 				{/if}
-				<a href={`/shards/${shard.id}/files`}><Button type="button" variant="outline">Files</Button></a>
+				<Button href={`/shards/${shard.id}/files`} variant="outline">Files</Button>
 			</div>
 		</Card.Content>
 	</Card.Root>
@@ -533,11 +545,11 @@
 		<div class="grid gap-3 sm:grid-cols-3">
 			<div class="rounded-2xl border bg-muted/20 p-4">
 				<p class="text-xs uppercase tracking-wide text-muted-foreground">CPU</p>
-				<p class="mt-1 text-lg font-semibold">{stats?.cpuPercent != null ? `${stats.cpuPercent.toFixed(1)}%` : 'Unavailable'}</p>
+				<p class="mt-1 text-lg font-semibold tabular-nums">{stats?.cpuPercent != null ? `${stats.cpuPercent.toFixed(1)}%` : 'Unavailable'}</p>
 			</div>
 			<div class="rounded-2xl border bg-muted/20 p-4">
 				<p class="text-xs uppercase tracking-wide text-muted-foreground">Memory</p>
-				<p class="mt-1 text-lg font-semibold">{stats ? `${stats.memoryMb.toFixed(0)} / ${shard.memoryMb} MB` : `${(shard.memoryMb / 1024).toFixed(1)} GB allocated`}</p>
+				<p class="mt-1 text-lg font-semibold tabular-nums">{stats ? `${stats.memoryMb.toFixed(0)} / ${shard.memoryMb} MB` : `${(shard.memoryMb / 1024).toFixed(1)} GB allocated`}</p>
 			</div>
 			<div class="rounded-2xl border bg-muted/20 p-4">
 				<p class="text-xs uppercase tracking-wide text-muted-foreground">Auto-restart</p>
@@ -563,14 +575,16 @@
 					</Card.Description>
 				</div>
 				<div class="flex items-center gap-2 text-xs text-muted-foreground">
-					<span class:status-dot-active={logConnected} class="status-dot"></span>
-					{logConnected
-						? 'Connected'
-						: terminalReady
-							? ptyAttempting
-								? 'Reconnecting...'
-								: 'Disconnected'
-							: 'Loading...'}
+					<span class:status-dot-active={logConnected} class:animate-status-pulse={!logConnected && (ptyAttempting || !terminalReady)} class="status-dot" aria-hidden="true"></span>
+					<span role="status">
+						{logConnected
+							? 'Connected'
+							: terminalReady
+								? ptyAttempting
+									? 'Reconnecting…'
+									: 'Disconnected'
+								: 'Loading…'}
+					</span>
 				</div>
 			</div>
 		</Card.Header>
@@ -600,13 +614,11 @@
 							bind:value={commandInput}
 							onkeydown={handleCommandKeydown}
 							oninput={() => (historyIndex = -1)}
-							placeholder="Type a command..."
+							placeholder="Type a command…"
 							disabled={commandBusy || runtimeState !== 'running'}
 							autocomplete="off"
 						/>
-						<Button type="submit" variant="outline" disabled={commandBusy || runtimeState !== 'running'}>
-							{commandBusy ? 'Sending...' : 'Send'}
-						</Button>
+						<SubmitButton variant="outline" disabled={runtimeState !== 'running'} pending={commandBusy} pendingLabel="Sending…">Send</SubmitButton>
 					</div>
 			</form>
 		</Card.Content>
@@ -660,7 +672,7 @@
 
 	.console-wrapper {
 		position: relative;
-		border: 1px solid hsl(var(--border));
+		border: 1px solid var(--border);
 		border-radius: 0.5rem;
 		background: #1e1e1e;
 		overflow: hidden;
@@ -700,11 +712,11 @@
 		width: 0.45rem;
 		height: 0.45rem;
 		border-radius: 999px;
-		background: hsl(var(--muted-foreground));
+		background: var(--muted-foreground);
 	}
 
 	.status-dot-active {
-		background: hsl(var(--primary));
+		background: var(--success);
 	}
 
 	.terminal-error {
@@ -729,10 +741,10 @@
 	.history-item {
 		max-width: 18rem;
 		padding: 0.2rem 0.65rem;
-		border: 1px solid hsl(var(--border));
+		border: 1px solid var(--border);
 		border-radius: 999px;
-		background: hsl(var(--muted));
-		color: hsl(var(--muted-foreground));
+		background: var(--muted);
+		color: var(--muted-foreground);
 		font: 0.75rem ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 		white-space: nowrap;
 		overflow: hidden;
@@ -740,7 +752,11 @@
 		cursor: pointer;
 	}
 
+	.history-item {
+		transition: color 150ms ease;
+	}
+
 	.history-item:hover {
-		color: hsl(var(--foreground));
+		color: var(--foreground);
 	}
 </style>
