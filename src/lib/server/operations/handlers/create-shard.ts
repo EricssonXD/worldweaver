@@ -90,18 +90,6 @@ async function executeCreate(
 		}
 	}
 
-	// Check Docker for live ports
-	try {
-		const managed = await runtime.listManaged();
-		for (const container of managed) {
-			const inspect = await runtime.inspect(container.containerName);
-			// We can't easily parse ports from inspect output in v0.1
-			// Rely on manifest scan + Docker published port scan
-		}
-	} catch {
-		// Docker unavailable — continue with manifest-only scan
-	}
-
 	const port = selectFreePort({
 		rangeStart: settings.tcp_port_start,
 		rangeEnd: settings.tcp_port_end,

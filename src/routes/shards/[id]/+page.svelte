@@ -5,6 +5,7 @@
 	import { Badge } from '$lib/components/ui/badge';
 	import { Input } from '$lib/components/ui/input';
 	import ShardNavigation from '$lib/components/shard-navigation.svelte';
+	import { createStatsPoller } from '$lib/client/stats-poller';
 	import { onMount } from 'svelte';
 	import { ChevronDown } from '@lucide/svelte';
 	import '@xterm/xterm/css/xterm.css';
@@ -41,7 +42,7 @@
 	let logEventSource: EventSource | null = null;
 	let pullEventSource: EventSource | null = null;
 	let statusEventSource: EventSource | null = null;
-	let statsInterval: ReturnType<typeof setInterval> | undefined;
+	const statsPoller = createStatsPoller(() => void refreshStats());
 	let statsRequestInFlight = false;
 	let statusWasStopped = false;
 	let pullProgress = $state<string[]>([]);
@@ -265,6 +266,12 @@
 		}
 	}
 
+	/** /stats runs `docker stats`: poll only while this tab is visible and the shard is running. */
+	function syncStatsPolling() {
+		if (runtimeState !== 'running') stats = null;
+		statsPoller.setActive(document.visibilityState === 'visible' && runtimeState === 'running');
+	}
+
 	function connectPullProgress() {
 		if (pullEventSource) return;
 		pullProgress = [];
@@ -358,8 +365,7 @@
 		})();
 
 		if (runtimeState === 'starting') connectPullProgress();
-		void refreshStats();
-		statsInterval = setInterval(() => void refreshStats(), 2000);
+		document.addEventListener('visibilitychange', syncStatsPolling);
 		statusEventSource = new EventSource(`/shards/${shard.id}/status`);
 		statusEventSource.addEventListener('state', (event) => {
 			if (runtimeState === 'inconsistent') return; // reconciliation is authoritative
@@ -385,7 +391,8 @@
 		return () => {
 			disposed = true;
 			resizeObserver?.disconnect();
-			if (statsInterval) clearInterval(statsInterval);
+			document.removeEventListener('visibilitychange', syncStatsPolling);
+			statsPoller.stop();
 			disconnectPty();
 			disconnectLogs();
 			pullEventSource?.close();
@@ -400,6 +407,7 @@
 	// back, this effect reconnects the terminal without a page reload.
 	$effect(() => {
 		data;
+		syncStatsPolling();
 		if (runtimeState === 'starting') connectPullProgress();
 		if (runtimeState === 'running' && terminalTransport === 'pty' && terminalReady) startPtyRetry();
 		else stopPtyRetry();
