@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { enhance } from '$app/forms';
+	import { deserialize, enhance } from '$app/forms';
+	import { actionResultError } from '$lib/client/action-result';
 	import { invalidateAll } from '$app/navigation';
 	import * as Card from '$lib/components/ui/card';
 	import { Button } from '$lib/components/ui/button';
@@ -170,6 +171,19 @@
 		return body?.data?.message ?? body?.message ?? fallback;
 	}
 
+	/** POST a form action; shows its failure and returns false, so callers keep clipboard/selection. */
+	async function submitFileAction(action: string, form: FormData, fallback: string): Promise<boolean> {
+		let message: string | null = fallback;
+		try {
+			const response = await fetch(action, { method: 'POST', body: form, headers: { 'x-sveltekit-action': 'true' } });
+			message = actionResultError(deserialize(await response.text()), fallback);
+		} catch {
+			// Network error or a non-action response (e.g. a login redirect): keep the fallback message.
+		}
+		previewError = message;
+		return message === null;
+	}
+
 	function setClipboard(mode: 'copy' | 'move', paths = selectedPaths): void {
 		const uniquePaths = [...new Set(paths)];
 		if (!uniquePaths.length) return;
@@ -188,15 +202,7 @@
 		const form = new FormData();
 		for (const path of current.paths) form.append('path', path);
 		form.set('destinationDir', currentDirectory);
-		const response = await fetch(`?/${current.mode}`, {
-			method: 'POST',
-			body: form,
-			headers: { 'x-sveltekit-action': 'true' }
-		});
-		if (!response.ok) {
-			previewError = await responseMessage(response, `${current.mode === 'copy' ? 'Copy' : 'Move'} failed`);
-			return;
-		}
+		if (!(await submitFileAction(`?/${current.mode}`, form, `${current.mode === 'copy' ? 'Copy' : 'Move'} failed`))) return;
 		if (current.mode === 'move') clipboard = null;
 		await invalidateAll();
 	}
@@ -205,15 +211,7 @@
 		if (!selectedPaths.length || !confirm(`Delete ${selectedPaths.length} selected entr${selectedPaths.length === 1 ? 'y' : 'ies'}?`)) return;
 		const form = new FormData();
 		for (const path of selectedPaths) form.append('path', path);
-		const response = await fetch('?/delete', {
-			method: 'POST',
-			body: form,
-			headers: { 'x-sveltekit-action': 'true' }
-		});
-		if (!response.ok) {
-			previewError = await responseMessage(response, 'Delete failed');
-			return;
-		}
+		if (!(await submitFileAction('?/delete', form, 'Delete failed'))) return;
 		clearSelection();
 		await invalidateAll();
 	}
