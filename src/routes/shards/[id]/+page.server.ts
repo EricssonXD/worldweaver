@@ -878,6 +878,8 @@ function needsComposeRegeneration(composeFile: string, expectedImage?: string, e
 	try {
 		const compose = readFileSync(composeFile, 'utf8');
 		const envFile = join(dirname(composeFile), '.env');
+		// Absolute paths go stale when the workspace moves (e.g. the shards/ -> servers/ migration).
+		const hasCurrentPaths = compose.includes(`env_file: ${envFile}\n`) && compose.includes(`- ${join(dirname(composeFile), 'data')}:`);
 		const env = existsSync(envFile) ? readFileSync(envFile, 'utf8') : '';
 		const rconEnabled = /(^|\n)ENABLE_RCON=true(\n|$)/.test(env);
 		const rconDisabled = /(^|\n)ENABLE_RCON=false(\n|$)/.test(env);
@@ -887,6 +889,7 @@ function needsComposeRegeneration(composeFile: string, expectedImage?: string, e
 		const needsCurseforgeSecret = expectsCurseforgeSecret && Boolean(readCurseforgeApiKey());
 		return (expectedImage !== undefined && !compose.includes(`image: ${expectedImage}`)) ||
 			!compose.includes('WORLDWEAVER_RESTART_POLICY') ||
+			!hasCurrentPaths ||
 			!hasReliableDns ||
 			hasCurseforgeSecret !== needsCurseforgeSecret ||
 			(isPtyTerminalEnabled() ? !stdinEnabled || !rconDisabled : stdinEnabled || !rconEnabled);

@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, chmodSync, readdirSync, renameSync, rmdirSync } from 'node:fs';
+import { existsSync, mkdirSync, chmodSync, readdirSync, readFileSync, renameSync, rmdirSync } from 'node:fs';
 import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { WORLDWEAVER_ROOT_DEFAULT } from '$lib/shared/constants';
 import { WorldweaverError } from '$lib/server/core/errors';
+import { writeTextAtomic } from './atomic';
 
 const UNSAFE_ROOTS = ['/', '/etc', '/var', '/dev', '/proc', '/sys'];
 const RESERVED_ROOTS = ['/home', '/root'];
@@ -56,17 +57,30 @@ export function migrateShardStorage(root: string): void {
 	if (!existsSync(legacy)) return;
 	if (!existsSync(current)) {
 		renameSync(legacy, current);
-		return;
+	} else {
+		for (const entry of readdirSync(legacy, { withFileTypes: true })) {
+			if (!entry.isDirectory()) throw new Error(`Cannot migrate ${legacy}: unexpected entry ${entry.name}`);
+			const from = join(legacy, entry.name);
+			const to = join(current, entry.name);
+			if (!existsSync(to)) renameSync(from, to);
+			else if (entry.isDirectory()) mergeShardDirectory(from, to);
+		}
+		if (readdirSync(legacy).length === 0) rmdirSync(legacy);
 	}
+	rewriteLegacyComposePaths(current, `${legacy}/`, `${current}/`);
+}
 
-	for (const entry of readdirSync(legacy, { withFileTypes: true })) {
-		if (!entry.isDirectory()) throw new Error(`Cannot migrate ${legacy}: unexpected entry ${entry.name}`);
-		const from = join(legacy, entry.name);
-		const to = join(current, entry.name);
-		if (!existsSync(to)) renameSync(from, to);
-		else if (entry.isDirectory()) mergeShardDirectory(from, to);
+/** Moved shards keep absolute shards/ env_file and data mounts in compose.yaml; repoint them at servers/. */
+function rewriteLegacyComposePaths(current: string, from: string, to: string): void {
+	for (const type of readdirSync(current, { withFileTypes: true })) {
+		if (!type.isDirectory()) continue;
+		for (const shard of readdirSync(join(current, type.name), { withFileTypes: true })) {
+			const file = join(current, type.name, shard.name, 'compose.yaml');
+			if (!shard.isDirectory() || !existsSync(file)) continue;
+			const compose = readFileSync(file, 'utf8');
+			if (compose.includes(from)) writeTextAtomic(file, compose.replaceAll(from, to));
+		}
 	}
-	if (readdirSync(legacy).length === 0) rmdirSync(legacy);
 }
 
 function mergeShardDirectory(from: string, to: string): void {

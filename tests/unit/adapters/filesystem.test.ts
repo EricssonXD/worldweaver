@@ -94,6 +94,28 @@ describe('migrateShardStorage', () => {
 		expect(existsSync(join(TEST_ROOT, 'servers', 'minecraft', 'paper', 'shard.json'))).toBe(true);
 		expect(existsSync(join(TEST_ROOT, 'shards'))).toBe(false);
 	});
+
+	for (const serversExists of [false, true]) {
+		it(`repoints a full legacy workspace's compose.yaml at servers/ (servers/ ${serversExists ? 'present' : 'absent'})`, () => {
+			if (serversExists) mkdirSync(join(TEST_ROOT, 'servers', 'minecraft'), { recursive: true });
+			const legacy = join(TEST_ROOT, 'shards', 'minecraft', 'paper');
+			mkdirSync(join(legacy, 'data'), { recursive: true });
+			writeFileSync(join(legacy, 'shard.json'), '{}');
+			writeFileSync(join(legacy, '.env'), 'EULA=TRUE\n');
+			writeFileSync(join(legacy, 'data', 'server.properties'), 'motd=hi\n');
+			writeFileSync(join(legacy, 'compose.yaml'), `services:\n  paper:\n    env_file: ${legacy}/.env\n    volumes:\n      - ${legacy}/data:/data\n`);
+
+			migrateShardStorage(TEST_ROOT);
+
+			const current = join(TEST_ROOT, 'servers', 'minecraft', 'paper');
+			const compose = readFileSync(join(current, 'compose.yaml'), 'utf8');
+			expect(compose).toContain(`env_file: ${current}/.env\n`);
+			expect(compose).toContain(`- ${current}/data:/data\n`);
+			expect(compose).not.toContain('/shards/');
+			expect(readFileSync(join(current, 'data', 'server.properties'), 'utf8')).toBe('motd=hi\n');
+			expect(existsSync(join(TEST_ROOT, 'shards'))).toBe(false);
+		});
+	}
 });
 
 describe('isTestRoot', () => {

@@ -32,8 +32,7 @@ services:
         gid="$${WORLDWEAVER_GID}"
 
         mkdir -p \
-          /srv/worldweaver/shards/minecraft \
-          /srv/worldweaver/shards/corekeeper \
+          /srv/worldweaver/servers \
           /srv/worldweaver/state/tls \
           /srv/worldweaver/tmp \
           /srv/worldweaver/imports \

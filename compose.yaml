@@ -41,8 +41,6 @@ services:
         gid="$${WORLDWEAVER_GID}"
 
         mkdir -p \
-          "$${root}/shards/minecraft" \
-          "$${root}/shards/corekeeper" \
           "$${root}/servers" \
           "$${root}/backups" \
           "$${root}/templates" \
