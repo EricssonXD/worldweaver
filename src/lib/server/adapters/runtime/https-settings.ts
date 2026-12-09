@@ -136,8 +136,56 @@ function shellQuote(value: string): string {
 	return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-function composeCommand(args: string[]): string {
+export function composeCommand(args: string[]): string {
 	return ['docker', ...args].map(shellQuote).join(' ');
+}
+
+/** Shell script that runs `commands` in order and records the outcome in a JSON status file. */
+export function helperScript(statusFile: string, commands: string[], failed: string, complete: string): string {
+	return [
+		'set -eu',
+		`status=${shellQuote(statusFile)}`,
+		'write_status() { tmp="$status.tmp.$$"; printf \'%s\\n\' "$1" > "$tmp"; mv "$tmp" "$status"; }',
+		...commands.map((command) => `if ! ${command}; then write_status ${shellQuote(failed)}; exit 1; fi`),
+		`write_status ${shellQuote(complete)}`
+	].join('\n');
+}
+
+/**
+ * `docker run` args for a detached one-shot helper that drives the host daemon from
+ * outside the worldweaver container, so recreating worldweaver cannot kill the job.
+ */
+export function helperRunArgs(
+	kind: string,
+	root: string,
+	image: string,
+	script: string,
+	uid = process.env.WORLDWEAVER_UID ?? '1000',
+	gid = process.env.WORLDWEAVER_GID ?? '1000',
+	dockerGid = process.env.DOCKER_GID ?? '998'
+): string[] {
+	return [
+		'run', '--detach', '--rm', '--name', `worldweaver-${kind}-${crypto.randomUUID().slice(0, 8)}`,
+		'--label', `worldweaver.helper=${kind}`,
+		'--user', `${uid}:${gid}`,
+		'--group-add', dockerGid,
+		'--cap-drop', 'ALL',
+		'--security-opt', 'no-new-privileges',
+		'--network', 'none',
+		'--tmpfs', '/tmp:rw,noexec,nosuid,size=64m',
+		'--volume', '/var/run/docker.sock:/var/run/docker.sock',
+		'--volume', `${root}:${root}`,
+		image,
+		'sh', '-euc', script
+	];
+}
+
+/** Image of the running worldweaver container; helpers reuse it for its docker CLI. */
+export async function currentWorldweaverImage(execute: ProcessRunner, code: 'UPDATE_FAILED' | 'DEPLOYMENT_SETTINGS_FAILED'): Promise<string> {
+	const result = await execute({ executable: 'docker', args: ['inspect', '--format', '{{.Config.Image}}', 'worldweaver'], timeoutMs: 30_000 });
+	const image = result.stdout.trim();
+	if (result.exitCode !== 0 || !image || /\s/.test(image)) throw new WorldweaverError(code, 'Could not determine the current Worldweaver image');
+	return image;
 }
 
 export function makeHttpsSettingsApplyArgs(
@@ -153,28 +201,10 @@ export function makeHttpsSettingsApplyArgs(
 	const commands = [composeCommand(makeHttpsComposeConfigArgs(root, settings, envFile))];
 	if (!settings.enabled && removeHttps) commands.push(composeCommand(makeHttpsComposeRemoveArgs(root, envFile)));
 	commands.push(composeCommand(makeHttpsComposeUpArgs(root, settings, envFile)));
-	const status = shellQuote(statusPath(root));
-	const script = [
-		'set -eu',
-		`status=${status}`,
-		'write_status() { tmp="$status.tmp.$$"; printf \'%s\\n\' "$1" > "$tmp"; mv "$tmp" "$status"; }',
-		...commands.map((command) => `if ! ${command}; then write_status '{"state":"failed","message":"HTTPS settings apply failed."}'; exit 1; fi`),
-		'write_status \'{"state":"complete","message":"HTTPS settings applied."}\''
-	].join('\n');
-
-	return [
-		'run', '--detach', '--rm', '--name', 'worldweaver-https-settings-apply',
-		'--user', `${uid}:${gid}`,
-		'--group-add', dockerGid,
-		'--cap-drop', 'ALL',
-		'--security-opt', 'no-new-privileges',
-		'--network', 'none',
-		'--tmpfs', '/tmp:rw,noexec,nosuid,size=64m',
-		'--volume', '/var/run/docker.sock:/var/run/docker.sock',
-		'--volume', `${root}:${root}`,
-		image,
-		'sh', '-euc', script
-	];
+	const script = helperScript(statusPath(root), commands,
+		'{"state":"failed","message":"HTTPS settings apply failed."}',
+		'{"state":"complete","message":"HTTPS settings applied."}');
+	return helperRunArgs('https-settings-apply', root, image, script, uid, gid, dockerGid);
 }
 
 function assertComposeAssets(root: string, needsHttps: boolean): void {
@@ -221,9 +251,7 @@ export async function performHttpsSettingsApply(root: string, settings: HttpsDep
 
 async function launchHttpsSettingsApply(root: string, settings: HttpsDeploymentSettings, envFile: string, execute: ProcessRunner, removeHttps: boolean): Promise<void> {
 	try {
-		const imageResult = await execute({ executable: 'docker', args: ['inspect', '--format', '{{.Config.Image}}', 'worldweaver'], timeoutMs: 30_000 });
-		const image = imageResult.stdout.trim();
-		if (imageResult.exitCode !== 0 || !image || /\s/.test(image)) throw new WorldweaverError('DEPLOYMENT_SETTINGS_FAILED', 'Could not determine the current Worldweaver image');
+		const image = await currentWorldweaverImage(execute, 'DEPLOYMENT_SETTINGS_FAILED');
 		const result = await execute({ executable: 'docker', args: makeHttpsSettingsApplyArgs(root, settings, envFile, image, undefined, undefined, undefined, removeHttps), timeoutMs: 30_000 });
 		if (result.exitCode !== 0) throw new WorldweaverError('DEPLOYMENT_SETTINGS_FAILED', result.stderr || result.stdout || 'Could not start the HTTPS settings apply job');
 	} catch (error) {

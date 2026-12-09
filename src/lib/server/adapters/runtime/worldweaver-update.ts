@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeJsonAtomic, readJsonFile } from '$lib/server/adapters/filesystem/atomic';
-import { readHttpsSettings } from './https-settings';
+import { composeCommand, currentWorldweaverImage, helperRunArgs, helperScript, readHttpsSettings } from './https-settings';
 import { WorldweaverError } from '$lib/server/core/errors';
 import { runProcess } from './process-runner';
 
@@ -62,6 +62,14 @@ export function makeWorldweaverUpArgs(root: string): string[] {
 	return [...composeArgs(root), 'up', '-d', '--no-deps', 'worldweaver'];
 }
 
+/** Detached helper that recreates worldweaver from outside it and records the final status. */
+export function makeWorldweaverUpdateHelperArgs(root: string, image: string): string[] {
+	const script = helperScript(updateStatusPath(root), [composeCommand(makeWorldweaverUpArgs(root))],
+		'{"state":"failed","message":"Worldweaver restart failed."}',
+		'{"state":"complete","message":"Worldweaver updated successfully."}');
+	return helperRunArgs('update', root, image, script);
+}
+
 export async function performWorldweaverUpdate(root: string, execute: ProcessRunner = runProcess): Promise<void> {
 	const startedAt = new Date().toISOString();
 	try {
@@ -77,13 +85,13 @@ export async function performWorldweaverUpdate(root: string, execute: ProcessRun
 			throw new WorldweaverError('UPDATE_FAILED', `Worldweaver image pull failed: ${pull.stderr || pull.stdout}`);
 		}
 
+		// Running `compose up` in-process would kill this container before the replacement starts.
+		const image = await currentWorldweaverImage(execute, 'UPDATE_FAILED');
 		writeStatus(root, { state: 'restarting', message: 'Restarting Worldweaver with the updated image…', startedAt });
-		const up = await execute({ executable: DOCKER, args: [...compose, 'up', '-d', '--no-deps', 'worldweaver'], timeoutMs: 600_000 });
-		if (up.exitCode !== 0) {
-			throw new WorldweaverError('UPDATE_FAILED', `Worldweaver restart failed: ${up.stderr || up.stdout}`);
+		const helper = await execute({ executable: DOCKER, args: makeWorldweaverUpdateHelperArgs(root, image), timeoutMs: 30_000 });
+		if (helper.exitCode !== 0) {
+			throw new WorldweaverError('UPDATE_FAILED', `Could not start the Worldweaver restart job: ${helper.stderr || helper.stdout}`);
 		}
-
-		writeStatus(root, { state: 'complete', message: 'Worldweaver updated successfully.', startedAt, finishedAt: new Date().toISOString() });
 	} catch (error) {
 		writeStatus(root, {
 			state: 'failed',
@@ -95,10 +103,18 @@ export async function performWorldweaverUpdate(root: string, execute: ProcessRun
 	}
 }
 
+/**
+ * Startup recovery. The pull runs in this process, so a boot during 'updating' means it died;
+ * a boot during 'restarting' means the helper's recreate brought us up (it may still write
+ * its own final status).
+ */
 export function markWorldweaverUpdateReady(root: string): void {
 	const status = readWorldweaverUpdateStatus(root);
+	const finishedAt = new Date().toISOString();
 	if (status.state === 'restarting') {
-		writeStatus(root, { ...status, state: 'complete', message: 'Worldweaver updated successfully.', finishedAt: new Date().toISOString() });
+		writeStatus(root, { ...status, state: 'complete', message: 'Worldweaver updated successfully.', finishedAt });
+	} else if (status.state === 'updating') {
+		writeStatus(root, { ...status, state: 'failed', message: 'Worldweaver restarted before the update finished. Try again.', finishedAt });
 	}
 }
 

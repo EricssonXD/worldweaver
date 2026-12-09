@@ -399,10 +399,11 @@ describe('smoke tests', () => {
 		expect(response.status).toBe(200);
 		for (let attempt = 0; attempt < 30; attempt++) {
 			const status = JSON.parse(readFileSync(`${TEST_ROOT}/state/worldweaver-update.json`, 'utf8'));
-			if (status.state === 'complete') return;
+			// This fake docker never runs the detached helper, so the update parks in 'restarting'.
+			if (status.state === 'restarting') return;
 			await Bun.sleep(50);
 		}
-		throw new Error('Worldweaver update did not complete');
+		throw new Error('Worldweaver update did not hand off to the restart helper');
 	});
 
 	it('dashboard redirects to login when unauthenticated', async () => {

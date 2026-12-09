@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import {
 	makeWorldweaverPullArgs,
 	makeWorldweaverUpArgs,
+	makeWorldweaverUpdateHelperArgs,
+	markWorldweaverUpdateReady,
 	performWorldweaverUpdate,
 	readWorldweaverUpdateStatus,
 	requestWorldweaverUpdate
@@ -46,20 +48,77 @@ describe('Worldweaver updater', () => {
 		rmSync(root, { recursive: true, force: true });
 	});
 
-	it('pulls, restarts, and records completion', async () => {
+	it('pulls in-process, then hands the recreate to a detached helper container', async () => {
 		const root = tempRoot();
 		mkdirSync(root, { recursive: true });
 		await Bun.write(join(root, 'compose.yaml'), 'name: worldweaver\n');
 		const calls: string[][] = [];
 		const execute = async ({ args }: { args: string[] }) => {
 			calls.push(args);
-			return { exitCode: 0, stdout: '', stderr: '' };
+			return { exitCode: 0, stdout: args[0] === 'inspect' ? 'ghcr.io/ericssonxd/worldweaver:latest\n' : '', stderr: '' };
 		};
 
 		await performWorldweaverUpdate(root, execute);
 
-		expect(calls).toHaveLength(2);
+		expect(calls.map((args) => args[0])).toEqual(['compose', 'inspect', 'run']);
+		expect(calls[0].slice(-2)).toEqual(['pull', 'worldweaver']);
+		expect(calls.flat()).not.toContain('up');
+		// The helper writes the final status; until then the update is restarting.
+		expect(readWorldweaverUpdateStatus(root).state).toBe('restarting');
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	it('builds detached helper args with the host Docker group and a unique name', () => {
+		const root = tempRoot();
+		const previous = process.env.DOCKER_GID;
+		process.env.DOCKER_GID = '966';
+		try {
+			const args = makeWorldweaverUpdateHelperArgs(root, 'worldweaver:test');
+			const again = makeWorldweaverUpdateHelperArgs(root, 'worldweaver:test');
+			expect(args.slice(0, 3)).toEqual(['run', '--detach', '--rm']);
+			expect(args[args.indexOf('--name') + 1]).toMatch(/^worldweaver-update-[0-9a-f]{8}$/);
+			expect(args[args.indexOf('--name') + 1]).not.toBe(again[again.indexOf('--name') + 1]);
+			expect(args[args.indexOf('--group-add') + 1]).toBe('966');
+			expect(args).toContain(`${root}:${root}`);
+			expect(args).toContain('worldweaver:test');
+			const script = args.at(-1)!;
+			expect(script).toContain("'up' '-d' '--no-deps' 'worldweaver'");
+			expect(script).toContain(join(root, 'state/worldweaver-update.json'));
+			expect(script).toContain('"state":"complete"');
+		} finally {
+			if (previous === undefined) delete process.env.DOCKER_GID;
+			else process.env.DOCKER_GID = previous;
+		}
+	});
+
+	it('records a failed helper launch without locking future updates', async () => {
+		const root = tempRoot();
+		mkdirSync(root, { recursive: true });
+		await Bun.write(join(root, 'compose.yaml'), 'name: worldweaver\n');
+		const execute = async ({ args }: { args: string[] }) =>
+			args[0] === 'run' ? { exitCode: 1, stdout: '', stderr: 'name conflict' } : { exitCode: 0, stdout: 'worldweaver:test', stderr: '' };
+
+		await expect(performWorldweaverUpdate(root, execute)).rejects.toThrow('name conflict');
+		expect(readWorldweaverUpdateStatus(root).state).toBe('failed');
+		expect(requestWorldweaverUpdate(root, () => new Promise(() => undefined)).state).toBe('updating');
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	it('recovers a stale updating or restarting status on startup', async () => {
+		const root = tempRoot();
+		mkdirSync(join(root, 'state'), { recursive: true });
+		const status = join(root, 'state/worldweaver-update.json');
+
+		await Bun.write(status, JSON.stringify({ state: 'updating', message: 'Downloading…' }));
+		markWorldweaverUpdateReady(root);
+		expect(readWorldweaverUpdateStatus(root).state).toBe('failed');
+
+		await Bun.write(status, JSON.stringify({ state: 'restarting', message: 'Restarting…' }));
+		markWorldweaverUpdateReady(root);
 		expect(readWorldweaverUpdateStatus(root).state).toBe('complete');
+
+		await Bun.write(join(root, 'compose.yaml'), 'name: worldweaver\n');
+		expect(requestWorldweaverUpdate(root, () => new Promise(() => undefined)).state).toBe('updating');
 		rmSync(root, { recursive: true, force: true });
 	});
 
