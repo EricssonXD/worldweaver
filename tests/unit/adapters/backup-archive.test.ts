@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import {
 	createBackupArchive,
 	readBackupManifest,
+	backupArchivePath,
 	listBackups,
 	validateBackupManifest,
 	backupIdFromDate
@@ -112,6 +113,21 @@ describe('reading backups', () => {
 		expect(readBackupManifest(join(SHARD_ROOT, 'backups'), 'nope')).toBeNull();
 		writeFileSync(join(SHARD_ROOT, 'backups', 'bad.json'), '{"schemaVersion":1}');
 		expect(readBackupManifest(join(SHARD_ROOT, 'backups'), 'bad')).toBeNull();
+	});
+
+	it('rejects backup ids that traverse outside backups/', async () => {
+		const created = await createBackupArchive({ shardRoot: SHARD_ROOT, manifest, consistencyMethod: 'save-commands', tmpWorkspace: join(ROOT, 'tmp', 'op-1') });
+		// A valid manifest reachable via ../ must still be refused.
+		writeFileSync(join(SHARD_ROOT, 'shard.json'), JSON.stringify(created.backupManifest));
+		mkdirSync(join(ROOT, 'other', 'backups'), { recursive: true });
+		writeFileSync(join(ROOT, 'other.json'), JSON.stringify(created.backupManifest));
+		const backups = join(SHARD_ROOT, 'backups');
+		for (const id of ['../shard', '../../../other', '../../shard', '/etc/passwd', 'a/b', '..', '']) {
+			expect(readBackupManifest(backups, id)).toBeNull();
+			expect(() => backupArchivePath(backups, id)).toThrow('Invalid backup id');
+		}
+		expect(readBackupManifest(backups, created.backupId)?.backupId).toBe(created.backupId);
+		expect(backupArchivePath(backups, created.backupId)).toBe(created.archivePath);
 	});
 });
 

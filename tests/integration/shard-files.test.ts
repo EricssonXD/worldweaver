@@ -442,6 +442,25 @@ describe('shard file browser (read-only)', () => {
 		}
 	});
 
+	it('refuses to restore a backup id that traverses outside backups/', async () => {
+		// A well-formed backup manifest planted in /data, as a file upload could.
+		const dataDir = join(TEST_ROOT, 'servers', 'minecraft', 'files-test', 'data');
+		writeFileSync(join(dataDir, 'planted.json'), JSON.stringify({
+			schemaVersion: 1, backupId: 'planted', shardId, shardSlug: 'files-test', createdAt: new Date().toISOString(),
+			manifestHash: 'a'.repeat(64), archiveSizeBytes: 1, sha256: 'b'.repeat(64), consistencyMethod: 'stopped'
+		}));
+		for (const backupId of ['../data/planted', '../../files-test/data/planted', '../shard']) {
+			const res = await fetch(`${baseUrl}/shards/${shardId}?/restore`, {
+				method: 'POST',
+				headers: { Cookie: `session=${session}`, Origin: baseUrl, 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'text/html' },
+				body: new URLSearchParams({ backupId, slug: 'files-test', confirm: 'on' }),
+				redirect: 'manual'
+			});
+			expect(res.status).toBe(400);
+			expect(await res.text()).toContain('Backup not found or invalid');
+		}
+	});
+
 	it('rejects rename attempts that escape the data dir', async () => {
 		for (const bad of ['../shard.json', '/etc/passwd', 'escape/passwd']) {
 			const res = await fetch(`${baseUrl}/shards/${shardId}/files?/rename`, {

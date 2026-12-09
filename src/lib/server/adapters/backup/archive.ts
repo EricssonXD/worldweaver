@@ -5,6 +5,7 @@ import type { ShardManifestV1 } from '$lib/server/core/shard';
 import { readJsonFile, writeJsonAtomic, moveAtomic } from '$lib/server/adapters/filesystem/atomic';
 import { runProcess } from '$lib/server/adapters/runtime/process-runner';
 import { WorldweaverError } from '$lib/server/core/errors';
+import { assertInside } from '$lib/server/adapters/filesystem/path-guard';
 
 // ── Backup manifest ────────────────────────────────────────────────────
 
@@ -134,9 +135,21 @@ export async function createBackupArchive(input: CreateBackupInput): Promise<Cre
 
 // ── Reading (never trust the filename alone) ───────────────────────────
 
+/** Backup ids are single path segments (see backupIdFromDate); anything else could escape backups/. */
+function backupFile(backupsDir: string, backupId: string, extension: '.json' | '.tar.zst'): string | null {
+	if (!/^[A-Za-z0-9._-]+$/.test(backupId) || backupId.includes('..')) return null;
+	return assertInside(backupsDir, `${backupId}${extension}`);
+}
+
+export function backupArchivePath(backupsDir: string, backupId: string): string {
+	const path = backupFile(backupsDir, backupId, '.tar.zst');
+	if (!path) throw new WorldweaverError('VALIDATION_FAILED', 'Invalid backup id');
+	return path;
+}
+
 export function readBackupManifest(backupsDir: string, backupId: string): BackupManifest | null {
-	const manifestPath = join(backupsDir, `${backupId}.json`);
-	if (!existsSync(manifestPath)) return null;
+	const manifestPath = backupFile(backupsDir, backupId, '.json');
+	if (!manifestPath || !existsSync(manifestPath)) return null;
 	try {
 		return validateBackupManifest(readJsonFile(manifestPath));
 	} catch {

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
-import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync, renameSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync, renameSync, copyFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -241,6 +241,22 @@ describe('RESTORE operation', () => {
 		createOperation(db, opId, 'RESTORE', SHARD_ID, 'minecraft', 'test-world');
 
 		await handler(db, { ...getOp(db, opId), id: opId, kind: 'RESTORE', shardId: SHARD_ID, shardType: 'minecraft', shardSlug: 'test-world', detailsJson: JSON.stringify({ backupId: created.backupId }) } as never);
+
+		expect(getOp(db, opId).status).toBe('failed');
+		expect(readFileSync(join(SHARD_ROOT, 'data', 'world', 'level.dat'), 'utf8')).toBe('original-world');
+		expect(runtime.stopCalls).toBe(0);
+	});
+
+	it('fails without touching data when the backup id traverses outside backups/', async () => {
+		const created = await createBackupArchive({ shardRoot: SHARD_ROOT, manifest: readManifest(SHARD_ROOT)!, consistencyMethod: 'save-commands', tmpWorkspace: join(ROOT, 'tmp', 'seed') });
+		// Plant a matching manifest + archive one level up, as a /data upload could.
+		copyFileSync(created.manifestPath, join(SHARD_ROOT, 'planted.json'));
+		copyFileSync(created.archivePath, join(SHARD_ROOT, 'planted.tar.zst'));
+		const handler = createRestoreShardHandler(ROOT, runtime);
+		const opId = 'op-restore-traversal';
+		createOperation(db, opId, 'RESTORE', SHARD_ID, 'minecraft', 'test-world');
+
+		await handler(db, { ...getOp(db, opId), id: opId, kind: 'RESTORE', shardId: SHARD_ID, shardType: 'minecraft', shardSlug: 'test-world', detailsJson: JSON.stringify({ backupId: '../planted' }) } as never);
 
 		expect(getOp(db, opId).status).toBe('failed');
 		expect(readFileSync(join(SHARD_ROOT, 'data', 'world', 'level.dat'), 'utf8')).toBe('original-world');

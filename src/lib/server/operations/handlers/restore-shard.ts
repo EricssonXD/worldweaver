@@ -6,7 +6,7 @@ import { WorldweaverError } from '$lib/server/core/errors';
 import { readManifest } from '$lib/server/adapters/filesystem/manifest-repo';
 import { updateOperationStage, completeOperation } from '$lib/server/adapters/persistence/operation-store';
 import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
-import { readBackupManifest } from '$lib/server/adapters/backup/archive';
+import { backupArchivePath, readBackupManifest } from '$lib/server/adapters/backup/archive';
 import { preflightBackupArchive } from '$lib/server/adapters/backup/preflight';
 import { runProcess } from '$lib/server/adapters/runtime/process-runner';
 import { join } from 'node:path';
@@ -78,12 +78,12 @@ async function executeRestore(
 	}
 
 	const backupsDir = join(shardRoot, 'backups');
-	const archivePath = join(backupsDir, `${backupId}.tar.zst`);
 	const backupManifest = readBackupManifest(backupsDir, backupId);
 	if (!backupManifest) {
 		completeOperation(db, op.id, 'failed', 'Backup manifest is missing or invalid');
 		return;
 	}
+	const archivePath = backupArchivePath(backupsDir, backupId);
 	if (backupManifest.shardId !== manifest.id) {
 		completeOperation(db, op.id, 'failed', 'Backup belongs to a different shard');
 		return;
