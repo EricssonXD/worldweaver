@@ -7,8 +7,9 @@
 	import * as Select from '$lib/components/ui/select';
 	import { Plus, Search } from '@lucide/svelte';
 
-	type Result = { project: string; title: string; description: string };
-	type Release = { id: string; label: string; filename: string; size: number };
+	type Result = { project: string; title: string; description: string; link: string };
+	type Release = { id: string; label: string; filename: string; size: number; stable: boolean };
+	const releaseLabel = (item: Release, latest: string) => `${item.label}${item.id === latest ? ' (latest release)' : ''}${item.stable ? '' : ' · pre-release'}`;
 	let { shardId, extra }: { shardId: string; extra: { files: string[]; pack: { minecraft: string; loader: string } | null; error: string; awaitingCleanup: boolean; curseforge: boolean } } = $props();
 	let endpoint = $derived(`/shards/${shardId}/settings/mods`);
 	let open = $state(false);
@@ -20,6 +21,7 @@
 	let selected = $state<Result | null>(null);
 	let releases = $state<Release[]>([]);
 	let releaseId = $state('');
+	let latestId = $state('');
 	let release = $derived(releases.find((item) => item.id === releaseId));
 	let remove = $state('');
 	let file = $state<FileList>();
@@ -31,6 +33,7 @@
 	function resetSelection() {
 		selected = null;
 		releaseId = '';
+		latestId = '';
 		releases = [];
 		confirmed = false;
 	}
@@ -59,7 +62,7 @@
 		try {
 			const params = new URLSearchParams(project ? { platform, project: project.project } : { platform, q: search.trim() });
 			const body = await api(`${endpoint}?${params}`);
-			if (project) releases = body.releases;
+			if (project) { releases = body.releases; latestId = body.latest; releaseId = body.latest; }
 			else { results = body.results; searched = true; }
 		} catch (cause) {
 			error = cause instanceof Error ? cause.message : 'Could not load mods';
@@ -157,7 +160,7 @@
 			</form>
 			{#if selected}
 				<div class="flex items-center justify-between gap-2">
-					<h3 class="text-sm font-medium">{selected.title}</h3>
+					<h3 class="text-sm font-medium"><a href={selected.link} target="_blank" rel="noopener noreferrer" class="underline underline-offset-2">{selected.title}</a></h3>
 					<Button variant="ghost" size="sm" disabled={busy} onclick={resetSelection}>Back to results</Button>
 				</div>
 				{#if !busy && !releases.length && !error}<p class="text-sm text-muted-foreground">No compatible downloadable releases found.</p>{/if}
@@ -165,7 +168,7 @@
 				<ul class="max-h-56 divide-y divide-border overflow-y-auto">
 					{#each results as result}
 						<li class="flex items-center justify-between gap-3 py-2">
-							<div class="min-w-0"><p class="truncate text-sm font-medium">{result.title}</p><p class="line-clamp-2 text-xs text-muted-foreground">{result.description}</p></div>
+							<div class="min-w-0"><p class="truncate text-sm font-medium"><a href={result.link} target="_blank" rel="noopener noreferrer" class="underline underline-offset-2">{result.title}</a></p><p class="line-clamp-2 text-xs text-muted-foreground">{result.description}</p></div>
 							<Button size="sm" variant="outline" disabled={busy} aria-label={`Choose ${result.title}`} onclick={() => void browse(result)}>Choose</Button>
 						</li>
 					{/each}
@@ -187,11 +190,11 @@
 						</Field.Field>
 					{:else if mode === 'online'}
 						<Field.Field>
-							<Field.FieldLabel for="extra-mod-release">Exact release</Field.FieldLabel>
-							<Select.Root type="single" bind:value={releaseId} disabled={busy} items={releases.map((item) => ({ value: item.id, label: item.label }))} onValueChange={() => { confirmed = false; }}>
+							<Field.FieldLabel for="extra-mod-release">Release</Field.FieldLabel>
+							<Select.Root type="single" bind:value={releaseId} disabled={busy} items={releases.map((item) => ({ value: item.id, label: releaseLabel(item, latestId) }))} onValueChange={() => { confirmed = false; }}>
 								<Select.Trigger id="extra-mod-release" class="w-full"><Select.Value placeholder="Choose a release…" /></Select.Trigger>
 								<Select.Content><Select.Group>
-									{#each releases as item (item.id)}<Select.Item value={item.id} label={item.label}>{item.label}</Select.Item>{/each}
+									{#each releases as item (item.id)}<Select.Item value={item.id} label={releaseLabel(item, latestId)}>{releaseLabel(item, latestId)}</Select.Item>{/each}
 								</Select.Group></Select.Content>
 							</Select.Root>
 							{#if release}<Field.FieldDescription>{release.filename} · {(release.size / 1024 / 1024).toFixed(2)} MiB</Field.FieldDescription>{/if}

@@ -98,7 +98,8 @@ function modArtifact(file: CurseForgeFile | undefined, project: string, pack: Pa
 		(file.modLoaderType !== LOADERS[pack.loader] && !file.gameVersions.some((name) => typeof name === 'string' && name.toLowerCase() === pack.loader))) return null;
 	const artifact: ModArtifact = {
 		id: String(file.id), label: file.displayName || file.fileName || String(file.id), filename: file.fileName ?? '', size: file.fileLength ?? 0,
-		url: file.downloadUrl ?? '', algorithm: 'sha1', hash: (Array.isArray(file.hashes) ? file.hashes.find((hash) => hash?.algo === 1)?.value : null) ?? ''
+		url: file.downloadUrl ?? '', algorithm: 'sha1', hash: (Array.isArray(file.hashes) ? file.hashes.find((hash) => hash?.algo === 1)?.value : null) ?? '',
+		stable: file.releaseType === 1, date: file.fileDate
 	};
 	return Number.isSafeInteger(file.id) && isDownloadableMod(artifact, 'curseforge') ? artifact : null;
 }

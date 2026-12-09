@@ -8,7 +8,7 @@ import { writeJsonAtomic } from './atomic';
 import { readModJar } from './mod-jar';
 
 const MAX_EXTRAS = 32;
-const LOADER_NAMES = new Map<string, ModLoader>([['fabric-loader', 'fabric'], ['forge', 'forge'], ['neoforge', 'neoforge'], ['quilt-loader', 'quilt']]);
+const LOADER_NAMES = new Map<string, ModLoader>([['fabric-loader', 'fabric'], ['fabric', 'fabric'], ['forge', 'forge'], ['neoforge', 'neoforge'], ['quilt-loader', 'quilt'], ['quilt', 'quilt']]);
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
 const conflict = (message: string) => new WorldweaverError('SHARD_STATE_CONFLICT', message);
 
@@ -67,7 +67,7 @@ export function installedExtraModPack(dataDir: string, shard: ShardManifestV1): 
 	const minecraft = isModrinth ? deps?.minecraft : installed.minecraftVersion;
 	const loaders = isModrinth
 		? [...LOADER_NAMES].filter(([key]) => typeof deps?.[key] === 'string').map(([, loader]) => loader)
-		: typeof installed.modLoaderId === 'string' ? [LOADER_NAMES.get(installed.modLoaderId.split('-')[0])] : [];
+		: typeof installed.modLoaderId === 'string' ? [LOADER_NAMES.get(installed.modLoaderId.split('-')[0].toLowerCase())] : [];
 	if (typeof minecraft !== 'string' || !/^[\w.-]{1,40}$/.test(minecraft) || loaders.length !== 1 || !loaders[0]) {
 		throw conflict('The installed pack does not declare one supported Minecraft version and loader');
 	}

@@ -118,5 +118,7 @@ describe('managed extra mods', () => {
 		shard = { ...shard, driver: 'minecraft.curseforge', game: { curseforgeSlug: 'cf-pack', curseforgeFileId: '123' } };
 		writeFileSync(join(data, '.curseforge-manifest.json'), JSON.stringify({ slug: 'cf-pack', fileId: 123, minecraftVersion: '1.21.1', modLoaderId: 'neoforge-21.1.77', files: [] }));
 		expect(installedExtraModPack(data, shard)).toMatchObject({ minecraft: '1.21.1', loader: 'neoforge' });
+		writeFileSync(join(data, '.curseforge-manifest.json'), JSON.stringify({ slug: 'cf-pack', fileId: 123, minecraftVersion: '1.20.1', modLoaderId: 'fabric-0.19.5', files: [] }));
+		expect(installedExtraModPack(data, shard)).toMatchObject({ minecraft: '1.20.1', loader: 'fabric' });
 	});
 });

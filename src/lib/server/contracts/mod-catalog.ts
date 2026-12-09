@@ -9,6 +9,9 @@ export type ModArtifact = {
 	size: number;
 	algorithm: 'sha512' | 'sha1';
 	hash: string;
+	/** Published as a full release (not beta/alpha). */
+	stable?: boolean;
+	date?: string;
 };
 
 export interface ModCatalog {

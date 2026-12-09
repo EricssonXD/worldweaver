@@ -39,13 +39,24 @@ export async function browseExtraMods(id: string, params: URLSearchParams) {
 	const { minecraft, loader } = installedExtraModPack(dataDir, shard);
 	const pack = { minecraft, loader };
 	if (params.has('project')) {
-		const releases = await catalog.modReleases(idFor(params.get('project'), platform), pack);
-		return { pack, releases: releases.map(({ id, label, filename, size }) => ({ id, label, filename, size })) };
+		const releases = (await catalog.modReleases(idFor(params.get('project'), platform), pack))
+			.sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
+		// Default to the newest full release; fall back to the newest beta/alpha if none exists.
+		const latest = releases.find((item) => item.stable) ?? releases[0];
+		return {
+			pack, latest: latest?.id ?? '',
+			releases: releases.map(({ id, label, filename, size, stable }) => ({ id, label, filename, size, stable: stable === true }))
+		};
 	}
 	const query = (params.get('q') ?? '').trim();
 	if (!query || query.length > 100) throw new WorldweaverError('VALIDATION_FAILED', 'Search query must be 1–100 characters');
 	const results = await catalog.searchMods(query, pack);
-	return { pack, results: results.map(({ title, description, installSources }) => ({ title, description, project: installSources[0]?.projectId })) };
+	return { pack, results: results.map(({ title, description, installSources }) => {
+		const { projectId, projectSlug } = installSources[0] ?? {};
+		const slug = encodeURIComponent(projectSlug ?? projectId ?? '');
+		const link = platform === 'modrinth' ? `https://modrinth.com/mod/${slug}` : `https://www.curseforge.com/minecraft/mc-mods/${slug}`;
+		return { title, description, project: projectId, link };
+	}) };
 }
 
 export function changeExtraMods(id: string, form: FormData) {

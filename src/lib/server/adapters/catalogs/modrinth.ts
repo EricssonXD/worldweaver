@@ -45,6 +45,7 @@ interface ModrinthVersion {
 	id: string;
 	project_id?: string;
 	status?: string;
+	version_type?: string;
 	version_number: string;
 	game_versions: string[];
 	loaders: string[];
@@ -101,7 +102,8 @@ function modArtifact(value: unknown, project: string, pack: PackCompatibility): 
 	if (!file) return null;
 	const artifact: ModArtifact = {
 		id: value.id, label: value.version_number, filename: file.filename, size: file.size, url: file.url,
-		algorithm: file.hashes?.sha512 ? 'sha512' : 'sha1', hash: file.hashes?.sha512 ?? file.hashes?.sha1 ?? ''
+		algorithm: file.hashes?.sha512 ? 'sha512' : 'sha1', hash: file.hashes?.sha512 ?? file.hashes?.sha1 ?? '',
+		stable: value.version_type === 'release', date: value.date_published
 	};
 	return isDownloadableMod(artifact, 'modrinth') ? artifact : null;
 }

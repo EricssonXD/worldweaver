@@ -235,7 +235,9 @@ describe('extra mods via Settings HTTP', () => {
 		expect(mrSearch.searchParams.get('facets')).toContain('versions:1.20.1');
 		expect((await request(`${endpoint}?platform=modrinth&q=${'q'.repeat(101)}`)).status).toBe(400);
 		const releases = await (await request(`${endpoint}?platform=modrinth&project=mod1`)).json();
-		expect(releases.releases).toEqual([{ id: 'ver1', label: '1.0', filename: 'online.jar', size: onlineJar.length }]);
+		expect(releases.releases).toEqual([{ id: 'ver1', label: '1.0', filename: 'online.jar', size: onlineJar.length, stable: false }]);
+		expect(releases.latest).toBe('ver1');
+		expect(search.results[0].link).toMatch(/^https:\/\/modrinth\.com\/mod\/./);
 		expect(providerCalls.find((url) => url.pathname === '/mr/project/mod1/version')?.searchParams.get('limit')).toBe('25');
 		const install = (platform: string, project: string, release: string) => request(endpoint, new URLSearchParams({ mode: 'online', confirm: 'on', platform, project, release, url: 'https://untrusted.invalid/ignored' }));
 		expect((await install('modrinth', 'mod1', 'wrongLoader')).status).toBe(400);
@@ -260,7 +262,7 @@ describe('extra mods via Settings HTTP', () => {
 		expect(cfSearch.results[0].project).toBe('42');
 		expect(providerCalls.find((url) => url.pathname === '/cf/mods/search')?.searchParams.get('modLoaderType')).toBe('4');
 		const cfReleases = await (await request(`${endpoint}?platform=curseforge&project=42`)).json();
-		expect(cfReleases.releases).toEqual([{ id: '123', label: 'cf-online.jar', filename: 'cf-online.jar', size: cfJar.length }]);
+		expect(cfReleases.releases).toEqual([{ id: '123', label: 'cf-online.jar', filename: 'cf-online.jar', size: cfJar.length, stable: false }]);
 		expect(await (await install('curseforge', '42', '123')).json()).toEqual({ filename: 'cf-online.jar', removed: false });
 		expect(readFileSync(join(data, EXTRA_MODS_DIRECTORY, 'cf-online.jar'))).toEqual(cfJar);
 		expect(readFileSync(downloadLog, 'utf8').trim().split('\n')).toEqual([mrFile.url, cfFile.downloadUrl]);
