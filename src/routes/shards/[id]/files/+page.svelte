@@ -411,9 +411,9 @@
 <dialog bind:this={editorDialog} class="h-[min(85vh,52rem)] w-[min(94vw,64rem)] rounded-lg border bg-background p-0 shadow-xl" onclose={() => (editorPath = null)}>
 	<form method="post" action="?/edit" use:enhance={editorEnhance} class="flex h-full flex-col gap-4 p-6">
 		<div class="flex items-center justify-between gap-3"><div><h2 class="text-lg font-semibold">{preview?.name}</h2><p class="text-sm text-muted-foreground">{editorPath}</p></div><a href={`/shards/${shard.id}/files/download?path=${encodeURIComponent(editorPath ?? '')}`} download class="text-sm text-muted-foreground hover:underline">Download</a></div>
-		{#if preview?.truncated}<p class="text-xs text-muted-foreground">Preview is truncated; saving replaces the file with the text shown below.</p>{/if}
+		{#if preview?.truncated}<p class="text-xs text-muted-foreground">File is too large to edit here; this is a read-only preview of the beginning. Download it to see or change the whole file.</p>{/if}
 		<input type="hidden" name="path" value={editorPath ?? ''} />
-		<textarea name="content" bind:value={editorContent} aria-label="File content" class="min-h-0 flex-1 resize-none rounded-md border bg-muted/20 p-4 font-mono text-sm"></textarea>
-		<div class="flex justify-end gap-2"><Button type="button" variant="ghost" onclick={() => editorDialog.close()}>Cancel</Button><Button type="submit">Save changes</Button></div>
+		<textarea name="content" bind:value={editorContent} readonly={preview?.truncated} aria-label="File content" class="min-h-0 flex-1 resize-none rounded-md border bg-muted/20 p-4 font-mono text-sm"></textarea>
+		<div class="flex justify-end gap-2"><Button type="button" variant="ghost" onclick={() => editorDialog.close()}>Cancel</Button><Button type="submit" disabled={preview?.truncated}>Save changes</Button></div>
 	</form>
 </dialog>

@@ -326,7 +326,12 @@ export function uploadShardDataFile(dataDir: string, relPath: string, content: U
 export function writeShardDataFile(dataDir: string, relPath: string, content: string): void {
 	const target = resolveDataPath(dataDir, relPath);
 	if (!existsSync(target)) throw new WorldweaverError('FILE_NOT_FOUND', `File not found: ${relPath}`);
-	if (statSync(target).isDirectory()) throw new WorldweaverError('FILE_IS_DIRECTORY', `Not a file: ${relPath}`);
+	const stat = statSync(target);
+	if (stat.isDirectory()) throw new WorldweaverError('FILE_IS_DIRECTORY', `Not a file: ${relPath}`);
+	// The editor only ever loads the first PREVIEW_MAX_BYTES; saving a larger file would truncate it.
+	if (stat.size > PREVIEW_MAX_BYTES) {
+		throw new WorldweaverError('VALIDATION_FAILED', 'File is too large to edit in the browser; download it instead');
+	}
 	if (Buffer.byteLength(content, 'utf8') > MAX_EDIT_BYTES) {
 		throw new WorldweaverError('VALIDATION_FAILED', 'File is too large to edit');
 	}

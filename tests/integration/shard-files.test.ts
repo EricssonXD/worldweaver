@@ -409,6 +409,25 @@ describe('shard file browser (read-only)', () => {
 		expect(res.status).toBe(200);
 	});
 
+	it('rejects saving over a file larger than the editor preview without changing it', async () => {
+		const dataDir = join(TEST_ROOT, 'servers', 'minecraft', 'files-test', 'data');
+		const original = Buffer.alloc(512 * 1024 + 1024, 'x');
+		writeFileSync(join(dataDir, 'big.log'), original);
+		const preview = await fetch(`${baseUrl}/shards/${shardId}/files/content?path=big.log`, { headers: { Cookie: `session=${session}` } });
+		const body = await preview.json();
+		expect(body.truncated).toBe(true);
+
+		const res = await fetch(`${baseUrl}/shards/${shardId}/files?/edit`, {
+			method: 'POST',
+			headers: { Cookie: `session=${session}`, Origin: baseUrl, 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'text/html' },
+			// Small payload: the guard must use the on-disk size, not the request size (and stay under BODY_SIZE_LIMIT).
+			body: new URLSearchParams({ path: 'big.log', content: body.content.slice(0, 16) }),
+			redirect: 'manual'
+		});
+		expect(res.status).toBe(400);
+		expect(readFileSync(join(dataDir, 'big.log')).equals(original)).toBe(true);
+	});
+
 	it('rejects rename attempts that escape the data dir', async () => {
 		for (const bad of ['../shard.json', '/etc/passwd', 'escape/passwd']) {
 			const res = await fetch(`${baseUrl}/shards/${shardId}/files?/rename`, {

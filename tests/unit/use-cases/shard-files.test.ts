@@ -180,6 +180,13 @@ describe('shard data mutations', () => {
 		expect(readFileSync(join(mutationDir, 'source.txt'), 'utf8')).toBe('updated');
 	});
 
+	it('rejects saving over a file larger than the 512 KiB editor preview', () => {
+		const original = Buffer.alloc(512 * 1024 + 1, 'a');
+		writeFileSync(join(mutationDir, 'big.log'), original);
+		expect(() => writeShardDataFile(mutationDir, 'big.log', 'truncated preview')).toThrow('too large to edit');
+		expect(readFileSync(join(mutationDir, 'big.log')).equals(original)).toBe(true);
+	});
+
 	it('copies directories recursively', () => {
 		copyShardDataEntry(mutationDir, 'source-dir', 'copy-dir');
 		expect(readFileSync(join(mutationDir, 'copy-dir', 'nested.txt'), 'utf8')).toBe('nested');
