@@ -20,6 +20,8 @@ let docker;
 const sockets = [];
 /** Fake Docker attach streams by container name. ww-A answers the attach slowly. */
 const attaches = new Map<string, { closed: boolean; received: string }>();
+/** Request lines of Docker resize calls, e.g. `/containers/ww-x/resize?w=80&h=24`. */
+const resizes: string[] = [];
 
 beforeAll(async () => {
 	for (const path of [ROOT, FRESH_ROOT, BIN, DOCKER_SOCK]) rmSync(path, { recursive: true, force: true });
@@ -36,6 +38,7 @@ beforeAll(async () => {
 			head += chunk.toString();
 			if (!head.includes('\r\n\r\n')) return;
 			const [, container, kind] = /\/containers\/([^/]+)\/(attach|resize)/.exec(head);
+			if (kind === 'resize') resizes.push(head.split(' ')[1]);
 			if (kind === 'resize') return void client.end('HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n');
 			record = { closed: false, received: '' };
 			attaches.set(container, record);
@@ -95,6 +98,30 @@ describe('terminal socket', () => {
 		socket.emit('terminal:input', { data: 'say hi\n' });
 		await waitFor(() => attaches.get(`ww-${A}`).received.includes('say hi'));
 		expect(attaches.get(`ww-${A}`).closed).toBe(false);
+		socket.close();
+	});
+
+	it('ignores terminal:resize while an import holds the shard mutation lock', async () => {
+		const socket = await connect(await login(server.baseUrl));
+		const attached = [];
+		socket.on('terminal:attached', ({ shardId }) => attached.push(shardId));
+		socket.emit('terminal:attach', { shardId: B, cols: 80, rows: 24 });
+		await waitFor(() => attached.length > 0, 5000);
+
+		const db = new Database(`${ROOT}/worldweaver.db`);
+		db.run(`INSERT INTO mutation_leases (target_shard_id, session_id, owner_id, acquired_at, expires_at) VALUES (?, 'import-session', 1, ?, NULL)`, [B, new Date().toISOString()]);
+		try {
+			socket.emit('terminal:resize', { cols: 123, rows: 45 });
+			await Bun.sleep(500);
+			expect(resizes.some((line) => line.includes('w=123'))).toBe(false);
+		} finally {
+			db.run('DELETE FROM mutation_leases WHERE target_shard_id = ?', [B]);
+			db.close();
+		}
+
+		// Same resize goes through once the lock is released (the check above is not vacuous).
+		socket.emit('terminal:resize', { cols: 124, rows: 45 });
+		await waitFor(() => resizes.some((line) => line.includes(`ww-${B}/resize?w=124&h=45`)), 5000);
 		socket.close();
 	});
 
