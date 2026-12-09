@@ -3,11 +3,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { buildAndSeed, login, openDb, startServer } from '../helpers/prod-server';
+import { buildAndSeed, freePort, login, openDb, startServer } from '../helpers/prod-server';
 import { uploadImportArchive } from '../../src/lib/client/import-upload';
 
 const ROOT = `/tmp/worldweaver-test-import-upload-${process.pid}`;
-const PORT = 5800 + Math.floor(Math.random() * 1000);
+const PORT = await freePort();
 // ORIGIN is a non-localhost plain-HTTP address, like the default LAN install where Bearer capabilities are refused.
 const LAN = `http://worldweaver.lan:${PORT}`;
 let server;

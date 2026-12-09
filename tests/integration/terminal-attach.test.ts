@@ -5,7 +5,7 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { io } from 'socket.io-client';
 import { Database } from 'bun:sqlite';
-import { PROJECT_ROOT, buildAndSeed, stopProcess, login, seedShard, startServer, waitFor, writeFakeDocker } from '../helpers/prod-server';
+import { PROJECT_ROOT, buildAndSeed, freePort, stopProcess, login, seedShard, startServer, waitFor, writeFakeDocker } from '../helpers/prod-server';
 
 const ROOT = '/tmp/worldweaver-test-terminal-attach';
 const FRESH_ROOT = `${ROOT}-fresh`;
@@ -101,7 +101,7 @@ describe('terminal socket', () => {
 	it('checks auth against a migrated database when /socket.io/ is the first request', async () => {
 		mkdirSync(FRESH_ROOT, { recursive: true });
 		const { hostname } = new URL(server.baseUrl);
-		const port = 6800 + Math.floor(Math.random() * 500);
+		const port = await freePort();
 		const baseUrl = `http://${hostname}:${port}`;
 		fresh = spawn(process.execPath, ['./build/index.js'], {
 			cwd: PROJECT_ROOT,

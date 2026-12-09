@@ -61,7 +61,7 @@ describe('Start failure before the background run', () => {
 
 		// The global worker would stall behind a wedged `running` START_SHARD row.
 		expect((await postAction(server.baseUrl, session, `/shards/${B}?/backup`)).status).toBe(200);
-		expect((await waitFor(() => latest(B, 'BACKUP')?.status !== 'queued' && latest(B, 'BACKUP'))).status).toBe('succeeded');
+		expect((await waitFor(() => !['queued', 'running'].includes(latest(B, 'BACKUP')?.status) && latest(B, 'BACKUP'))).status).toBe('succeeded');
 	}, 30000);
 
 	it('retries Start once the failure is fixed', async () => {

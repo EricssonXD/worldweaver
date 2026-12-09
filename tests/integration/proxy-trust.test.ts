@@ -1,11 +1,11 @@
 // @ts-nocheck — integration test, not part of SvelteKit build
 import { describe, it, expect, beforeAll, afterAll } from 'bun:test';
-import { buildProduction, startServer as startProdServer } from '../helpers/prod-server';
+import { buildProduction, freePort, startServer as startProdServer } from '../helpers/prod-server';
 import { mkdirSync, rmSync } from 'node:fs';
 
 const ROOT = '/tmp/worldweaver-test-proxy-trust';
-const DIRECT_PORT = 5498 + Math.floor(Math.random() * 100);
-const PROXIED_PORT = DIRECT_PORT + 100;
+const DIRECT_PORT = await freePort();
+const PROXIED_PORT = await freePort();
 // ORIGIN fixes event.url, so a non-loopback name keeps the capability HTTPS guard active.
 const DIRECT_ORIGIN = `http://ww-direct.test:${DIRECT_PORT}`;
 const PROXIED_ORIGIN = `https://ww-proxied.test:${PROXIED_PORT}`;

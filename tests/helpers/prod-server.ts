@@ -2,6 +2,7 @@
 // Production-build harness shared by route integration tests (AGENTS.md 2.5/2.6).
 import { spawn } from 'node:child_process';
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { Database } from 'bun:sqlite';
 
@@ -43,8 +44,17 @@ export async function stopProcess(proc: ReturnType<typeof spawn>, graceMs = 5000
 	return proc.exitCode ?? proc.signalCode;
 }
 
+/** An OS-assigned free loopback port (fixed random ranges collided with suites and host services). */
+export async function freePort(): Promise<number> {
+	const probe = createServer();
+	await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve));
+	const { port } = probe.address() as { port: number };
+	await new Promise((resolve) => probe.close(resolve));
+	return port;
+}
+
 export async function startServer(root: string, env: Record<string, string> = {}) {
-	const port = Number(env.PORT) || 5800 + Math.floor(Math.random() * 1000);
+	const port = Number(env.PORT) || await freePort();
 	const baseUrl = `http://127.0.0.1:${port}`;
 	const proc = spawn(process.execPath, ['./build/index.js'], {
 		cwd: PROJECT_ROOT,
@@ -54,7 +64,7 @@ export async function startServer(root: string, env: Record<string, string> = {}
 	liveServers.add(proc);
 	const stderr: string[] = [];
 	proc.stderr.on('data', (d) => stderr.push(d.toString()));
-	for (let attempt = 0; attempt < 80; attempt++) {
+	for (let attempt = 0; attempt < 80 && proc.exitCode === null; attempt++) {
 		try {
 			if ((await fetch(`${baseUrl}/health`)).ok) return { baseUrl, proc, stderr, stop: () => stopProcess(proc) };
 		} catch {}
