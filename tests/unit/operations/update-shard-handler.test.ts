@@ -231,9 +231,21 @@ describe('UPDATE operation', () => {
 		expect(runtime.upCalls).toBe(1);
 	});
 
-	it('fails when the updated container never becomes ready', async () => {
+	it('leaves a stopped shard stopped after updating it', async () => {
 		catalog.versions = [{ versionId: 'ver-new', loaders: ['serverpack', 'fabric'], gameVersions: ['1.21.1'] }];
 		runtime.state = 'exited';
+		const op = enqueueOp(db, 'op-stopped', { targetVersionId: 'ver-new' });
+		await makeHandler({ readinessTimeoutMs: 300 })(db, op);
+
+		expect(getOp(db, 'op-stopped').status).toBe('succeeded');
+		expect(readManifest(SHARD_ROOT)!.game.modpackVersionId).toBe('ver-new');
+		expect(runtime.stopCalls).toBe(0);
+		expect(runtime.upCalls).toBe(0);
+	});
+
+	it('fails when the updated container never becomes ready', async () => {
+		catalog.versions = [{ versionId: 'ver-new', loaders: ['serverpack', 'fabric'], gameVersions: ['1.21.1'] }];
+		runtime.up = async () => { runtime.upCalls++; runtime.state = 'exited'; };
 		const op = enqueueOp(db, 'op-fail', { targetVersionId: 'ver-new' });
 		await makeHandler({ readinessTimeoutMs: 300 })(db, op);
 

@@ -43,4 +43,13 @@ describe('modded Minecraft server drivers', () => {
 			}
 		});
 	}
+
+	it('pins the Fabric and Quilt loader version when one is set', () => {
+		for (const [driver, env] of [[FabricDriver, 'FABRIC_LOADER_VERSION'], [QuiltDriver, 'QUILT_LOADER_VERSION']] as const) {
+			const exact = driver.createManifest(driver.parseCreateInput({ displayName: 'Exact', slug: 'exact-loader', minecraftVersion: '1.21.1', loaderVersion: '0.16.10' }), context);
+			expect(driver.createDeployment(exact, { rconPassword: 'secret' }).environment[env]).toBe('0.16.10');
+			const latest = driver.createManifest(driver.parseCreateInput({ displayName: 'Latest', slug: 'latest-loader', minecraftVersion: '1.21.1' }), context);
+			expect(driver.createDeployment(latest, { rconPassword: 'secret' }).environment[env]).toBeUndefined();
+		}
+	});
 });

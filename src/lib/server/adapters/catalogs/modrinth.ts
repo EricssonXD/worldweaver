@@ -39,6 +39,7 @@ interface ModrinthFile {
 
 interface ModrinthVersion {
 	id: string;
+	project_id: string;
 	version_number: string;
 	game_versions: string[];
 	loaders: string[];
@@ -57,11 +58,12 @@ function toSearchResult(hit: ModrinthSearchHit): CatalogSearchResult {
 	};
 }
 
-function toCatalogVersion(v: ModrinthVersion, projectId?: string): CatalogVersion {
+function toCatalogVersion(v: ModrinthVersion): CatalogVersion {
 	const file = v.files?.[0];
 	return {
 		platform: 'modrinth',
-		projectId,
+		// From the payload, not the caller, so callers can verify the version belongs to their project.
+		projectId: v.project_id,
 		versionId: v.id,
 		versionNumber: v.version_number,
 		gameVersions: v.game_versions ?? [],
@@ -79,6 +81,7 @@ function isModrinthVersion(value: unknown): value is ModrinthVersion {
 		typeof v === 'object' &&
 		v !== null &&
 		typeof v.id === 'string' &&
+		typeof v.project_id === 'string' &&
 		typeof v.version_number === 'string' &&
 		Array.isArray(v.game_versions) &&
 		Array.isArray(v.loaders)
@@ -128,17 +131,17 @@ export class ModrinthCatalog implements Catalog {
 			provider: 'Modrinth'
 		});
 		if (!Array.isArray(data)) throw new WorldweaverError('CATALOG_RESPONSE_INVALID', 'Modrinth versions response is malformed');
-		return data.filter(isModrinthVersion).map((version) => toCatalogVersion(version, projectId));
+		return data.filter(isModrinthVersion).map(toCatalogVersion);
 	}
 
-	async getVersion(versionId: string, projectId?: string): Promise<CatalogVersion> {
+	async getVersion(versionId: string): Promise<CatalogVersion> {
 		if (!versionId) throw new WorldweaverError('VALIDATION_FAILED', 'Version ID is required');
 		const data = await fetchCatalogJson<unknown>({
 			url: `${BASE_URL}/version/${encodeURIComponent(versionId)}`,
 			provider: 'Modrinth'
 		});
 		if (!isModrinthVersion(data)) throw new WorldweaverError('CATALOG_RESPONSE_INVALID', 'Modrinth version response is malformed');
-		return toCatalogVersion(data, projectId);
+		return toCatalogVersion(data);
 	}
 
 	async getGameVersions(): Promise<string[]> {

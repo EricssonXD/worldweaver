@@ -75,11 +75,15 @@ function createDriver(platform: Platform): ServerDriver<ModPlatformCreateInput> 
 		displayName: isCurseForge ? 'Minecraft CurseForge' : 'Minecraft FTB',
 		description: isCurseForge ? 'CurseForge modpack Minecraft server' : 'Feed The Beast modpack Minecraft server',
 		parseCreateInput: raw => parseInput(raw, platform),
-		createManifest: (input, _context) => ({
-			schemaVersion: 1, id: crypto.randomUUID(), slug: input.slug, displayName: input.displayName, driver: id,
-			createdAt: new Date().toISOString(), runtime: { projectName: `ww-${input.slug}`, containerName: `ww-${input.slug}`, autoRestart: false, javaVersion: input.javaVersion, image: minecraftImage(input.minecraftVersion, input.javaVersion), resources: { memoryMb: input.memoryMb, initMemoryMb: input.initMemoryMb, cpuLimit: input.cpuLimit, pidsLimit: 512 }, ports: [{ name: 'game', hostPort: input.port, containerPort: GAME_PORT, protocol: 'tcp' }] },
-			game: { version: input.minecraftVersion, onlineMode: input.onlineMode, whitelistEnabled: input.whitelistEnabled, ...(isCurseForge ? { curseforgeSlug: input.curseforgeSlug, curseforgeFileId: input.curseforgeFileId } : { ftbModpackId: input.ftbModpackId, ftbVersionId: input.ftbVersionId }) }
-		}),
+		createManifest: (input, _context) => {
+			const shardId = crypto.randomUUID();
+			return {
+				schemaVersion: 1, id: shardId, slug: input.slug, displayName: input.displayName, driver: id,
+				// Keyed by the shard UUID like every other driver: a recreated slug must never reuse an old container.
+				createdAt: new Date().toISOString(), runtime: { projectName: `ww-${shardId}`, containerName: `ww-${shardId}`, autoRestart: false, javaVersion: input.javaVersion, image: minecraftImage(input.minecraftVersion, input.javaVersion), resources: { memoryMb: input.memoryMb, initMemoryMb: input.initMemoryMb, cpuLimit: input.cpuLimit, pidsLimit: 512 }, ports: [{ name: 'game', hostPort: input.port, containerPort: GAME_PORT, protocol: 'tcp' }] },
+				game: { version: input.minecraftVersion, onlineMode: input.onlineMode, whitelistEnabled: input.whitelistEnabled, ...(isCurseForge ? { curseforgeSlug: input.curseforgeSlug, curseforgeFileId: input.curseforgeFileId } : { ftbModpackId: input.ftbModpackId, ftbVersionId: input.ftbVersionId }) }
+			};
+		},
 		createDeployment: (manifest, secrets) => createDeployment(manifest, secrets, platform),
 		gracefulStopCommand: () => 'stop',
 		prepareBackup: async (_manifest, _runtime): Promise<BackupPreparationResult> => ({ ok: true, saveCommands: ['save-all', 'save-off'], needsStop: false })

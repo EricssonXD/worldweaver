@@ -188,6 +188,8 @@ function createMinecraftDeployment(
 			VERSION: mcVersion,
 			...(config.id === 'minecraft.neoforge' && typeof manifest.game.loaderVersion === 'string' ? { NEOFORGE_VERSION: manifest.game.loaderVersion } : {}),
 			...(config.id === 'minecraft.forge' && typeof manifest.game.loaderVersion === 'string' ? { FORGE_VERSION: manifest.game.loaderVersion } : {}),
+			...(config.id === 'minecraft.fabric' && typeof manifest.game.loaderVersion === 'string' ? { FABRIC_LOADER_VERSION: manifest.game.loaderVersion } : {}),
+			...(config.id === 'minecraft.quilt' && typeof manifest.game.loaderVersion === 'string' ? { QUILT_LOADER_VERSION: manifest.game.loaderVersion } : {}),
 			ENABLE_RCON: isPtyTerminalEnabled() ? 'false' : 'true',
 			...(isPtyTerminalEnabled()
 				? {}

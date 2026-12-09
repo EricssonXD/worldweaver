@@ -23,6 +23,7 @@ const SEARCH_FIXTURE = {
 
 const VERSION_FIXTURE = {
 	id: 'ver-1',
+	project_id: 'abc123',
 	version_number: '1.0.0',
 	game_versions: ['1.21.1'],
 	loaders: ['serverpack'],
@@ -102,7 +103,7 @@ describe('ModrinthCatalog.search', () => {
 	});
 
 	it('rejects oversized responses', async () => {
-		mockFetch(new Response('{"hits":[' + 'x'.repeat(600 * 1024) + ']}', { status: 200 }));
+		mockFetch(new Response('{"hits":[' + 'x'.repeat(9 * 1024 * 1024) + ']}', { status: 200 }));
 		await expect(catalog.search('better')).rejects.toMatchObject({
 			code: 'CATALOG_RESPONSE_INVALID'
 		});
@@ -121,7 +122,7 @@ describe('ModrinthCatalog.getVersions', () => {
 	});
 
 	it('drops malformed entries from the list', async () => {
-		mockFetch(jsonResponse([{ id: 'ok' }, 'garbage', null, VERSION_FIXTURE]));
+		mockFetch(jsonResponse([{ id: 'ok' }, 'garbage', null, { ...VERSION_FIXTURE, project_id: undefined }, VERSION_FIXTURE]));
 		const versions = await catalog.getVersions('abc123');
 		expect(versions).toHaveLength(1);
 		expect(versions[0].versionId).toBe('ver-1');
@@ -142,6 +143,20 @@ describe('ModrinthCatalog.getVersion', () => {
 		expect(version.versionId).toBe('ver-1');
 		expect(version.releaseDate).toBe('2025-01-01T00:00:00Z');
 		expect(version.gameVersions).toContain('1.21.1');
+	});
+
+	it('reports the project the payload belongs to, not the one the caller asked about', async () => {
+		mockFetch(jsonResponse({ ...VERSION_FIXTURE, project_id: 'someone-else' }));
+		expect((await catalog.getVersion('ver-1')).projectId).toBe('someone-else');
+		mockFetch(jsonResponse([VERSION_FIXTURE]));
+		expect((await catalog.getVersions('requested-slug'))[0].projectId).toBe('abc123');
+	});
+
+	it('accepts version lists larger than the old 512 KiB cap', async () => {
+		const many = Array.from({ length: 4000 }, (_, i) => ({ ...VERSION_FIXTURE, id: `ver-${i}` }));
+		expect(JSON.stringify(many).length).toBeGreaterThan(512 * 1024);
+		mockFetch(jsonResponse(many));
+		expect(await catalog.getVersions('abc123')).toHaveLength(4000);
 	});
 
 	it('fails on malformed version', async () => {

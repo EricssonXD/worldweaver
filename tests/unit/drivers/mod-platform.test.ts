@@ -45,6 +45,17 @@ describe('mod platform drivers', () => {
 		expect(env.VERSION).toBeUndefined();
 	});
 
+	it('names CurseForge and FTB containers after the shard UUID, not the slug', () => {
+		for (const manifest of [
+			CurseForgeDriver.createManifest(CurseForgeDriver.parseCreateInput({ ...base, curseforgeSlug: 'atm8' }), { shardRoot: '/tmp/pack' }),
+			FtbDriver.createManifest(FtbDriver.parseCreateInput({ ...base, ftbModpackId: '31' }), { shardRoot: '/tmp/pack' })
+		]) {
+			expect(manifest.id).toMatch(/^[0-9a-f-]{36}$/);
+			expect(manifest.runtime.containerName).toBe(`ww-${manifest.id}`);
+			expect(manifest.runtime.projectName).toBe(`ww-${manifest.id}`);
+		}
+	});
+
 	it('requires the platform-specific pack identifier', () => {
 		expect(() => CurseForgeDriver.parseCreateInput(base)).toThrow();
 		expect(() => FtbDriver.parseCreateInput(base)).toThrow();

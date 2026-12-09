@@ -187,17 +187,19 @@ async function executeUpdate(
 	writeTextAtomic(join(shardRoot, '.env'), envFile, 0o600);
 	writeTextAtomic(composeFile, candidateCompose);
 
-	// Stage: start and verify readiness.
-	updateOperationStage(db, op.id, 'start', 'Starting updated server');
-	await runtime.up(composeFile, manifest.runtime.projectName);
-	const deadline = Date.now() + readinessTimeoutMs; // modpack install can take minutes
-	while (Date.now() < deadline) {
-		if ((await runtime.inspect(manifest.runtime.containerName))?.state === 'running') break;
-		await new Promise((r) => setTimeout(r, 2000));
-	}
-	const state = (await runtime.inspect(manifest.runtime.containerName))?.state;
-	if (state !== 'running') {
-		throw new WorldweaverError('READINESS_TIMEOUT', 'Updated server did not become ready');
+	// Stage: start and verify readiness — only if the shard was running; a stopped shard stays stopped.
+	if (wasRunning) {
+		updateOperationStage(db, op.id, 'start', 'Starting updated server');
+		await runtime.up(composeFile, manifest.runtime.projectName);
+		const deadline = Date.now() + readinessTimeoutMs; // modpack install can take minutes
+		while (Date.now() < deadline) {
+			if ((await runtime.inspect(manifest.runtime.containerName))?.state === 'running') break;
+			await new Promise((r) => setTimeout(r, 2000));
+		}
+		const state = (await runtime.inspect(manifest.runtime.containerName))?.state;
+		if (state !== 'running') {
+			throw new WorldweaverError('READINESS_TIMEOUT', 'Updated server did not become ready');
+		}
 	}
 
 	updateOperationStage(db, op.id, 'completed', 'Update complete');

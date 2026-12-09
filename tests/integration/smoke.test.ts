@@ -191,7 +191,7 @@ exit 0
 				return json({ hits: [{ project_id: query === 'Fallback-malformed' ? 'mr-fallback' : 'mr-search', slug: 'fixture-pack', title: 'Modrinth fallback fixture', description: 'Fallback result', project_type: 'modpack', versions: ['1.20.1'] }], total_hits: 1, offset: 0, limit: 12 });
 			}
 			if (url.pathname.startsWith('/modrinth/v2/project/')) {
-			return json([{ id: 'mr-version-1', version_number: '1.0.0', game_versions: ['1.20.1'], loaders: ['fabric'], date_published: '2026-01-01T00:00:00.000Z', files: [{ url: 'https://cdn.example/mr.mrpack', filename: 'mr.mrpack', hashes: {} }] }]);
+			return json([{ id: 'mr-version-1', project_id: url.pathname.split('/')[4], version_number: '1.0.0', game_versions: ['1.20.1'], loaders: ['fabric'], date_published: '2026-01-01T00:00:00.000Z', files: [{ url: 'https://cdn.example/mr.mrpack', filename: 'mr.mrpack', hashes: {} }] }]);
 			}
 
 			if (url.pathname === '/curseforge/v1/mods/search') {
