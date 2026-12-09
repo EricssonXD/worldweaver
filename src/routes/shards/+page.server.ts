@@ -4,7 +4,7 @@ import { resolveRoot } from '$lib/server/adapters/filesystem/root';
 import { DockerCliRuntime } from '$lib/server/adapters/runtime/docker-cli';
 import { reconcileShards, removeAbandonedTmpDir, removeOrphanedContainer } from '$lib/server/use-cases/shards/reconcile';
 import { MANAGED_LABELS } from '$lib/server/core/reconcile';
-import type { CurrentStats } from '$lib/server/core/runtime-state';
+import { allocatedStats } from '$lib/server/core/runtime-state';
 import { fail } from '@sveltejs/kit';
 import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
 
@@ -17,7 +17,7 @@ export interface ShardListItem {
 	port: number;
 	memoryMb: number;
 	runtimeState: 'running' | 'stopped' | 'inconsistent';
-	stats: CurrentStats | null;
+	stats: ReturnType<typeof allocatedStats>;
 }
 
 export const actions = {
@@ -61,7 +61,8 @@ export async function load() {
 		driver: entry.manifest.driver,
 		createdAt: entry.manifest.createdAt,
 		port: entry.manifest.runtime.ports[0]?.hostPort ?? 0,
-		memoryMb: entry.manifest.runtime.resources.memoryMb
+		memoryMb: entry.manifest.runtime.resources.memoryMb,
+		cpuLimit: entry.manifest.runtime.resources.cpuLimit
 	}));
 
 	// Deterministic view after restart or external Docker changes (WW-044).
@@ -74,13 +75,13 @@ export async function load() {
 			.map((container) => [container.labels[MANAGED_LABELS.shardId], container] as const)
 			.filter(([shardId]) => shardId)
 	);
-	const statsByShardId = new Map<string, CurrentStats | null>();
+	const statsByShardId = new Map<string, ReturnType<typeof allocatedStats>>();
 
 	await Promise.all(
 		manifests.map(async (shard) => {
 			const container = containersByShardId.get(shard.id);
 			if (inconsistentIds.has(shard.id) || container?.state !== 'running') return;
-			statsByShardId.set(shard.id, await runtime.currentStats(container.containerName).catch(() => null));
+			statsByShardId.set(shard.id, allocatedStats(await runtime.currentStats(container.containerName).catch(() => null), shard.cpuLimit));
 		})
 	);
 

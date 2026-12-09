@@ -1,0 +1,27 @@
+{
+  "nextId": 3,
+  "tasks": [
+    {
+      "id": "1",
+      "subject": "Implement game server port editing",
+      "description": "Trace shard settings and deployment flows; add safe port editing with tests.",
+      "status": "completed",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796791981652,
+      "updatedAt": 1796792385758
+    },
+    {
+      "id": "2",
+      "subject": "Verify port change behavior",
+      "description": "Review implementation and run required checks, tests and production build.",
+      "status": "completed",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796791985220,
+      "updatedAt": 1796792470084
+    }
+  ]
+}

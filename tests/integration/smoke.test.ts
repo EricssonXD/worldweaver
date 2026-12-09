@@ -49,6 +49,7 @@ beforeAll(async () => {
 	writeFileSync(fakeDocker, `#!/bin/sh
 state_dir="${FAKE_STATE_DIR}"
 case "$1" in
+  info) [ -f "$state_dir/docker-unavailable" ] && exit 1 ;;
   inspect)
     if [ "$2" = "--format" ]; then
       printf 'fake-worldweaver-image\n'
@@ -61,7 +62,15 @@ case "$1" in
       printf '[{"Name":"/%s","State":{"Status":"stopped"},"Config":{"Labels":{}}}]\\n' "$container"
     fi
     ;;
-  stats) printf '{"CPUPerc":"0.0%","MemUsage":"1MiB / 2MiB","MemPerc":"0.1%"}\\n' ;;
+  stats) printf '%s\\n' '{"CPUPerc":"100.0%","MemUsage":"1MiB / 2MiB","MemPerc":"0.1%"}' ;;
+  ps)
+    for state in "$state_dir"/ww-*; do
+      [ -f "$state" ] || continue
+      container=$(basename "$state")
+      id=$(printf '%s' "$container" | cut -c4-)
+      printf '{"Names":"%s","State":"running","Labels":"worldweaver.managed=true,worldweaver.shard-id=%s,worldweaver.shard-type=minecraft.paper,worldweaver.shard-slug=browser-control-test"}\\n' "$container" "$id"
+    done
+    ;;
   compose)
     compose_file=""
     previous=""
@@ -515,9 +524,41 @@ describe('smoke tests', () => {
 		const settingsHtml = await settingsPage.text();
 		expect(settingsHtml).toContain('Danger zone');
 		expect(settingsHtml).toContain('name="initMemoryMb"');
+		expect(settingsHtml).toContain(`action="/shards/${shardId}?/updatePort"`);
+		expect(settingsHtml).toContain('name="port"');
 		expect(settingsHtml).toContain('value="1024"');
 		expect(settingsHtml).toContain('data-slot="select-trigger"');
 		expect(settingsHtml).not.toContain('<select');
+
+		const shardRoot = `${TEST_ROOT}/servers/minecraft/browser-control-test`;
+		const changePort = (port: string) => fetch(`${baseUrl}/shards/${shardId}?/updatePort`, {
+			method: 'POST', headers: { ...headers, Accept: 'application/json' }, body: new URLSearchParams({ port })
+		});
+		const invalidPort = await changePort('65536');
+		expect((await invalidPort.json())).toMatchObject({ type: 'failure', status: 400 });
+		writeFileSync(`${FAKE_STATE_DIR}/docker-unavailable`, '');
+		expect((await (await changePort('25572')).json())).toMatchObject({ type: 'failure', status: 503 });
+		expect(JSON.parse(readFileSync(`${shardRoot}/shard.json`, 'utf8')).runtime.ports[0].hostPort).toBe(25571);
+		rmSync(`${FAKE_STATE_DIR}/docker-unavailable`);
+		const stoppedPort = await changePort('25572');
+		expect(stoppedPort.status).toBe(200);
+		expect((await stoppedPort.json()).data).toContain('25572');
+		expect(JSON.parse(readFileSync(`${shardRoot}/shard.json`, 'utf8')).runtime.ports[0].hostPort).toBe(25572);
+		expect(readFileSync(`${shardRoot}/compose.yaml`, 'utf8')).toContain('25572:25565/tcp');
+		expect((await (await fetch(`${baseUrl}/shards/${shardId}/settings`, { headers })).text())).toContain('value="25572"');
+
+		const otherRoot = `${TEST_ROOT}/servers/minecraft/port-conflict-fixture`;
+		mkdirSync(otherRoot, { recursive: true });
+		const other = JSON.parse(readFileSync(`${shardRoot}/shard.json`, 'utf8'));
+		other.id = crypto.randomUUID();
+		other.slug = 'port-conflict-fixture';
+		other.runtime.containerName = 'ww-port-conflict-fixture';
+		other.runtime.projectName = 'ww-port-conflict-fixture';
+		other.runtime.ports[0].hostPort = 25573;
+		writeFileSync(`${otherRoot}/shard.json`, JSON.stringify(other));
+		expect((await (await changePort('25573')).json())).toMatchObject({ type: 'failure', status: 409 });
+		expect(JSON.parse(readFileSync(`${shardRoot}/shard.json`, 'utf8')).runtime.ports[0].hostPort).toBe(25572);
+		rmSync(otherRoot, { recursive: true });
 
 		const memoryUpdate = await fetch(`${baseUrl}/shards/${shardId}?/updateMemory`, {
 			method: 'POST',
@@ -561,13 +602,21 @@ describe('smoke tests', () => {
 			runningHtml = await page.text();
 		}
 		expect(runningHtml).toContain('>running<');
+		expect(runningHtml).toContain('50.0%');
+		const runningList = await fetch(`${baseUrl}/shards`, { headers: { Cookie: `session=${session}` } });
+		expect(await runningList.text()).toContain('50.0%');
+		const runningPort = await changePort('25574');
+		expect(runningPort.status).toBe(200);
+		expect((await runningPort.json()).data).toContain('restarted');
+		expect(readFileSync(`${shardRoot}/compose.yaml`, 'utf8')).toContain('25574:25565/tcp');
+		expect(JSON.parse(readFileSync(`${shardRoot}/shard.json`, 'utf8')).runtime.ports[0].hostPort).toBe(25574);
 		expect(startedHtml).toContain('action="?/cancel"');
 
 		const statsResponse = await fetch(`${baseUrl}/shards/${shardId}/stats`, {
 			headers: { Cookie: `session=${session}` }
 		});
 		expect(statsResponse.status).toBe(200);
-		expect(await statsResponse.json()).toHaveProperty('stats');
+		expect(await statsResponse.json()).toMatchObject({ stats: { cpuPercent: 50 } });
 
 		const commandResponse = await fetch(`${baseUrl}/shards/${shardId}?/command`, {
 			method: 'POST',

@@ -11,6 +11,7 @@
 	let { data } = $props();
 	let shard = $derived(data.shard);
 	let mods = $state((() => data.mods ?? [])());
+	let port = $state((() => data.shard.port)());
 	let memoryMb = $state((() => data.shard.memoryMb)());
 	let initMemoryMb = $state((() => data.shard.initMemoryMb)());
 	let javaVersion = $state((() => data.shard.javaVersion ?? 'auto')());
@@ -46,7 +47,8 @@
 			if (result.type === 'failure') {
 				errorMessage = (result.data as { message?: string })?.message ?? 'Settings action failed';
 			} else if (result.type === 'success') {
-				const action = result.data as { autoRestart?: boolean; memoryMb?: number; initMemoryMb?: number; javaVersion?: string; restarted?: boolean };
+				const action = result.data as { autoRestart?: boolean; port?: number; memoryMb?: number; initMemoryMb?: number; javaVersion?: string; restarted?: boolean };
+				if (typeof action.port === 'number') port = action.port;
 				if (typeof action.autoRestart === 'boolean') autoRestart = action.autoRestart;
 				if (typeof action.memoryMb === 'number') memoryMb = action.memoryMb;
 				if (typeof action.initMemoryMb === 'number') initMemoryMb = action.initMemoryMb;
@@ -95,6 +97,21 @@
 	<section aria-labelledby="runtime-heading" class="mb-6">
 		<h2 id="runtime-heading" class="mb-3 text-lg font-medium">Runtime</h2>
 		<div class="grid gap-4 lg:grid-cols-2">
+			<Card.Root>
+				<Card.Header>
+					<Card.Title>Connection port</Card.Title>
+					<Card.Description>Changing the port restarts the shard when it is running. Players must connect using the new port.</Card.Description>
+				</Card.Header>
+				<Card.Content>
+					<form method="post" action={`/shards/${shard.id}?/updatePort`} use:enhance={submitAction} class="flex items-end gap-3">
+						<div class="flex-1">
+							<label for="port" class="mb-1 block text-sm font-medium">Game server port</label>
+							<Input id="port" name="port" type="number" bind:value={port} min="1" max="65535" required />
+						</div>
+						<Button type="submit" variant="outline">Save port</Button>
+					</form>
+				</Card.Content>
+			</Card.Root>
 			<Card.Root>
 				<Card.Header>
 					<Card.Title>Memory allocation</Card.Title>
@@ -160,7 +177,6 @@
 			<Card.Content class="grid gap-4 p-5 text-sm sm:grid-cols-2 lg:grid-cols-3">
 				<div><p class="text-muted-foreground">Driver</p><p class="font-medium">{shard.driver}</p></div>
 				<div><p class="text-muted-foreground">Game version</p><p class="font-medium">{shard.game.version ?? 'Unknown'}</p></div>
-				<div><p class="text-muted-foreground">Port</p><p class="font-medium">{shard.port}</p></div>
 				<div><p class="text-muted-foreground">CPU limit</p><p class="font-medium">{shard.cpuLimit}</p></div>
 				<div><p class="text-muted-foreground">Process limit</p><p class="font-medium">{shard.pidsLimit}</p></div>
 				<div><p class="text-muted-foreground">Online mode</p><p class="font-medium">{shard.game.onlineMode === undefined ? 'Unknown' : shard.game.onlineMode ? 'Enabled' : 'Disabled'}</p></div>

@@ -18,7 +18,7 @@
 	let inconsistency = $derived(data.inconsistency);
 	let backupOp = $derived(data.backupOp);
 	let terminalTransport = $derived(data.terminalTransport);
-	type CurrentStats = { cpuPercent: number; memoryMb: number; memoryPercent: number };
+	type CurrentStats = { cpuPercent: number | null; memoryMb: number; memoryPercent: number };
 	let stats = $state<CurrentStats | null>((() => data.stats)());
 	// $state(data.x) trips state_referenced_locally; these are intentional one-time
 	// snapshots (mutated later by events/status stream), so wrap the reads in an IIFE.
@@ -46,6 +46,7 @@
 	let statusWasStopped = false;
 	let pullProgress = $state<string[]>([]);
 	let pullError = $state<string | null>(null);
+	let stopMenu = $state<HTMLDetailsElement>();
 
 	function writeTerminal(text: string) {
 		if (!terminal || !text) return;
@@ -425,6 +426,10 @@
 	};
 </script>
 
+<svelte:window onpointerdown={(event) => {
+	if (stopMenu && !stopMenu.contains(event.target as Node)) stopMenu.open = false;
+}} />
+
 <div class="mx-auto max-w-6xl p-4 sm:p-6">
 	<ShardNavigation />
 
@@ -455,6 +460,10 @@
 	{#if pullError}
 		<div class="mb-4 p-3 rounded-md bg-destructive/10 text-destructive text-sm" role="alert">
 			Startup failed: {pullError}
+			{#if pullProgress.length > 0}
+				<pre class="mt-2 text-xs overflow-auto max-h-48 whitespace-pre-wrap">{#each pullProgress as line}{line}
+{/each}</pre>
+			{/if}
 		</div>
 	{:else if startup?.status === 'failed'}
 		<div class="mb-4 p-3 rounded-md bg-destructive/10 text-destructive text-sm" role="alert">
@@ -465,12 +474,7 @@
 	{#if runtimeState === 'starting'}
 		<div class="mb-4 p-3 rounded-md bg-muted text-sm" role="status">
 			<p class="font-medium mb-1">Starting shard — pulling Docker images...</p>
-			{#if pullProgress.length > 0}
-				<pre class="text-xs overflow-auto max-h-48 whitespace-pre-wrap">{#each pullProgress as line}{line}
-{/each}</pre>
-			{:else}
-				<p class="text-muted-foreground">Waiting for progress...</p>
-			{/if}
+			<progress class="w-full" aria-label="Starting shard, pulling Docker images"></progress>
 		</div>
 	{/if}
 
@@ -495,7 +499,7 @@
 							<input type="hidden" name="level" value="1" />
 							<Button type="submit" variant="secondary" disabled={runtimeState !== 'running'}>Stop</Button>
 						</form>
-						<details class="stop-menu">
+						<details class="stop-menu" bind:this={stopMenu}>
 							<summary aria-label="More stop options" title="More stop options"><ChevronDown size={16} /></summary>
 							<div class="stop-menu-items">
 								<form method="post" action="?/stop" use:enhance={submitAction}>
@@ -521,7 +525,7 @@
 		<div class="grid gap-3 sm:grid-cols-3">
 			<div class="rounded-2xl border bg-muted/20 p-4">
 				<p class="text-xs uppercase tracking-wide text-muted-foreground">CPU</p>
-				<p class="mt-1 text-lg font-semibold">{stats ? `${stats.cpuPercent.toFixed(1)}%` : 'Unavailable'}</p>
+				<p class="mt-1 text-lg font-semibold">{stats?.cpuPercent != null ? `${stats.cpuPercent.toFixed(1)}%` : 'Unavailable'}</p>
 			</div>
 			<div class="rounded-2xl border bg-muted/20 p-4">
 				<p class="text-xs uppercase tracking-wide text-muted-foreground">Memory</p>
@@ -614,14 +618,14 @@
 		width: 2.25rem;
 		height: 2.25rem;
 		border-radius: 9999px;
-		background: hsl(var(--secondary));
-		color: hsl(var(--secondary-foreground));
+		background: var(--secondary);
+		color: var(--secondary-foreground);
 		cursor: pointer;
 		list-style: none;
 	}
 
 	.stop-menu summary::-webkit-details-marker { display: none; }
-	.stop-menu summary:focus-visible { outline: 3px solid hsl(var(--ring) / 0.3); }
+	.stop-menu summary:focus-visible { outline: 3px solid var(--ring); }
 	.stop-menu-items {
 		position: absolute;
 		right: 0;
@@ -629,10 +633,10 @@
 		margin-top: 0.35rem;
 		min-width: 9rem;
 		padding: 0.25rem;
-		border: 1px solid hsl(var(--border));
+		border: 1px solid var(--border);
 		border-radius: 0.5rem;
-		background: hsl(var(--background));
-		box-shadow: 0 4px 12px hsl(var(--foreground) / 0.12);
+		background: var(--background);
+		box-shadow: 0 4px 12px rgb(0 0 0 / 0.12);
 	}
 
 	.stop-menu-items button {
@@ -643,7 +647,7 @@
 		font-size: 0.875rem;
 	}
 
-	.stop-menu-items button:hover:not(:disabled) { background: hsl(var(--muted)); }
+	.stop-menu-items button:hover:not(:disabled) { background: var(--muted); }
 	.stop-menu-items button:disabled { opacity: 0.5; }
 
 	.console-wrapper {

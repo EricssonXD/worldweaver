@@ -198,6 +198,13 @@ describe('validatePort', () => {
 	it('rejects non-integer', () => {
 		expect(validatePort(25565.5).success).toBe(false);
 	});
+
+	it('validates form input', () => {
+		expect(validatePort('25572')).toMatchObject({ success: true, value: 25572 });
+		for (const port of [null, '', '0', '65536', '25572.5', 'not-a-port']) {
+			expect(validatePort(port).success).toBe(false);
+		}
+	});
 });
 
 describe('validatePortMapping', () => {

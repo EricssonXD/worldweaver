@@ -5,9 +5,9 @@ import { scanManifests, readManifest, writeManifest } from '$lib/server/adapters
 import { writeTextAtomic } from '$lib/server/adapters/filesystem/atomic';
 import { renderCompose } from '$lib/server/adapters/compose/render';
 import { DockerCliRuntime, makePullArgs } from '$lib/server/adapters/runtime/docker-cli';
-import { spawnProcess } from '$lib/server/adapters/runtime/process-runner';
+import { runProcess, spawnProcess } from '$lib/server/adapters/runtime/process-runner';
 import { getAppServices } from '$lib/server/composition';
-import type { DerivedRuntimeState } from '$lib/server/core/runtime-state';
+import { allocatedStats, type DerivedRuntimeState } from '$lib/server/core/runtime-state';
 import type { ShardManifestV1 } from '$lib/server/core/shard';
 import type { ServerDriver } from '$lib/server/contracts/server-driver';
 import { getTerminalTransport, isPtyTerminalEnabled } from '$lib/server/terminal/config';
@@ -17,7 +17,7 @@ import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
 import { reconcileShards } from '$lib/server/use-cases/shards/reconcile';
 import type { InconsistencyReason } from '$lib/server/core/reconcile';
 import { WorldweaverError } from '$lib/server/core/errors';
-import { minecraftImage, validateInitMemoryMb, validateJavaVersion, validateMemoryMb } from '$lib/server/core/policies/validation';
+import { minecraftImage, validateInitMemoryMb, validateJavaVersion, validateMemoryMb, validatePort } from '$lib/server/core/policies/validation';
 import { readBackupManifest } from '$lib/server/adapters/backup/archive';
 import { shardFamily } from '$lib/server/core/shard';
 import {
@@ -56,7 +56,7 @@ export async function load({ params }) {
 
 	const runtime = new DockerCliRuntime();
 	let runtimeState: DerivedRuntimeState = startupInProgress ? 'starting' : 'stopped';
-	let stats: { cpuPercent: number; memoryMb: number; memoryPercent: number } | null = null;
+	let stats: ReturnType<typeof allocatedStats> = null;
 
 	if (runtimeState !== 'starting') {
 		try {
@@ -77,7 +77,7 @@ export async function load({ params }) {
 
 	if (runtimeState === 'running') {
 		try {
-			stats = await runtime.currentStats(entry.manifest.runtime.containerName);
+			stats = allocatedStats(await runtime.currentStats(entry.manifest.runtime.containerName), entry.manifest.runtime.resources.cpuLimit);
 		} catch {
 			// Stats unavailable
 		}
@@ -425,6 +425,53 @@ export const actions = {
 			restarted
 		});
 		return { success: true, javaVersion: result.value, restarted };
+	},
+
+	updatePort: async ({ params, request }) => {
+		const result = validatePort((await request.formData()).get('port'));
+		if (!result.success) return fail(400, { message: result.issues[0]?.message ?? 'Invalid port' });
+
+		const root = resolveRoot();
+		const scan = scanManifests(root);
+		const entry = scan.valid.find((e) => e.manifest.id === params.id);
+		if (!entry) return fail(404, { message: 'Shard not found' });
+		const inconsistent = await mutationBlocked(entry.manifest);
+		if (inconsistent) return inconsistent;
+		const manifest = readManifest(entry.shardRoot);
+		if (!manifest) return fail(400, { message: 'Shard manifest not found' });
+		const index = manifest.runtime.ports.findIndex((port) => port.name === 'game');
+		if (index < 0) return fail(400, { message: 'Game port is not configured' });
+		if (scan.valid.some(({ manifest: other }) => other.runtime.ports.some((port, i) =>
+			(other.id !== manifest.id || i !== index) && port.hostPort === result.value
+		))) return fail(409, { message: 'Port is already assigned to a shard' });
+		const latest = getLatestOperation(getDatabaseSync(root), manifest.id);
+		if (latest?.kind === 'START_SHARD' && (latest.status === 'queued' || latest.status === 'running')) {
+			return fail(409, { message: 'Wait for the shard to finish starting before changing its port' });
+		}
+
+		const runtime = new DockerCliRuntime();
+		let running: boolean;
+		try {
+			if ((await runProcess({ executable: 'docker', args: ['info'], timeoutMs: 10_000 })).exitCode !== 0) throw new Error('Docker unavailable');
+			running = (await runtime.inspect(manifest.runtime.containerName))?.state === 'running';
+		} catch {
+			return fail(503, { message: 'Cannot determine shard status; port was not changed' });
+		}
+		const ports = manifest.runtime.ports.map((port, i) => i === index ? { ...port, hostPort: result.value! } : port);
+		const updated: ShardManifestV1 = { ...manifest, runtime: { ...manifest.runtime, ports } };
+		writeManifest(entry.shardRoot, updated);
+		const composeFile = join(entry.shardRoot, 'compose.yaml');
+		try {
+			generateCompose(entry.shardRoot, updated, getAppServices().drivers.get(updated.driver));
+			if (running) {
+				await runtime.stop(composeFile, updated.runtime.projectName, 30);
+				await runtime.up(composeFile, updated.runtime.projectName);
+			}
+		} catch {
+			return fail(500, { message: 'Port was saved, but could not be applied. The shard may be stopped; check Docker, save the port again, and start the shard if needed.' });
+		}
+		writeAuditEvent(getDatabaseSync(root), 'shard.port.updated', updated.slug, { shardId: updated.id, port: result.value, restarted: running });
+		return { success: true, port: result.value, restarted: running };
 	},
 
 	updateMemory: async ({ params, request }) => {

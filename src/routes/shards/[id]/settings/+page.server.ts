@@ -40,7 +40,7 @@ export function load({ params }: { params: { id: string } }) {
 			slug: manifest.slug,
 			displayName: manifest.displayName,
 			driver: manifest.driver,
-			port: manifest.runtime.ports[0]?.hostPort ?? 0,
+			port: manifest.runtime.ports.find((port) => port.name === 'game')?.hostPort ?? 0,
 			memoryMb: manifest.runtime.resources.memoryMb,
 			initMemoryMb: manifest.runtime.resources.initMemoryMb ?? defaultInitMemoryMb(manifest.driver, manifest.runtime.resources.memoryMb),
 			javaVersion: manifest.driver.startsWith('minecraft.') && manifest.runtime.image.startsWith('itzg/minecraft-server:') ? manifest.runtime.javaVersion ?? 'auto' : null,

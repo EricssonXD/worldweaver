@@ -206,8 +206,8 @@
 								<div class="grid grid-cols-2 gap-2 rounded-2xl border bg-muted/25 p-3">
 									<div>
 										<div class="flex items-center gap-1.5 text-xs text-muted-foreground"><Cpu size={14} /> CPU</div>
-										<p class="mt-2 text-lg font-semibold tracking-tight">{shard.stats ? `${shard.stats.cpuPercent.toFixed(1)}%` : '—'}</p>
-										<p class="mt-0.5 text-[11px] text-muted-foreground">{shard.stats ? 'Current usage' : shard.runtimeState === 'running' ? 'Unavailable' : 'Server offline'}</p>
+										<p class="mt-2 text-lg font-semibold tracking-tight">{shard.stats?.cpuPercent != null ? `${shard.stats.cpuPercent.toFixed(1)}%` : '—'}</p>
+										<p class="mt-0.5 text-[11px] text-muted-foreground">{shard.stats?.cpuPercent != null ? 'Current usage' : shard.runtimeState === 'running' ? 'Unavailable' : 'Server offline'}</p>
 									</div>
 									<div>
 										<div class="flex items-center gap-1.5 text-xs text-muted-foreground"><HardDrive size={14} /> Memory</div>
