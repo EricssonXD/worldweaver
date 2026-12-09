@@ -23,7 +23,7 @@ export function writeFakeDocker(binDir: string, script: string): void {
 }
 
 export async function startServer(root: string, env: Record<string, string> = {}) {
-	const port = 5800 + Math.floor(Math.random() * 1000);
+	const port = Number(env.PORT) || 5800 + Math.floor(Math.random() * 1000);
 	const baseUrl = `http://127.0.0.1:${port}`;
 	const proc = spawn(process.execPath, ['./build/index.js'], {
 		cwd: PROJECT_ROOT,

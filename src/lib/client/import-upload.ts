@@ -17,7 +17,11 @@ function base64(bytes: ArrayBuffer): string {
 	return btoa(value);
 }
 
-/** Upload a prebuilt archive in bounded File.slice chunks; no whole-file buffer or secret persistence. */
+/**
+ * Upload a prebuilt archive in bounded File.slice chunks; no whole-file buffer or secret persistence.
+ * Browser mode authenticates with the same-origin session cookie: the Bearer capability is for the
+ * remote CLI and is refused over plain HTTP on LAN addresses.
+ */
 export async function uploadImportArchive(file: File, options: ImportUploadOptions = {}): Promise<ImportUploadResult> {
 	const endpoint = options.endpoint ?? '/imports';
 	const chunkSize = options.chunkSize ?? 8 * 1024 * 1024;
@@ -29,19 +33,17 @@ export async function uploadImportArchive(file: File, options: ImportUploadOptio
 		signal: options.signal
 	});
 	if (!createdResponse.ok) throw new Error((await createdResponse.json()).message ?? 'Could not create import session');
-	const created = await createdResponse.json() as { session: { id: string; receivedOffset: number }; capability: string };
+	const created = await createdResponse.json() as { session: { id: string; receivedOffset: number } };
+	// crypto.subtle is absent on plain-HTTP non-localhost pages; finalize still verifies the whole-archive digest.
+	const subtle = globalThis.crypto?.subtle;
 	let offset = created.session.receivedOffset;
 	while (offset < file.size) {
 		const chunk = file.slice(offset, Math.min(offset + chunkSize, file.size));
-		const digest = await crypto.subtle.digest('SHA-256', await chunk.arrayBuffer());
+		const headers: Record<string, string> = { 'Upload-Offset': String(offset), 'content-type': 'application/octet-stream' };
+		if (subtle) headers['Upload-Checksum'] = `sha-256=${base64(await subtle.digest('SHA-256', await chunk.arrayBuffer()))}`;
 		const response = await fetch(`${endpoint}/${encodeURIComponent(created.session.id)}/upload`, {
 			method: 'PATCH',
-			headers: {
-				Authorization: `Bearer ${created.capability}`,
-				'Upload-Offset': String(offset),
-				'Upload-Checksum': `sha-256=${base64(digest)}`,
-				'content-type': 'application/octet-stream'
-			},
+			headers,
 			// Blob bodies are handled by fetch without the streaming-body duplex requirement.
 			body: chunk,
 			signal: options.signal
@@ -52,7 +54,6 @@ export async function uploadImportArchive(file: File, options: ImportUploadOptio
 	}
 	const finalized = await fetch(`${endpoint}/${encodeURIComponent(created.session.id)}/finalize`, {
 		method: 'POST',
-		headers: { Authorization: `Bearer ${created.capability}` },
 		signal: options.signal
 	});
 	if (!finalized.ok) throw new Error((await finalized.json()).message ?? 'Import finalization failed');
