@@ -29,7 +29,7 @@ import {
 	shardBusyMessage,
 	updateOperationStage
 } from '$lib/server/adapters/persistence/operation-store';
-import { startupProgressMap } from '$lib/server/startup-state';
+import { finishStartup, startupProgressMap } from '$lib/server/startup-state';
 import { join, dirname } from 'node:path';
 import { readCurseforgeApiKey } from '$lib/server/adapters/filesystem/curseforge-secret';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs';
@@ -814,7 +814,7 @@ async function runStart(task: StartRun): Promise<void> {
 				completeOperation(task.db, task.operationId, 'succeeded', 'Minecraft server is running');
 				writeAuditEvent(task.db, 'shard.start', task.shardSlug, { shardId: task.shardId });
 				writeProgress(task.progress, task.db, task.operationId, 'running', 'Minecraft server is running');
-				task.progress.done = true;
+				finishStartup(task.shardId, task.progress);
 				return;
 			}
 			await new Promise(resolve => setTimeout(resolve, 1000));
@@ -842,7 +842,7 @@ async function runStart(task: StartRun): Promise<void> {
 			task.progress.error = message;
 		}
 		task.progress.lines.push(`[error] ${task.progress.error}`);
-		task.progress.done = true;
+		finishStartup(task.shardId, task.progress);
 	}
 }
 
