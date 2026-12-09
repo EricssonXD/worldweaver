@@ -421,7 +421,8 @@ export function reviewImportSession(options: ImportReviewOptions): ImportSession
 	assertNotExpired(session);
 	if (session.state === 'target_create_failed') {
 		const now = new Date().toISOString();
-		const reset = options.db.run("UPDATE import_sessions SET state = 'ready_to_create', revision = revision + 1, updated_at = ? WHERE id = ? AND state = 'target_create_failed' AND expires_at > ? AND revision = ?", [now, options.id, now, session.revision]);
+		// Clear the failed create link so the next attach enqueues a fresh CREATE_SHARD.
+		const reset = options.db.run("UPDATE import_sessions SET state = 'ready_to_create', create_operation_id = NULL, revision = revision + 1, updated_at = ? WHERE id = ? AND state = 'target_create_failed' AND expires_at > ? AND revision = ?", [now, options.id, now, session.revision]);
 		if (reset.changes !== 1) throw new WorldweaverError('IMPORT_STATE_INVALID', 'Import session changed before review');
 		session = assertOwner(options.db, options.id, options.ownerId);
 	}

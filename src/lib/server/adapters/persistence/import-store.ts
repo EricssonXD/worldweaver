@@ -352,13 +352,17 @@ export function cancelImportSession(db: Database, id: string, expectedRevision?:
 	const row = getImportSession(db, id);
 	if (!row) throw new WorldweaverError('IMPORT_NOT_FOUND', 'Import session not found');
 	if (row.state === 'cancelled') return row;
-	if (row.state === 'creating_target' || row.state === 'applying' || row.state === 'rolling_back' || row.state === 'apply_interrupted' || row.state === 'rollback_interrupted' || row.state === 'manual_recovery_required') {
+	if (row.state === 'applying' || row.state === 'rolling_back' || row.state === 'apply_interrupted' || row.state === 'rollback_interrupted' || row.state === 'manual_recovery_required') {
 		throw new WorldweaverError('IMPORT_STATE_INVALID', 'Import cannot be cancelled after apply begins');
+	}
+	if (row.state === 'creating_target' && row.createOperationId) {
+		const create = db.query('SELECT status FROM operations WHERE id = ?').get(row.createOperationId) as { status: string } | null;
+		if (create?.status === 'queued' || create?.status === 'running') throw new WorldweaverError('IMPORT_STATE_INVALID', 'Import cannot be cancelled while its target shard is being created');
 	}
 	const now = new Date().toISOString();
 	const revision = expectedRevision ?? row.revision;
 	const op = verifyOperationId === undefined ? row.verifyOperationId : verifyOperationId;
-	const result = db.run("UPDATE import_sessions SET state = 'cancelled', revision = revision + 1, updated_at = ? WHERE id = ? AND state NOT IN ('creating_target', 'applying', 'rolling_back', 'apply_interrupted', 'rollback_interrupted', 'manual_recovery_required', 'succeeded', 'failed', 'expired') AND revision = ? AND verify_operation_id IS ?", [now, id, revision, op]);
+	const result = db.run("UPDATE import_sessions SET state = 'cancelled', revision = revision + 1, updated_at = ? WHERE id = ? AND state NOT IN ('applying', 'rolling_back', 'apply_interrupted', 'rollback_interrupted', 'manual_recovery_required', 'succeeded', 'failed', 'expired') AND revision = ? AND verify_operation_id IS ?", [now, id, revision, op]);
 	if (result.changes !== 1) throw new WorldweaverError('IMPORT_STATE_INVALID', 'Import changed while cancellation was being applied');
 	return getImportSession(db, id)!;
 }
@@ -366,7 +370,7 @@ export function cancelImportSession(db: Database, id: string, expectedRevision?:
 /** Expire one session only if the caller still owns its revision and generation. */
 export function expireImportSession(db: Database, id: string, expectedRevision: number, verifyOperationId?: string | null): ImportSession | null {
 	const now = new Date().toISOString();
-	const result = db.run("UPDATE import_sessions SET state = 'expired', revision = revision + 1, updated_at = ? WHERE id = ? AND state NOT IN ('creating_target', 'applying', 'rolling_back', 'apply_interrupted', 'rollback_interrupted', 'manual_recovery_required', 'succeeded', 'applied_unverified', 'failed', 'cancelled', 'expired') AND revision = ? AND verify_operation_id IS ?", [now, id, expectedRevision, verifyOperationId ?? null]);
+	const result = db.run("UPDATE import_sessions SET state = 'expired', revision = revision + 1, updated_at = ? WHERE id = ? AND state NOT IN ('applying', 'rolling_back', 'apply_interrupted', 'rollback_interrupted', 'manual_recovery_required', 'succeeded', 'applied_unverified', 'failed', 'cancelled', 'expired') AND NOT (state = 'creating_target' AND create_operation_id IS NOT NULL) AND revision = ? AND verify_operation_id IS ?", [now, id, expectedRevision, verifyOperationId ?? null]);
 	return result.changes === 1 ? getImportSession(db, id) : null;
 }
 
@@ -444,10 +448,14 @@ export function classifyImportSessionsOnStartup(db: Database): void {
 	db.run("UPDATE import_sessions SET state = 'transfer_interrupted', revision = revision + 1, updated_at = ? WHERE state IN ('transferring', 'paused')", [now]);
 	db.run("UPDATE import_sessions SET state = 'apply_interrupted', revision = revision + 1, updated_at = ? WHERE state = 'applying'", [now]);
 	db.run("UPDATE import_sessions SET state = 'rollback_interrupted', revision = revision + 1, updated_at = ? WHERE state = 'rolling_back'", [now]);
+	// A CREATE_SHARD that died with the process (or failed without handing off) would wedge
+	// creating_target and its reservation; send it back to review. Queued creates still run.
+	db.run(`UPDATE import_sessions SET state = 'target_create_failed', revision = revision + 1, updated_at = ? WHERE state = 'creating_target' AND create_operation_id IS NOT NULL
+		AND NOT EXISTS (SELECT 1 FROM operations WHERE operations.id = import_sessions.create_operation_id AND operations.status IN ('queued', 'succeeded'))`, [now]);
 
 	// Expire every non-mutation state before requeueing verification. This prevents
 	// an expired generation from receiving a fresh worker lease during startup.
-	db.run("UPDATE import_sessions SET state = 'expired', revision = revision + 1, updated_at = ? WHERE expires_at <= ? AND state IN ('queued', 'transferring', 'paused', 'transfer_interrupted', 'verifying', 'root_selection_required', 'preflight_failed', 'ready_to_create', 'target_create_failed', 'ready_to_attach')", [now, now]);
+	db.run("UPDATE import_sessions SET state = 'expired', revision = revision + 1, updated_at = ? WHERE expires_at <= ? AND (state IN ('queued', 'transferring', 'paused', 'transfer_interrupted', 'verifying', 'root_selection_required', 'preflight_failed', 'ready_to_create', 'target_create_failed', 'ready_to_attach') OR (state = 'creating_target' AND create_operation_id IS NULL))", [now, now]);
 
 	// A queued/running verification operation is already the single recovery lease.
 	// Interrupted/missing generations get one replacement; a malformed identity is

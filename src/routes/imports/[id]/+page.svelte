@@ -104,7 +104,8 @@
 		return ['succeeded', 'applied_unverified', 'failed', 'cancelled', 'expired', 'manual_recovery_required'].includes(session.state);
 	}
 	function canCancel(): boolean {
-		return !['creating_target', 'applying', 'rolling_back', 'apply_interrupted', 'rollback_interrupted', 'succeeded', 'applied_unverified', 'failed', 'cancelled', 'expired', 'manual_recovery_required'].includes(session.state);
+		if (session.state === 'creating_target' && session.createOperationId) return false;
+		return !['applying', 'rolling_back', 'apply_interrupted', 'rollback_interrupted', 'succeeded', 'applied_unverified', 'failed', 'cancelled', 'expired', 'manual_recovery_required'].includes(session.state);
 	}
 	function isPollable(): boolean {
 		return ['queued', 'transferring', 'paused', 'verifying', 'ready_to_create', 'creating_target', 'target_create_failed', 'ready_to_attach', 'applying'].includes(session.state);

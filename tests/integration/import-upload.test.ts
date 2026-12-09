@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { buildAndSeed, login, startServer } from '../helpers/prod-server';
+import { buildAndSeed, login, openDb, startServer } from '../helpers/prod-server';
 import { uploadImportArchive } from '../../src/lib/client/import-upload';
 
 const ROOT = `/tmp/worldweaver-test-import-upload-${process.pid}`;
@@ -13,6 +13,7 @@ const LAN = `http://worldweaver.lan:${PORT}`;
 let server;
 let session;
 let archive: Uint8Array;
+let uploadedId: string;
 
 /** Send the browser uploader's requests from the LAN origin with its session cookie. */
 function lanFetch(baseUrl: string, sent: Headers[]): typeof fetch {
@@ -46,7 +47,8 @@ beforeAll(async () => {
 	mkdirSync(join(ROOT, 'src', 'world'), { recursive: true });
 	writeFileSync(join(ROOT, 'src', 'world', 'level.dat'), 'level');
 	writeFileSync(join(ROOT, 'src', 'server.properties'), 'motd=lan');
-	execFileSync('zip', ['-qr', join(ROOT, 'world.zip'), 'world', 'server.properties'], { cwd: join(ROOT, 'src') });
+	writeFileSync(join(ROOT, 'src', 'server.jar'), 'jar');
+	execFileSync('zip', ['-qr', join(ROOT, 'world.zip'), 'world', 'server.properties', 'server.jar'], { cwd: join(ROOT, 'src') });
 	archive = readFileSync(join(ROOT, 'world.zip'));
 	buildAndSeed(ROOT);
 	server = await startServer(ROOT, { PORT: String(PORT), ORIGIN: LAN, WORLDWEAVER_ORIGINS: `http://127.0.0.1:${PORT},${LAN}` });
@@ -76,7 +78,23 @@ describe('browser import upload over plain-HTTP LAN', () => {
 		expect(result.state).toBe('verifying');
 		const ready = await waitForState(server.baseUrl, result.id, 'ready_to_create');
 		expect(ready.receivedOffset).toBe(archive.length);
+		uploadedId = result.id;
 	}, 30000);
+
+	it('cancels a reviewed import waiting in creating_target and releases its disk reservation', async () => {
+		const headers = { Cookie: `session=${session}`, Origin: server.baseUrl, 'content-type': 'application/json', Accept: 'application/json' };
+		const post = (body) => fetch(`${server.baseUrl}/imports/${uploadedId}`, { method: 'POST', headers, body: JSON.stringify(body) });
+		const reviewed = await post({ action: 'review', reviewedTarget: { displayName: 'LAN world', slug: 'lan-world', driver: 'minecraft.custom', customServer: 'server.jar', javaVersion: '21' } });
+		expect(reviewed.status).toBe(200);
+		expect((await reviewed.json()).session.state).toBe('creating_target');
+		const cancelled = await post({ action: 'cancel' });
+		expect(cancelled.status).toBe(200);
+		expect((await cancelled.json()).session.state).toBe('cancelled');
+		const db = openDb(ROOT);
+		try {
+			expect(db.query("SELECT COUNT(*) AS count FROM import_reservations WHERE session_id = ? AND state = 'active'").get(uploadedId).count).toBe(0);
+		} finally { db.close(); }
+	});
 
 	it('still refuses Bearer capabilities over plain HTTP on a LAN host', async () => {
 		const response = await fetch(`${server.baseUrl}/imports/some-id/status`, { headers: { Origin: LAN, Authorization: 'Bearer token' } });

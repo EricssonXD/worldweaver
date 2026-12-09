@@ -9,6 +9,8 @@ import {
 	reserveImport, releaseImportReservation, getActiveImportReservation,
 	classifyImportSessionsOnStartup, cleanupExpiredImportSessions, setImportDetection, selectImportRoot, setImportFailure, expireImportSession
 } from '../../../src/lib/server/adapters/persistence/import-store';
+import { createOperation } from '../../../src/lib/server/adapters/persistence/operation-store';
+import { cancelOwnedImportSession } from '../../../src/lib/server/use-cases/imports/sessions';
 
 let db: Database;
 const input = {
@@ -155,6 +157,38 @@ describe('import store', () => {
 		createImportSession(db, { ...input, id: 'imp-2' });
 		db.run("UPDATE import_sessions SET state = 'applying' WHERE id = 'imp-2'");
 		expect(() => cancelImportSession(db, 'imp-2')).toThrow();
+	});
+
+	it('returns creating_target with a dead CREATE_SHARD to review on restart, and cancel releases its reservation', () => {
+		createImportSession(db, { ...input, reservationId: 'res-1' });
+		reserveImport(db, 'res-1', 'imp-1', 100);
+		createOperation(db, 'create-1', 'CREATE_SHARD', 'shard-1', 'minecraft', 'new-world');
+		db.run("UPDATE operations SET status = 'running' WHERE id = 'create-1'");
+		db.run("UPDATE import_sessions SET state = 'creating_target', create_operation_id = 'create-1' WHERE id = 'imp-1'");
+		classifyImportSessionsOnStartup(db);
+		expect(getImportSession(db, 'imp-1')?.state).toBe('target_create_failed');
+		expect(cancelOwnedImportSession({ db, id: 'imp-1', ownerId: 1 }).state).toBe('cancelled');
+		expect(getActiveImportReservation(db)).toBeNull();
+	});
+
+	it('keeps a queued CREATE_SHARD and only cancels creating_target with no live create', () => {
+		createImportSession(db, input);
+		createOperation(db, 'create-1', 'CREATE_SHARD', 'shard-1', 'minecraft', 'new-world');
+		db.run("UPDATE import_sessions SET state = 'creating_target', create_operation_id = 'create-1' WHERE id = 'imp-1'");
+		classifyImportSessionsOnStartup(db);
+		expect(getImportSession(db, 'imp-1')?.state).toBe('creating_target');
+		expect(() => cancelImportSession(db, 'imp-1')).toThrow('being created');
+
+		createImportSession(db, { ...input, id: 'imp-2', reservationId: 'res-2' });
+		reserveImport(db, 'res-2', 'imp-2', 100);
+		db.run("UPDATE import_sessions SET state = 'creating_target' WHERE id = 'imp-2'");
+		expect(cancelOwnedImportSession({ db, id: 'imp-2', ownerId: 1 }).state).toBe('cancelled');
+		expect(getActiveImportReservation(db)).toBeNull();
+
+		createImportSession(db, { ...input, id: 'imp-3', expiresAt: '2000-01-01T00:00:00.000Z' });
+		db.run("UPDATE import_sessions SET state = 'creating_target' WHERE id = 'imp-3'");
+		classifyImportSessionsOnStartup(db);
+		expect(getImportSession(db, 'imp-3')?.state).toBe('expired');
 	});
 
 	it('classifies active transfer/apply work on restart without deleting sessions', () => {
