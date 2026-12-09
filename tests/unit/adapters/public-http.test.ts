@@ -18,6 +18,8 @@ beforeAll(() => {
 		fetch(req) {
 			const path = new URL(req.url).pathname;
 			if (path === '/ok') return new Response('hello');
+			if (path === '/host') return new Response(`host=${req.headers.get('host')}`);
+			if (path === '/hang') return new Promise(() => {});
 			if (path === '/to-ok') return Response.redirect('/ok', 302);
 			if (path === '/to-metadata') return Response.redirect('http://169.254.169.254/latest/meta-data', 302);
 			if (path === '/to-loopback') return Response.redirect('http://127.0.0.2:1/secret', 307);
@@ -73,6 +75,25 @@ describe('fetchPublicUrl', () => {
 			.rejects.toThrow(/private or local/);
 	});
 
+	it('connects to the checked address even if DNS later answers with a private one (rebinding)', async () => {
+		// 127.0.0.1 stands in for the public answer, 127.0.0.2 for the private one, same port.
+		const internal = Bun.serve({ port: server.port, hostname: '127.0.0.2', fetch: () => new Response('internal secret') });
+		try {
+			const answers = [['127.0.0.1'], ['127.0.0.2']];
+			const lookup = async () => answers.shift() ?? ['127.0.0.2'];
+			const res = await fetchPublicUrl(new URL(`http://rebind.test:${server.port}/host`), { signal: signal(), lookup, isAllowedAddress: (ip) => ip === '127.0.0.1' });
+			expect(await res.text()).toBe(`host=rebind.test:${server.port}`);
+			expect(answers).toEqual([['127.0.0.2']]); // resolved once; the connection never asked DNS again
+		} finally {
+			internal.stop(true);
+		}
+	});
+
+	it('surfaces a timeout while waiting for headers as TimeoutError', async () => {
+		await expect(fetchPublicUrl(new URL(`${base}/hang`), { signal: AbortSignal.timeout(200), isAllowedAddress: allowTestServer }))
+			.rejects.toMatchObject({ name: 'TimeoutError' });
+	});
+
 	it('follows redirects but checks every hop', async () => {
 		const ok = await fetchPublicUrl(new URL(`${base}/to-ok`), { signal: signal(), isAllowedAddress: allowTestServer });
 		expect(await ok.text()).toBe('hello');
@@ -98,7 +119,7 @@ describe('saveShardDataStream', () => {
 
 	it('aborts stalled streams on timeout without writing anything', async () => {
 		const res = await fetchPublicUrl(new URL(`${base}/stall`), { signal: AbortSignal.timeout(300), isAllowedAddress: allowTestServer });
-		await expect(saveShardDataStream(DATA, 'stall.bin', res.body!, 1024)).rejects.toThrow();
+		await expect(saveShardDataStream(DATA, 'stall.bin', res.body!, 1024)).rejects.toMatchObject({ name: 'TimeoutError' });
 		expect(readdirSync(DATA)).toEqual([]);
 	});
 

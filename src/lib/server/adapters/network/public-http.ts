@@ -1,5 +1,8 @@
 import { lookup as dnsLookup } from 'node:dns/promises';
-import { isIPv4, isIPv6 } from 'node:net';
+import { request as httpRequest, type IncomingMessage } from 'node:http';
+import { request as httpsRequest } from 'node:https';
+import { isIPv4, isIPv6, type LookupFunction } from 'node:net';
+import { Readable } from 'node:stream';
 import { WorldweaverError } from '$lib/server/core/errors';
 
 const MAX_REDIRECTS = 5;
@@ -66,7 +69,8 @@ async function defaultLookup(hostname: string): Promise<string[]> {
 	return (await dnsLookup(hostname, { all: true, verbatim: true })).map((entry) => entry.address);
 }
 
-async function assertPublicUrl(url: URL, options: PublicFetchOptions): Promise<void> {
+/** Resolve and check the host; returns the address the request must connect to. */
+async function assertPublicUrl(url: URL, options: PublicFetchOptions): Promise<string> {
 	if (url.protocol !== 'http:' && url.protocol !== 'https:') {
 		throw new WorldweaverError('VALIDATION_FAILED', 'Only HTTP(S) URLs are allowed');
 	}
@@ -81,18 +85,49 @@ async function assertPublicUrl(url: URL, options: PublicFetchOptions): Promise<v
 	if (addresses.length === 0 || !addresses.every(allowed)) {
 		throw new WorldweaverError('VALIDATION_FAILED', `Downloads from private or local addresses are not allowed: ${hostname}`);
 	}
+	return addresses[0];
 }
 
 /**
- * fetch() that only talks to public addresses: every redirect hop is resolved and checked.
- * shortcut: fetch re-resolves DNS after our check (rebinding window); pin the IP with a custom
- * connector if this ever downloads from attacker-controlled DNS in a hostile network.
+ * GET `url` over a fresh connection to `address` (the one we validated), so a second DNS
+ * answer can't redirect it (DNS rebinding). Host header, SNI and certificate checks keep the hostname.
  */
+function requestPinned(url: URL, address: string, options: PublicFetchOptions): Promise<Response> {
+	const family = isIPv6(address) ? 6 : 4;
+	const lookup: LookupFunction = (_hostname, lookupOptions, callback) => {
+		if (lookupOptions.all) callback(null, [{ address, family }]);
+		else callback(null, address, family);
+	};
+	const request = url.protocol === 'https:' ? httpsRequest : httpRequest;
+	const { signal } = options;
+	return new Promise((resolve, reject) => {
+		if (signal.aborted) return reject(signal.reason);
+		let res: IncomingMessage | undefined;
+		// Abort with the signal's reason (e.g. TimeoutError) for both the headers and the body stream, like fetch.
+		const onAbort = () => { res?.destroy(signal.reason); req.destroy(signal.reason); };
+		const req = request(url, { agent: false, lookup, headers: options.headers }, (response) => {
+			res = response;
+			res.once('close', () => signal.removeEventListener('abort', onAbort));
+			const headers = new Headers();
+			for (let i = 0; i < res.rawHeaders.length; i += 2) headers.append(res.rawHeaders[i], res.rawHeaders[i + 1]);
+			const status = res.statusCode ?? 502;
+			const nullBody = status === 204 || status === 205 || status === 304;
+			if (nullBody) res.resume();
+			resolve(new Response(nullBody ? null : (Readable.toWeb(res) as unknown as ReadableStream<Uint8Array>), { status, statusText: res.statusMessage, headers }));
+		});
+		signal.addEventListener('abort', onAbort, { once: true });
+		// Network/TLS failures surface as TypeError, matching fetch().
+		req.on('error', (error) => reject(signal.aborted ? signal.reason : new TypeError(error.message, { cause: error })));
+		req.end();
+	});
+}
+
+/** GET that only talks to public addresses: every redirect hop is resolved, checked and pinned. */
 export async function fetchPublicUrl(input: URL, options: PublicFetchOptions): Promise<Response> {
 	let url = input;
 	for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-		await assertPublicUrl(url, options);
-		const response = await fetch(url, { redirect: 'manual', signal: options.signal, headers: options.headers });
+		const address = await assertPublicUrl(url, options);
+		const response = await requestPinned(url, address, options);
 		const location = response.headers.get('location');
 		if (response.status < 300 || response.status >= 400 || !location) return response;
 		await response.body?.cancel();
