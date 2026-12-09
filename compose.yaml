@@ -52,7 +52,14 @@ services:
           "$${root}/migration-backups"
 
         chown -R "$${uid}:$${gid}" "$${root}"
-        chmod -R u+rwX,g+rwX,o-rwx "$${root}"
+        # Secrets and .env stay owner-only. Shard data/ is bind-mounted into UID-1000 game
+        # containers, so it stays writable by any UID; its o-rwx parents keep host users out.
+        find "$${root}" \( -path "$${root}/secrets" -o -path "$${root}/servers/*/*/data" -o -name .env \) -prune \
+          -o -exec chmod u+rwX,g+rwX,o-rwx {} +
+        find "$${root}/secrets" -type d -exec chmod 700 {} +
+        find "$${root}/secrets" -type f -exec chmod 600 {} +
+        find "$${root}" -path "$${root}/servers/*/*/data" -prune -o -type f -name .env -exec chmod 600 {} +
+        find "$${root}/servers" -mindepth 3 -maxdepth 3 -type d -name data -exec chmod -R u+rwX,g+rwX,o+rwX {} +
         find "$${root}" -type d -exec chmod g+s {} +
 
         printf 'Prepared %s for uid=%s gid=%s\n' "$${root}" "$${uid}" "$${gid}"

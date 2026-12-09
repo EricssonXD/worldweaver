@@ -1,6 +1,6 @@
 // @ts-nocheck — integration test, not part of SvelteKit build
 import { describe, it, expect, beforeAll, afterAll } from 'bun:test';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildAndSeed, login, openDb, postAction, seedShard, startServer, waitFor, writeFakeDocker } from '../helpers/prod-server';
 
@@ -70,5 +70,11 @@ describe('legacy shards/ storage migration', () => {
 		writeFileSync(join(CURRENT, 'compose.yaml'), generated.replaceAll(`${CURRENT}/`, '/srv/old-root/servers/minecraft/legacy-world/'));
 		await start();
 		expect(compose()).toBe(generated);
+	}, 30000);
+
+	it('Start makes an existing data/ writable by the UID-1000 game container', async () => {
+		chmodSync(join(CURRENT, 'data'), 0o755);
+		await start();
+		expect(statSync(join(CURRENT, 'data')).mode & 0o777).toBe(0o777);
 	}, 30000);
 });

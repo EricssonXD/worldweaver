@@ -32,7 +32,7 @@ import {
 import { startupProgressMap } from '$lib/server/startup-state';
 import { join, dirname } from 'node:path';
 import { readCurseforgeApiKey } from '$lib/server/adapters/filesystem/curseforge-secret';
-import { existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs';
 
 export async function load({ params }) {
 	const root = resolveRoot();
@@ -772,13 +772,14 @@ async function runStart(task: StartRun): Promise<void> {
 			await task.runtime.updateRestartPolicy(task.containerName, task.autoRestart);
 		}
 
-		// Ensure data dir is writable by container UID 1000
+		// Ensure data dir is writable by container UID 1000; mkdir's mode is masked by umask and
+		// ignored for existing dirs, so chmod explicitly.
 		const dataDir = join(dirname(task.composeFile), 'data');
-		if (!existsSync(dataDir)) {
-			mkdirSync(dataDir, { recursive: true, mode: 0o777 });
-		} else {
-			// Ensure it stays writable even if permissions got locked
-			mkdirSync(dataDir, { recursive: true, mode: 0o777 });
+		mkdirSync(dataDir, { recursive: true });
+		try {
+			chmodSync(dataDir, 0o777);
+		} catch {
+			// EPERM: owned by another UID (the game's), which can already write it.
 		}
 
 		// Phase 1: Pull images
