@@ -48,6 +48,9 @@ export interface SpawnProcessOptions {
  * Allowlist of executables that may be spawned through the guarded runner.
  * Only executables in this list can be run.
  */
+/** SIGTERM → SIGKILL grace for cancelled streaming processes. */
+const SPAWN_KILL_GRACE_MS = 2000;
+
 const ALLOWED_EXECUTABLES = new Set<string>(['docker', 'tar', 'unzip', 'zstd']);
 
 function assertAllowed(executable: string): void {
@@ -219,7 +222,7 @@ export function runProcess(options: RunProcessOptions): Promise<ProcessResult> {
  *
  * - Executable must be in the allowlist
  * - Arguments are passed as an array — no shell interpolation
- * - AbortSignal kills the process on cancellation
+ * - AbortSignal or stream cancel() sends SIGTERM, then SIGKILL after a grace period
  * - The returned stream emits Uint8Array chunks
  */
 export function spawnProcess(options: SpawnProcessOptions): ReadableStream<Uint8Array> {
@@ -228,63 +231,60 @@ export function spawnProcess(options: SpawnProcessOptions): ReadableStream<Uint8
 	assertAllowed(executable);
 	assertNoShellChars(args);
 
-	let child: ReturnType<typeof spawn> | null = null;
+	let stop = (): void => {};
 
 	return new ReadableStream<Uint8Array>({
 		start(controller) {
-			child = spawn(executable, args, {
+			const child = spawn(executable, args, {
 				stdio: ['ignore', 'pipe', 'pipe'],
 				shell: false
 			});
+			// After cancel/close the controller is dead; late output or exit events must not touch it.
+			let closed = false;
+			let killTimer: ReturnType<typeof setTimeout> | undefined;
 
-			function onAbort(): void {
-				child?.kill('SIGTERM');
+			function terminate(): void {
+				if (killTimer || child.exitCode !== null || child.signalCode !== null) return;
+				child.kill('SIGTERM');
+				killTimer = setTimeout(() => child.kill('SIGKILL'), SPAWN_KILL_GRACE_MS);
 			}
 
-			if (signal) {
-				if (signal.aborted) {
-					child.kill('SIGTERM');
-				} else {
-					signal.addEventListener('abort', onAbort, { once: true });
-				}
+			function finish(end: () => void): void {
+				if (closed) return;
+				closed = true;
+				signal?.removeEventListener('abort', terminate);
+				end();
 			}
 
-			child.stdout?.on('data', (chunk: Buffer) => {
-				if (redact) {
-					const str = redact(chunk.toString('utf-8'));
-					controller.enqueue(Buffer.from(str, 'utf-8'));
-				} else {
-					controller.enqueue(new Uint8Array(chunk));
-				}
-			});
+			stop = () => {
+				finish(() => {});
+				terminate();
+			};
 
-			child.stderr?.on('data', (chunk: Buffer) => {
-				if (redact) {
-					const str = redact(chunk.toString('utf-8'));
-					controller.enqueue(Buffer.from(str, 'utf-8'));
-				} else {
-					controller.enqueue(new Uint8Array(chunk));
-				}
-			});
+			function push(chunk: Buffer): void {
+				if (closed) return;
+				controller.enqueue(redact ? Buffer.from(redact(chunk.toString('utf-8')), 'utf-8') : new Uint8Array(chunk));
+			}
 
+			child.stdout?.on('data', push);
+			child.stderr?.on('data', push);
+			child.on('exit', () => clearTimeout(killTimer));
 			child.on('error', (err: NodeJS.ErrnoException) => {
-				if (signal) signal.removeEventListener('abort', onAbort);
-				controller.error(
+				finish(() => controller.error(
 					new WorldweaverError(
 						'DOCKER_COMMAND_FAILED',
 						`Process stream error: ${err.message}`,
 						{ executable }
 					)
-				);
+				));
 			});
+			child.on('close', () => finish(() => controller.close()));
 
-			child.on('close', () => {
-				if (signal) signal.removeEventListener('abort', onAbort);
-				controller.close();
-			});
+			if (signal?.aborted) terminate();
+			else signal?.addEventListener('abort', terminate, { once: true });
 		},
 		cancel() {
-			child?.kill('SIGTERM');
+			stop();
 		}
 	});
 }

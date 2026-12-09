@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'bun:test';
+import { describe, it, expect, afterAll } from 'bun:test';
 import { runProcess, spawnProcess } from '../../../src/lib/server/adapters/runtime/process-runner';
 import { WorldweaverError } from '../../../src/lib/server/core/errors';
 
@@ -248,4 +248,56 @@ describe('spawnProcess — streaming output', () => {
 		expect(fullOutput).not.toContain('Docker');
 		expect(fullOutput).toContain('[REDACTED]');
 	});
+});
+
+describe('spawnProcess — cancellation', () => {
+	const { mkdtempSync, writeFileSync, chmodSync, readFileSync, rmSync } = require('node:fs');
+	const bin = mkdtempSync('/tmp/worldweaver-test-spawn-');
+	// Fake `docker`: records its pid, optionally ignores SIGTERM, and writes output forever.
+	writeFileSync(`${bin}/docker`, `#!/bin/sh\necho $$ > "$1"\n[ "$2" = ignore-term ] && trap '' TERM\nwhile :; do echo tick; sleep 0.05; done\n`);
+	chmodSync(`${bin}/docker`, 0o755);
+
+	function alive(pid: number): boolean {
+		try { process.kill(pid, 0); return true; } catch { return false; }
+	}
+
+	async function cancelMidStream(mode: string) {
+		const pidFile = `${bin}/${mode}.pid`;
+		const errors: unknown[] = [];
+		const onError = (err: unknown) => errors.push(err);
+		process.on('uncaughtException', onError);
+		process.on('unhandledRejection', onError);
+		const path = process.env.PATH;
+		process.env.PATH = `${bin}:${path}`;
+		try {
+			const reader = spawnProcess({ executable: 'docker', args: [pidFile, mode] }).getReader();
+			expect((await reader.read()).done).toBe(false);
+			const pid = Number(readFileSync(pidFile, 'utf8'));
+			await reader.cancel();
+			const cancelledAt = Date.now();
+			while (alive(pid) && Date.now() - cancelledAt < 4000) await Bun.sleep(50);
+			await Bun.sleep(200); // let any late stdout/close events fire
+			return { pid, stillAlive: alive(pid), ms: Date.now() - cancelledAt, errors };
+		} finally {
+			process.env.PATH = path;
+			process.off('uncaughtException', onError);
+			process.off('unhandledRejection', onError);
+		}
+	}
+
+	it('stops the process without touching the closed controller', async () => {
+		const result = await cancelMidStream('normal');
+		expect(result.stillAlive).toBe(false);
+		expect(result.ms).toBeLessThan(1500);
+		expect(result.errors).toEqual([]);
+	});
+
+	it('escalates to SIGKILL when the process ignores SIGTERM', async () => {
+		const result = await cancelMidStream('ignore-term');
+		expect(result.stillAlive).toBe(false);
+		expect(result.ms).toBeGreaterThan(1500);
+		expect(result.errors).toEqual([]);
+	}, 10000);
+
+	afterAll(() => rmSync(bin, { recursive: true, force: true }));
 });
