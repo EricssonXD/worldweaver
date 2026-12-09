@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { extractImportArchive, preflightImportArchive } from '../../../src/lib/server/adapters/import/preflight';
@@ -318,6 +318,50 @@ it('uses verified ZIP expansion instead of the worst-case ratio for disk checks'
 		});
 		expect(result.ok).toBe(true);
 		if (result.ok) expect(result.requiredBytes).toBeLessThan(100 * 1024 ** 2);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+for (const format of ['tar', 'tar.zst'] as const) {
+	it(`sizes ${format} disk checks from verified headers, not the worst-case ratio, without scratch copies`, async () => {
+		const root = mkdtempSync(join(tmpdir(), 'worldweaver-import-tar-space-'));
+		try {
+			mkdirSync(join(root, 'data', 'world'), { recursive: true });
+			writeFileSync(join(root, 'data', 'world', 'level.dat'), 'world');
+			const tar = join(root, 'space.tar');
+			execFileSync('tar', ['-cf', tar, '-C', root, '--format=ustar', 'data']);
+			const archive = format === 'tar' ? tar : join(root, 'space.tar.zst');
+			if (format === 'tar.zst') execFileSync('zstd', ['-q', '-f', '-o', archive, '--', tar]);
+			const before = readdirSync(root).sort();
+			// The old upfront ratio ceiling (min(maxExpanded, size * ratio)) would demand more space than any disk has.
+			const result = await preflightImportArchive({
+				archivePath: archive,
+				diskRoot: root,
+				reservedBytes: 1_000_000_000_000_000,
+				limits: { maxCompressionRatio: 1_000_000_000_000, maxExpandedBytes: 1_000_000_000_000_000 }
+			});
+			expect(result.ok).toBe(true);
+			if (result.ok) expect(result.requiredBytes).toBeLessThan(100 * 1024 ** 2);
+			expect(readdirSync(root).sort()).toEqual(before);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+}
+
+it('still rejects zstd bombs over the expansion ratio or expanded-size limit', async () => {
+	const root = mkdtempSync(join(tmpdir(), 'worldweaver-import-zstd-bomb-'));
+	try {
+		mkdirSync(join(root, 'data', 'world'), { recursive: true });
+		writeFileSync(join(root, 'data', 'world', 'level.dat'), Buffer.alloc(8 * 1024 * 1024));
+		const tar = join(root, 'bomb.tar');
+		execFileSync('tar', ['-cf', tar, '-C', root, '--format=ustar', 'data']);
+		const archive = join(root, 'bomb.tar.zst');
+		execFileSync('zstd', ['-q', '-19', '-f', '-o', archive, '--', tar]);
+		await expect(preflightImportArchive({ archivePath: archive, diskRoot: root, limits: { maxCompressionRatio: 50 } })).rejects.toMatchObject({ code: 'IMPORT_ARCHIVE_INVALID' });
+		await expect(preflightImportArchive({ archivePath: archive, diskRoot: root, limits: { maxExpandedBytes: 1024 * 1024 } })).rejects.toMatchObject({ code: 'IMPORT_ARCHIVE_INVALID' });
+		expect(readdirSync(root).sort()).toEqual(['bomb.tar', 'bomb.tar.zst', 'data']);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}

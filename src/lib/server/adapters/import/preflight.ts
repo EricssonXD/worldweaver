@@ -1,4 +1,5 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, statfsSync, rmSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, statfsSync, rmSync } from 'node:fs';
 import { open, stat } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 import { runProcess } from '$lib/server/adapters/runtime/process-runner';
@@ -218,25 +219,38 @@ async function parseZip(archivePath: string, limits: typeof IMPORT_PREFLIGHT_LIM
 	} finally { await handle.close(); }
 }
 
-async function parseTar(rawPath: string, limits: typeof IMPORT_PREFLIGHT_LIMITS, deadline: number): Promise<{ entries: ImportPreflightEntry[]; expandedBytes: number }> {
-	const handle = await open(rawPath, 'r');
+/**
+ * Stream-parse ustar headers from the (decompressed) archive bytes. Data blocks are skipped and
+ * never buffered or written, so preflight needs no scratch disk; maxRawBytes caps zstd bombs.
+ */
+async function parseTar(chunks: AsyncIterable<Uint8Array>, limits: typeof IMPORT_PREFLIGHT_LIMITS, deadline: number, maxRawBytes: number): Promise<{ entries: ImportPreflightEntry[]; expandedBytes: number }> {
 	const entries: ImportPreflightEntry[] = [];
 	const seen = new Set<string>();
 	const folded = new Set<string>();
-	let offset = 0;
 	let expandedBytes = 0;
 	let fileCount = 0;
 	let zeroBlocks = 0;
-	try {
-		while (true) {
-			if (Date.now() > deadline) invalid('Import archive preflight timed out');
-			const block = Buffer.allocUnsafe(512);
-			const result = await handle.read(block, 0, 512, offset);
-			if (result.bytesRead === 0 || result.bytesRead !== 512) invalid();
-			offset += 512;
+	let rawBytes = 0;
+	let skip = 0;
+	let ended = false;
+	let pending: Buffer = Buffer.alloc(0);
+	for await (const value of chunks) {
+		if (Date.now() > deadline) invalid('Import archive preflight timed out');
+		rawBytes += value.length;
+		if (rawBytes > maxRawBytes) invalid();
+		let chunk = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+		// A valid tar may only have zero padding after its end; it must not hide another header there.
+		if (ended) { if (chunk.some((byte) => byte !== 0)) invalid(); continue; }
+		if (skip) { const skipped = Math.min(skip, chunk.length); skip -= skipped; chunk = chunk.subarray(skipped); }
+		pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
+		while (!ended && skip === 0 && pending.length >= 512) {
+			const block = pending.subarray(0, 512);
+			pending = pending.subarray(512);
 			if (block.every((byte) => byte === 0)) {
-				zeroBlocks++;
-				if (zeroBlocks === 2) break;
+				if (++zeroBlocks === 2) {
+					ended = true;
+					if (pending.some((byte) => byte !== 0)) invalid();
+				}
 				continue;
 			}
 			if (zeroBlocks) invalid();
@@ -249,29 +263,15 @@ async function parseTar(rawPath: string, limits: typeof IMPORT_PREFLIGHT_LIMITS,
 			expandedBytes += header.size;
 			if (expandedBytes > limits.maxExpandedBytes) invalid();
 			if (kind === 'file' && ++fileCount > limits.maxFiles) invalid();
-			if (header.size > 0) {
-				const blocks = Math.ceil(header.size / 512);
-				offset += blocks * 512;
-			}
+			const dataBytes = Math.ceil(header.size / 512) * 512;
+			const consumed = Math.min(dataBytes, pending.length);
+			pending = pending.subarray(consumed);
+			skip = dataBytes - consumed;
 			entries.push({ path, kind, size: header.size });
 			if (Buffer.byteLength(path, 'utf8') > limits.maxMetadataBytes) invalid();
 		}
-		// A valid tar may only have zero padding after its end, and it must not
-		// hide another header after the two end blocks.
-		const size = (await handle.stat()).size;
-		if (offset > size) invalid();
-		if (offset < size) {
-			const tail = Buffer.allocUnsafe(Math.min(1024 * 1024, size - offset));
-			let position = offset;
-			while (position < size) {
-				const length = Math.min(tail.length, size - position);
-				const read = await handle.read(tail, 0, length, position);
-				if (read.bytesRead !== length || tail.subarray(0, length).some((byte) => byte !== 0)) invalid();
-				position += length;
-			}
-		}
-	} finally { await handle.close(); }
-	if (!entries.length) invalid();
+	}
+	if (!ended || !entries.length) invalid();
 	assertNoFileAncestors(entries);
 	return { entries, expandedBytes };
 }
@@ -637,41 +637,32 @@ export async function preflightImportArchive(input: PreflightInput): Promise<Imp
 	try { archiveSize = (await stat(input.archivePath)).size; } catch { invalid(); }
 	if (archiveSize <= 0 || archiveSize > limits.maxCompressedBytes) invalid();
 	const deadline = started + limits.maxDurationMs;
-	const rawPath = `${input.archivePath}.preflight.${process.pid}.${Date.now()}.tar`;
 	try {
 		const format = await detectArchiveFormat(input.archivePath);
-		if (format !== 'zip') {
-			checkDisk(
-				input.diskRoot ?? input.archivePath,
-				archiveSize + Math.min(limits.maxExpandedBytes, archiveSize * limits.maxCompressionRatio) + limits.rollbackMarginBytes,
-				input.reservedBytes,
-				'decompression-ceiling'
-			);
-		}
 		let parsed: { entries: ImportPreflightEntry[]; expandedBytes: number };
 		if (format === 'zip') {
 			parsed = await parseZip(input.archivePath, limits, deadline);
 			const integrity = await runProcess({ executable: 'unzip', args: ['-tqq', input.archivePath], timeoutMs: limits.maxDurationMs, maxOutputBytes: 4096 });
 			if (integrity.exitCode !== 0) invalid('ZIP integrity check failed');
 		} else {
-			const result = format === 'tar.zst'
-				? await runProcess({ executable: 'zstd', args: ['-d', '-f', '-o', rawPath, '--', input.archivePath], timeoutMs: limits.maxDurationMs, maxOutputBytes: 1024 })
-				: undefined;
-			if (format === 'tar') {
-				// Plain tar is parsed directly; copy it without loading the archive.
-				const source = await open(input.archivePath, 'r'); const target = await open(rawPath, 'w');
-				try { let position = 0; const chunk = Buffer.alloc(1024 * 1024); while (true) { const read = await source.read(chunk, 0, chunk.length, position); if (!read.bytesRead) break; await target.write(chunk.subarray(0, read.bytesRead)); position += read.bytesRead; } } finally { await source.close(); await target.close(); }
-			} else if (format === 'tar.zst' && result?.exitCode !== 0) invalid();
-			if (Date.now() - started > limits.maxDurationMs) invalid();
-			const rawStat = await stat(rawPath);
-			if (rawStat.size > limits.maxExpandedBytes + 2 * 1024 ** 2 || rawStat.size > archiveSize * limits.maxCompressionRatio) invalid();
-			parsed = await parseTar(rawPath, limits, deadline);
+			// Decompress zstd straight into the header parser; nothing is materialized on disk.
+			const zstd = format === 'tar.zst' ? spawn('zstd', ['-d', '-c', '--', input.archivePath], { stdio: ['ignore', 'pipe', 'ignore'], shell: false }) : undefined;
+			const exited = zstd && new Promise<number | null>((resolve) => { zstd.once('error', () => resolve(null)); zstd.once('close', resolve); });
+			const maxRawBytes = Math.min(limits.maxExpandedBytes + 2 * 1024 ** 2, archiveSize * limits.maxCompressionRatio);
+			const timer = zstd && setTimeout(() => zstd.kill('SIGKILL'), Math.max(1, deadline - Date.now()));
+			try {
+				parsed = await parseTar(zstd ? zstd.stdout : createReadStream(input.archivePath), limits, deadline, maxRawBytes);
+			} catch (error) {
+				zstd?.kill('SIGKILL');
+				throw error;
+			} finally { clearTimeout(timer); }
+			if (zstd && (await exited) !== 0) invalid();
 		}
 		if (Date.now() > deadline || parsed.expandedBytes > archiveSize * limits.maxCompressionRatio) invalid();
 		const runtimeHints = detectImportRuntimeHints(parsed.entries, await readRuntimeMetadata(input.archivePath, format, parsed.entries, limits, deadline));
 		if (Date.now() > deadline) invalid('Import archive preflight timed out');
 		const requiredBytes = archiveSize + parsed.expandedBytes + limits.rollbackMarginBytes;
-		checkDisk(input.diskRoot ?? rawPath, requiredBytes, input.reservedBytes, 'verified-expanded-size');
+		checkDisk(input.diskRoot ?? input.archivePath, requiredBytes, input.reservedBytes, 'verified-expanded-size');
 		const canonical = isCanonicalDataRoot(parsed.entries);
 		if (input.selectedLayout !== undefined) {
 			const candidates = discoverCandidates(parsed.entries);
@@ -702,8 +693,6 @@ export async function preflightImportArchive(input: PreflightInput): Promise<Imp
 	} catch (err) {
 		if (err instanceof WorldweaverError) throw err;
 		throw new WorldweaverError('IMPORT_ARCHIVE_INVALID', 'Import archive failed preflight');
-	} finally {
-		try { rmSync(rawPath, { force: true }); } catch { /* best effort */ }
 	}
 }
 
