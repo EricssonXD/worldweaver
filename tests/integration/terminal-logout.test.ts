@@ -1,45 +1,28 @@
 // @ts-nocheck — integration test, not part of SvelteKit build
 import { describe, it, expect, beforeAll, afterAll } from 'bun:test';
-import { spawn } from 'node:child_process';
+import { buildAndSeed, startServer } from '../helpers/prod-server';
 import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { Database } from 'bun:sqlite';
 import { io } from 'socket.io-client';
 
-const PROJECT_ROOT = resolve(import.meta.dir, '../..');
 const TEST_ROOT = '/tmp/worldweaver-test-terminal-logout';
-const PORT = 5698 + Math.floor(Math.random() * 100);
-const baseUrl = `http://127.0.0.1:${PORT}`;
-let server: ReturnType<typeof spawn>;
+let baseUrl: string;
+let server: Awaited<ReturnType<typeof startServer>>;
 const sockets: ReturnType<typeof io>[] = [];
 
 beforeAll(async () => {
 	rmSync(TEST_ROOT, { recursive: true, force: true });
 	mkdirSync(TEST_ROOT, { recursive: true });
-	// NODE_ENV=test (set by bun test) would build with import.meta.env.DEV and disable the socket.
-	const build = Bun.spawnSync(['bun', 'run', 'build'], { cwd: PROJECT_ROOT, env: { ...process.env, NODE_ENV: 'production' } });
-	if (build.exitCode !== 0) throw new Error(`Build failed: ${build.stderr.toString()}`);
-	const seed = Bun.spawnSync(['bun', 'run', 'setup:dev'], { cwd: PROJECT_ROOT, env: { ...process.env, WORLDWEAVER_ROOT: TEST_ROOT } });
-	if (seed.exitCode !== 0) throw new Error(`Setup script failed: ${seed.stderr.toString()}`);
-	server = spawn(process.execPath, ['./build/index.js'], {
-		cwd: PROJECT_ROOT,
-		// PTY transport (default) enables the Socket.IO terminal.
-		env: { ...process.env, NODE_ENV: 'production', WORLDWEAVER_ROOT: TEST_ROOT, WORLDWEAVER_TERMINAL_TRANSPORT: 'pty', ORIGIN: baseUrl, PORT: String(PORT), HOST: '127.0.0.1' },
-		stdio: ['ignore', 'pipe', 'pipe']
-	});
-	for (let attempt = 0; attempt < 60; attempt++) {
-		try {
-			if ((await fetch(`${baseUrl}/health`)).ok) return;
-		} catch {}
-		await Bun.sleep(250);
-	}
-	throw new Error('server did not start');
+	buildAndSeed(TEST_ROOT);
+	// PTY transport (default) enables the Socket.IO terminal.
+	server = await startServer(TEST_ROOT, { WORLDWEAVER_TERMINAL_TRANSPORT: 'pty' });
+	baseUrl = server.baseUrl;
 }, 120000);
 
-afterAll(() => {
+afterAll(async () => {
 	for (const socket of sockets) socket.close();
-	try { server.kill('SIGTERM'); } catch {}
+	await server?.stop();
 	rmSync(TEST_ROOT, { recursive: true, force: true });
 });
 

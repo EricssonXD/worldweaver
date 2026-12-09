@@ -76,6 +76,8 @@ export function createAppServices(db: Database, root: string): AppServices {
 
 	const worker = createOperationWorker({ db, handlers });
 	worker.start();
+	// The adapter's SIGTERM handler stops Bun.serve and emits this; the worker interval would keep the process alive.
+	process.once('sveltekit:shutdown', () => worker.stop());
 
 	services = {
 		drivers: driverRegistry,

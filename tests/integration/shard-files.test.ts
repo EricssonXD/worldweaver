@@ -1,80 +1,26 @@
 // @ts-nocheck — integration test, not part of SvelteKit build
 import { describe, it, expect, beforeAll, afterAll } from 'bun:test';
-import { spawn } from 'node:child_process';
+import { buildAndSeed, startServer } from '../helpers/prod-server';
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 
 const PROJECT_ROOT = resolve(import.meta.dir, '../..');
 const TEST_ROOT = '/tmp/worldweaver-files-integration';
-const PORT = 5298 + Math.floor(Math.random() * 100); // avoid port collisions
 
-let server: ReturnType<typeof spawn>;
+let server: Awaited<ReturnType<typeof startServer>>;
 let baseUrl: string;
-
-function waitForServer(url: string, maxRetries = 40): Promise<void> {
-	return new Promise((resolvePromise, reject) => {
-		let attempts = 0;
-		const tryFetch = () => {
-			attempts++;
-			fetch(url)
-				.then((r) => {
-					if (r.status === 200) resolvePromise();
-					else setTimeout(tryFetch, 500);
-				})
-				.catch(() => {
-					if (attempts >= maxRetries) {
-						reject(new Error(`Server not ready after ${maxRetries} attempts`));
-					} else {
-						setTimeout(tryFetch, 500);
-					}
-				});
-		};
-		tryFetch();
-	});
-}
 
 beforeAll(async () => {
 	rmSync(TEST_ROOT, { recursive: true, force: true });
 	mkdirSync(TEST_ROOT, { recursive: true });
 
-	// Build production server first
-	const build = Bun.spawnSync(['bun', 'run', 'build'], { cwd: PROJECT_ROOT });
-	if (build.exitCode !== 0) {
-		throw new Error(`Build failed: ${build.stderr.toString()}`);
-	}
-
-	// Seed database with a dev owner (same as bun run setup:dev)
-	const seed = Bun.spawnSync(['bun', 'run', 'setup:dev'], {
-		cwd: PROJECT_ROOT,
-		env: { ...process.env, WORLDWEAVER_ROOT: TEST_ROOT }
-	});
-	if (seed.exitCode !== 0) {
-		throw new Error(`Setup script failed: ${seed.stderr.toString()}`);
-	}
-
-	baseUrl = `http://127.0.0.1:${PORT}`;
-
-	server = spawn(process.execPath, ['./build/index.js'], {
-		cwd: PROJECT_ROOT,
-		env: {
-			...process.env,
-			WORLDWEAVER_ROOT: TEST_ROOT,
-			WORLDWEAVER_TERMINAL_TRANSPORT: 'legacy',
-			ORIGIN: baseUrl,
-			PORT: String(PORT),
-			HOST: '127.0.0.1'
-		},
-		stdio: ['ignore', 'pipe', 'pipe'],
-		shell: false
-	});
-
-	server.stderr.on('data', (d) => console.log('Server stderr:', d.toString()));
-
-	await waitForServer(`${baseUrl}/health`);
+	buildAndSeed(TEST_ROOT);
+	server = await startServer(TEST_ROOT);
+	baseUrl = server.baseUrl;
 }, 60000);
 
-afterAll(() => {
-	try { server.kill('SIGTERM'); } catch {}
+afterAll(async () => {
+	await server?.stop();
 	rmSync(TEST_ROOT, { recursive: true, force: true });
 });
 

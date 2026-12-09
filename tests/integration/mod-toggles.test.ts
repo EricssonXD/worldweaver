@@ -1,6 +1,6 @@
 // @ts-nocheck — integration test, not part of SvelteKit build
 import { describe, it, expect, beforeAll, afterAll } from 'bun:test';
-import { spawn } from 'node:child_process';
+import { buildAndSeed, startServer } from '../helpers/prod-server';
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 
@@ -8,34 +8,11 @@ const PROJECT_ROOT = resolve(import.meta.dir, '../..');
 const TEST_ROOT = '/tmp/worldweaver-mod-toggles-test';
 const FAKE_DOCKER_DIR = '/tmp/worldweaver-mod-toggles-bin';
 const FAKE_STATE_DIR = '/tmp/worldweaver-mod-toggles-state';
-const PORT = 5398 + Math.floor(Math.random() * 100);
 
 const SLUG = 'mod-toggle-test';
 
-let server: ReturnType<typeof spawn>;
+let server: Awaited<ReturnType<typeof startServer>>;
 let baseUrl: string;
-
-function waitForServer(url: string, maxRetries = 40): Promise<void> {
-	return new Promise((resolvePromise, reject) => {
-		let attempts = 0;
-		const tryFetch = () => {
-			attempts++;
-			fetch(url)
-				.then((r) => {
-					if (r.status === 200) resolvePromise();
-					else setTimeout(tryFetch, 500);
-				})
-				.catch(() => {
-					if (attempts >= maxRetries) {
-						reject(new Error(`Server not ready after ${maxRetries} attempts`));
-					} else {
-						setTimeout(tryFetch, 500);
-					}
-				});
-		};
-		tryFetch();
-	});
-}
 
 function shardRoot(): string {
 	return join(TEST_ROOT, 'servers', 'minecraft', SLUG);
@@ -94,18 +71,7 @@ exit 0
 `);
 	chmodSync(fakeDocker, 0o755);
 
-	const build = Bun.spawnSync(['bun', 'run', 'build'], { cwd: PROJECT_ROOT });
-	if (build.exitCode !== 0) {
-		throw new Error(`Build failed: ${build.stderr.toString()}`);
-	}
-
-	const seed = Bun.spawnSync(['bun', 'run', 'setup:dev'], {
-		cwd: PROJECT_ROOT,
-		env: { ...process.env, WORLDWEAVER_ROOT: TEST_ROOT }
-	});
-	if (seed.exitCode !== 0) {
-		throw new Error(`Setup script failed: ${seed.stderr.toString()}`);
-	}
+	buildAndSeed(TEST_ROOT);
 
 	// Seed a Modrinth shard directly on disk (the UI create flow is covered by
 	// other integration tests; the toggle action only needs a valid manifest).
@@ -146,30 +112,12 @@ exit 0
 		)
 	);
 
-	baseUrl = `http://127.0.0.1:${PORT}`;
-	server = spawn(process.execPath, ['./build/index.js'], {
-		cwd: PROJECT_ROOT,
-		env: {
-			...process.env,
-			PATH: `${FAKE_DOCKER_DIR}:${process.env.PATH ?? ''}`,
-			WORLDWEAVER_ROOT: TEST_ROOT,
-			WORLDWEAVER_TERMINAL_TRANSPORT: 'legacy',
-			ORIGIN: baseUrl,
-			PORT: String(PORT),
-			HOST: '127.0.0.1'
-		},
-		stdio: ['ignore', 'pipe', 'pipe'],
-		shell: false
-	});
-	server.stderr.on('data', (d) => console.log('Server stderr:', d.toString()));
-
-	await waitForServer(`${baseUrl}/health`);
+	server = await startServer(TEST_ROOT, { PATH: `${FAKE_DOCKER_DIR}:${process.env.PATH ?? ''}` });
+	baseUrl = server.baseUrl;
 }, 60000);
 
-afterAll(() => {
-	try {
-		server.kill('SIGTERM');
-	} catch {}
+afterAll(async () => {
+	await server?.stop();
 	rmSync(TEST_ROOT, { recursive: true, force: true });
 	rmSync(FAKE_DOCKER_DIR, { recursive: true, force: true });
 	rmSync(FAKE_STATE_DIR, { recursive: true, force: true });

@@ -5,7 +5,7 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { io } from 'socket.io-client';
 import { Database } from 'bun:sqlite';
-import { PROJECT_ROOT, buildAndSeed, login, seedShard, startServer, waitFor, writeFakeDocker } from '../helpers/prod-server';
+import { PROJECT_ROOT, buildAndSeed, stopProcess, login, seedShard, startServer, waitFor, writeFakeDocker } from '../helpers/prod-server';
 
 const ROOT = '/tmp/worldweaver-test-terminal-attach';
 const FRESH_ROOT = `${ROOT}-fresh`;
@@ -47,10 +47,10 @@ beforeAll(async () => {
 	server = await startServer(ROOT, env);
 }, 120000);
 
-afterAll(() => {
+afterAll(async () => {
 	for (const socket of sockets) socket.close();
-	server?.stop();
-	fresh?.kill('SIGKILL');
+	await server?.stop();
+	if (fresh) await stopProcess(fresh);
 	docker?.close();
 	for (const path of [ROOT, FRESH_ROOT, BIN, DOCKER_SOCK]) rmSync(path, { recursive: true, force: true });
 });

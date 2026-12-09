@@ -42,8 +42,8 @@ beforeAll(async () => {
 	session = await login(server.baseUrl);
 }, 120000);
 
-afterAll(() => {
-	server?.stop();
+afterAll(async () => {
+	await server?.stop();
 	for (const name of ['logs', 'pull']) try { process.kill(pidOf(name), 'SIGKILL'); } catch {}
 	for (const dir of [ROOT, BIN, STATE]) rmSync(dir, { recursive: true, force: true });
 });

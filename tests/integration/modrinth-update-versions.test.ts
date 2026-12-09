@@ -34,8 +34,8 @@ beforeAll(async () => {
 	session = await login(server.baseUrl);
 }, 120000);
 
-afterAll(() => {
-	server?.stop();
+afterAll(async () => {
+	await server?.stop();
 	upstream?.stop(true);
 	rmSync(ROOT, { recursive: true, force: true });
 	rmSync(BIN, { recursive: true, force: true });

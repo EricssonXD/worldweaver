@@ -69,8 +69,8 @@ beforeAll(async () => {
 	session = await login(server.baseUrl);
 }, 120000);
 
-afterAll(() => {
-	server?.stop();
+afterAll(async () => {
+	await server?.stop();
 	rmSync(ROOT, { recursive: true, force: true });
 });
 
@@ -133,7 +133,7 @@ describe('browser import upload over plain-HTTP LAN', () => {
 		const uploaded = await fetch(`${server.baseUrl}/imports/${id}/upload`, { method: 'PATCH', headers: { ...cookieHeaders(), 'Upload-Offset': '0', 'content-type': 'application/octet-stream' }, body: archive });
 		expect(uploaded.status).toBe(200);
 
-		server.stop();
+		await server.stop();
 		server = await startServer(ROOT, SERVER_ENV());
 		expect((await detail(server.baseUrl, id)).state).toBe('transfer_interrupted');
 

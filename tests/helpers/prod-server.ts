@@ -7,10 +7,14 @@ import { Database } from 'bun:sqlite';
 
 export const PROJECT_ROOT = resolve(import.meta.dir, '../..');
 
-/** Build + seed the owner (admin/admin) into `root`. NODE_ENV=test would build a dev bundle. */
-export function buildAndSeed(root: string): void {
+export function buildProduction(): void {
 	const build = Bun.spawnSync(['bun', 'run', 'build'], { cwd: PROJECT_ROOT, env: { ...process.env, NODE_ENV: 'production' } });
 	if (build.exitCode !== 0) throw new Error(`Build failed: ${build.stderr.toString()}`);
+}
+
+/** Build + seed the owner (admin/admin) into `root`. NODE_ENV=test would build a dev bundle. */
+export function buildAndSeed(root: string): void {
+	buildProduction();
 	const seed = Bun.spawnSync(['bun', 'run', 'setup:dev'], { cwd: PROJECT_ROOT, env: { ...process.env, WORLDWEAVER_ROOT: root } });
 	if (seed.exitCode !== 0) throw new Error(`Setup script failed: ${seed.stderr.toString()}`);
 }
@@ -22,24 +26,41 @@ export function writeFakeDocker(binDir: string, script: string): void {
 	chmodSync(join(binDir, 'docker'), 0o755);
 }
 
+// Safety net: never leave a production server behind if a suite forgets stop() or the runner exits early.
+const liveServers = new Set<ReturnType<typeof spawn>>();
+process.on('exit', () => { for (const proc of liveServers) proc.kill('SIGKILL'); });
+
+/** SIGTERM (like `docker stop`), SIGKILL after `graceMs`. Resolves to the exit code (0 = graceful) or signal name. */
+export async function stopProcess(proc: ReturnType<typeof spawn>, graceMs = 5000): Promise<number | string | null> {
+	liveServers.delete(proc);
+	if (proc.exitCode === null && proc.signalCode === null) {
+		const exited = new Promise((resolve) => proc.once('exit', resolve));
+		proc.kill('SIGTERM');
+		const timer = setTimeout(() => proc.kill('SIGKILL'), graceMs);
+		await exited;
+		clearTimeout(timer);
+	}
+	return proc.exitCode ?? proc.signalCode;
+}
+
 export async function startServer(root: string, env: Record<string, string> = {}) {
 	const port = Number(env.PORT) || 5800 + Math.floor(Math.random() * 1000);
 	const baseUrl = `http://127.0.0.1:${port}`;
 	const proc = spawn(process.execPath, ['./build/index.js'], {
 		cwd: PROJECT_ROOT,
 		env: { ...process.env, NODE_ENV: 'production', WORLDWEAVER_ROOT: root, WORLDWEAVER_TERMINAL_TRANSPORT: 'legacy', ORIGIN: baseUrl, PORT: String(port), HOST: '127.0.0.1', ...env },
-		stdio: ['ignore', 'pipe', 'pipe']
+		stdio: ['ignore', 'ignore', 'pipe']
 	});
+	liveServers.add(proc);
 	const stderr: string[] = [];
 	proc.stderr.on('data', (d) => stderr.push(d.toString()));
 	for (let attempt = 0; attempt < 80; attempt++) {
 		try {
-			// SIGKILL: the production server does not exit on SIGTERM.
-			if ((await fetch(`${baseUrl}/health`)).ok) return { baseUrl, proc, stderr, stop: () => proc.kill('SIGKILL') };
+			if ((await fetch(`${baseUrl}/health`)).ok) return { baseUrl, proc, stderr, stop: () => stopProcess(proc) };
 		} catch {}
 		await Bun.sleep(250);
 	}
-	proc.kill('SIGKILL');
+	await stopProcess(proc, 0);
 	throw new Error(`server did not start: ${stderr.join('')}`);
 }
 

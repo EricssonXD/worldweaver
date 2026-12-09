@@ -2,13 +2,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { spawn } from 'node:child_process';
-import { resolve } from 'node:path';
+import { buildAndSeed, startServer } from '../helpers/prod-server';
 
-const PROJECT_ROOT = resolve(import.meta.dir, '../..');
 const TEST_ROOT = `/tmp/worldweaver-import-root-selection-${process.pid}`;
-const PORT = 5400 + Math.floor(Math.random() * 200);
-const baseUrl = `http://127.0.0.1:${PORT}`;
+let baseUrl;
 let server;
 let cookie;
 
@@ -26,16 +23,9 @@ async function waitFor(url, predicate = (response) => response.status === 200, a
 beforeAll(async () => {
 	rmSync(TEST_ROOT, { recursive: true, force: true });
 	mkdirSync(TEST_ROOT, { recursive: true });
-	const build = Bun.spawnSync(['bun', 'run', 'build'], { cwd: PROJECT_ROOT });
-	if (build.exitCode !== 0) throw new Error(build.stderr.toString());
-	const setup = Bun.spawnSync(['bun', 'run', 'setup:dev'], { cwd: PROJECT_ROOT, env: { ...process.env, WORLDWEAVER_ROOT: TEST_ROOT } });
-	if (setup.exitCode !== 0) throw new Error(setup.stderr.toString());
-	server = spawn(process.execPath, ['./build/index.js'], {
-		cwd: PROJECT_ROOT,
-		env: { ...process.env, NODE_ENV: 'test', WORLDWEAVER_TEST_MODE: '1', WORLDWEAVER_ROOT: TEST_ROOT, ORIGIN: baseUrl, HOST: '127.0.0.1', PORT: String(PORT) },
-		stdio: 'ignore'
-	});
-	await waitFor(`${baseUrl}/health`);
+	buildAndSeed(TEST_ROOT);
+	server = await startServer(TEST_ROOT, { WORLDWEAVER_TEST_MODE: '1' });
+	baseUrl = server.baseUrl;
 	const login = await fetch(`${baseUrl}/login`, {
 		method: 'POST',
 		headers: { 'content-type': 'application/x-www-form-urlencoded', Origin: baseUrl, Accept: 'application/json' },
@@ -46,8 +36,8 @@ beforeAll(async () => {
 	expect(cookie).toBeTruthy();
 }, 60000);
 
-afterAll(() => {
-	try { server?.kill('SIGTERM'); } catch {}
+afterAll(async () => {
+	await server?.stop();
 	rmSync(TEST_ROOT, { recursive: true, force: true });
 });
 
