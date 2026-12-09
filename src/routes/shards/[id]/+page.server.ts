@@ -22,9 +22,11 @@ import { readBackupManifest } from '$lib/server/adapters/backup/archive';
 import { shardFamily } from '$lib/server/core/shard';
 import {
 	claimOperation,
+	activeShardWorkerOperation,
 	completeOperation,
 	createOperation,
 	getLatestOperation,
+	shardBusyMessage,
 	updateOperationStage
 } from '$lib/server/adapters/persistence/operation-store';
 import { startupProgressMap } from '$lib/server/startup-state';
@@ -199,7 +201,8 @@ export const actions = {
 		const scan = scanManifests(root);
 		const entry = scan.valid.find(e => e.manifest.id === params.id);
 		if (!entry) return fail(404, { message: 'Shard not found' });
-		const inconsistent = await mutationBlocked(entry.manifest);
+		// A queued backup/restore cannot run until this startup ends, so never block Cancel on it.
+		const inconsistent = await mutationBlocked(entry.manifest, false);
 		if (inconsistent) return inconsistent;
 
 		const db = getDatabaseSync(root);
@@ -719,7 +722,7 @@ export const actions = {
  * with its manifest (or a duplicate container exists). Returns a fail()
  * response when blocked, null when safe to proceed.
  */
-async function mutationBlocked(manifest: ShardManifestV1): Promise<ReturnType<typeof fail> | null> {
+async function mutationBlocked(manifest: ShardManifestV1, checkWorkerOperations = true): Promise<ReturnType<typeof fail> | null> {
 	try {
 		getAppServices().mutationLocks.assertAvailable(manifest.id);
 	} catch (err) {
@@ -729,6 +732,8 @@ async function mutationBlocked(manifest: ShardManifestV1): Promise<ReturnType<ty
 		throw err;
 	}
 	const root = resolveRoot();
+	const busy = checkWorkerOperations && activeShardWorkerOperation(getDatabaseSync(root), manifest.id);
+	if (busy) return fail(409, { message: shardBusyMessage(busy) });
 	const report = await reconcileShards(root, getDatabaseSync(root), new DockerCliRuntime());
 	const inconsistency = report.shards.inconsistent.find((i) => i.shardId === manifest.id);
 	if (!inconsistency) return null;

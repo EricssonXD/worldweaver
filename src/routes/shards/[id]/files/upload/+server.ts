@@ -4,6 +4,7 @@ import { scanManifests } from '$lib/server/adapters/filesystem/manifest-repo';
 import { dataDirPath } from '$lib/server/core/shard';
 import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
 import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
+import { activeShardWorkerOperation, shardBusyMessage } from '$lib/server/adapters/persistence/operation-store';
 import { uploadShardDataFile } from '$lib/server/use-cases/shards/files';
 import { WorldweaverError } from '$lib/server/core/errors';
 import { getAppServices } from '$lib/server/composition';
@@ -18,6 +19,8 @@ export async function POST({ params, request }) {
 		if (err instanceof WorldweaverError && err.code === 'SHARD_BUSY') return json({ code: 'SHARD_BUSY', message: 'Shard is busy while an import is being applied' }, { status: 409 });
 		throw err;
 	}
+	const busy = activeShardWorkerOperation(getDatabaseSync(root), entry.manifest.id);
+	if (busy) return json({ code: 'SHARD_BUSY', message: shardBusyMessage(busy) }, { status: 409 });
 
 	const form = await request.formData();
 	const path = String(form.get('path') ?? '');

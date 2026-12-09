@@ -82,6 +82,23 @@ export function hasRunningOperation(db: Database): boolean {
 	return row !== null && row !== undefined;
 }
 
+/**
+ * The kind of a queued/running worker operation that rewrites this shard, if any.
+ * Route mutations must wait for it; the worker handlers never consult this.
+ */
+export function activeShardWorkerOperation(db: Database, shardId: string): OperationKind | null {
+	const row = db
+		.query(`SELECT kind FROM operations WHERE shard_id = ? AND status IN ('queued', 'running')
+			AND kind IN ('BACKUP', 'RESTORE', 'UPDATE_SHARD', 'DELETE_SHARD') ORDER BY created_at LIMIT 1`)
+		.get(shardId) as { kind: OperationKind } | null;
+	return row?.kind ?? null;
+}
+
+/** 409 message for {@link activeShardWorkerOperation}. */
+export function shardBusyMessage(kind: OperationKind): string {
+	return `Shard is busy until its ${kind.replace('_SHARD', '').toLowerCase()} operation finishes`;
+}
+
 export function getOperations(db: Database, limit = 50): OperationRecord[] {
 	return db
 		.query('SELECT * FROM operations ORDER BY created_at DESC LIMIT ?')

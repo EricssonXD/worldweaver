@@ -3,6 +3,7 @@ import { resolveRoot } from '$lib/server/adapters/filesystem/root';
 import { scanManifests } from '$lib/server/adapters/filesystem/manifest-repo';
 import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
 import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
+import { activeShardWorkerOperation, shardBusyMessage } from '$lib/server/adapters/persistence/operation-store';
 import { dataDirPath } from '$lib/server/core/shard';
 import {
 	copyShardDataEntries,
@@ -36,7 +37,8 @@ function audit(root: string, slug: string, operation: string, details: Record<st
 function mutationBlocked(shardId: string): ReturnType<typeof fail> | null {
 	try {
 		getAppServices().mutationLocks.assertAvailable(shardId);
-		return null;
+		const busy = activeShardWorkerOperation(getDatabaseSync(resolveRoot()), shardId);
+		return busy ? fail(409, { message: shardBusyMessage(busy) }) : null;
 	} catch (err) {
 		if (err instanceof WorldweaverError && err.code === 'SHARD_BUSY') {
 			return fail(409, { message: 'Shard is busy while an import is being applied' });
