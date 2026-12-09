@@ -5,9 +5,12 @@ import { dataDirPath } from '$lib/server/core/shard';
 import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
 import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
 import { activeShardWorkerOperation, shardBusyMessage } from '$lib/server/adapters/persistence/operation-store';
-import { uploadShardDataFile } from '$lib/server/use-cases/shards/files';
+import { saveShardDataStream } from '$lib/server/use-cases/shards/files';
 import { WorldweaverError } from '$lib/server/core/errors';
 import { getAppServices } from '$lib/server/composition';
+
+/** BODY_SIZE_LIMIT (16M in the shipped compose) normally rejects larger requests first. */
+const MAX_UPLOAD_BYTES = 512 * 1024 * 1024;
 
 export async function POST({ params, request }) {
 	const root = resolveRoot();
@@ -28,7 +31,8 @@ export async function POST({ params, request }) {
 	if (!(file instanceof File)) return json({ message: 'File is required' }, { status: 400 });
 
 	try {
-		uploadShardDataFile(dataDirPath(entry.shardRoot), path, new Uint8Array(await file.arrayBuffer()));
+		// Temp file (O_EXCL|O_NOFOLLOW) + hard link: a partial upload never appears at `path`.
+		await saveShardDataStream(dataDirPath(entry.shardRoot), path, file.stream(), MAX_UPLOAD_BYTES);
 		writeAuditEvent(getDatabaseSync(root), 'shard.file.upload', entry.manifest.slug, { shardId: entry.manifest.id, path });
 		return json({ success: true, path });
 	} catch (err) {

@@ -14,7 +14,7 @@ import {
 	readShardDataFile,
 	searchShardDataDir,
 	renameShardDataEntry,
-	uploadShardDataFile,
+	saveShardDataStream,
 	writeShardDataFile
 } from '../../../src/lib/server/use-cases/shards/files';
 import { WorldweaverError } from '../../../src/lib/server/core/errors';
@@ -165,12 +165,12 @@ describe('dangling symlinks inside /data', () => {
 
 	afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-	it('is rejected by every write path and creates nothing outside /data', () => {
+	it('is rejected by every write path and creates nothing outside /data', async () => {
 		for (const path of [join(data, 'dangling-file'), join(data, 'dangling-dir', 'x')]) {
 			expect(() => assertNoSymlinkComponents(path)).toThrow(WorldweaverError);
 		}
 		for (const target of ['dangling-file', 'dangling-dir/x.txt']) {
-			expect(() => uploadShardDataFile(data, target, new Uint8Array([1]))).toThrow(WorldweaverError);
+			await expect(saveShardDataStream(data, target, [new Uint8Array([1])], 10)).rejects.toThrow(WorldweaverError);
 			expect(() => copyShardDataEntry(data, 'source.txt', target)).toThrow(WorldweaverError);
 			expect(() => createShardDataEntry(data, target)).toThrow(WorldweaverError);
 			expect(() => createShardDataEntry(data, target, true)).toThrow(WorldweaverError);
@@ -198,10 +198,10 @@ describe('shard data mutations', () => {
 		expect(existsSync(join(mutationDir, 'new/folder'))).toBe(true);
 	});
 
-	it('uploads binary files without overwriting existing entries', () => {
-		uploadShardDataFile(mutationDir, 'upload.bin', new Uint8Array([0, 255, 1]));
+	it('uploads binary files without overwriting existing entries', async () => {
+		await saveShardDataStream(mutationDir, 'upload.bin', [new Uint8Array([0, 255, 1])], 10);
 		expect(readFileSync(join(mutationDir, 'upload.bin'))).toEqual(new Uint8Array([0, 255, 1]));
-		expect(() => uploadShardDataFile(mutationDir, 'upload.bin', new Uint8Array([2]))).toThrow(WorldweaverError);
+		await expect(saveShardDataStream(mutationDir, 'upload.bin', [new Uint8Array([2])], 10)).rejects.toThrow(WorldweaverError);
 	});
 
 	it('writes, copies, moves, and deletes guarded entries', () => {

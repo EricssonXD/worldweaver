@@ -322,16 +322,9 @@ export function moveShardDataEntries(dataDir: string, sourcePaths: string[], des
 	for (const transfer of transfers) moveShardDataEntry(dataDir, transfer.sourcePath, transfer.destinationPath);
 }
 
-export function uploadShardDataFile(dataDir: string, relPath: string, content: Uint8Array): void {
-	const target = resolveDataPath(dataDir, relPath);
-	if (existsSync(target)) throw new WorldweaverError('FILE_ALREADY_EXISTS', `An entry named "${relPath}" already exists`);
-	mkdirSync(dirname(target), { recursive: true });
-	writeFileSync(target, content, { flag: 'wx' }); // O_EXCL: never opens through a symlink
-}
-
 /**
  * Stream chunks into a new file under a byte cap. Writes to a sibling temp file and
- * hard-links it into place so a partial or oversized download never appears at relPath
+ * hard-links it into place so a partial or oversized upload/download never appears at relPath
  * and an entry created meanwhile is never clobbered.
  */
 export async function saveShardDataStream(
@@ -349,7 +342,7 @@ export async function saveShardDataStream(
 		let total = 0;
 		for await (const chunk of chunks) {
 			total += chunk.byteLength;
-			if (total > maxBytes) throw new WorldweaverError('VALIDATION_FAILED', `File exceeds the ${maxBytes}-byte download limit`);
+			if (total > maxBytes) throw new WorldweaverError('VALIDATION_FAILED', `File exceeds the ${maxBytes}-byte size limit`);
 			writeFileSync(fd, chunk);
 		}
 		closeSync(fd);

@@ -92,7 +92,7 @@ describe('saveShardDataStream', () => {
 
 	it('rejects oversized payloads without writing anything', async () => {
 		const res = await fetchPublicUrl(new URL(`${base}/big`), { signal: AbortSignal.timeout(5000), isAllowedAddress: allowTestServer });
-		await expect(saveShardDataStream(DATA, 'big.bin', res.body!, 1024)).rejects.toThrow(/download limit/);
+		await expect(saveShardDataStream(DATA, 'big.bin', res.body!, 1024)).rejects.toThrow(/size limit/);
 		expect(readdirSync(DATA)).toEqual([]);
 	});
 
