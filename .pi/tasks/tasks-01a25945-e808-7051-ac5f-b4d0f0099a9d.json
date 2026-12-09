@@ -1,0 +1,27 @@
+{
+  "nextId": 3,
+  "tasks": [
+    {
+      "id": "1",
+      "subject": "Implement CurseForge mod disabling",
+      "description": "Trace existing Modrinth behavior and implement equivalent CurseForge support with focused tests.",
+      "status": "completed",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796794103646,
+      "updatedAt": 1796794264941
+    },
+    {
+      "id": "2",
+      "subject": "Verify implementation",
+      "description": "Review the changes and run the required checks, tests, and production build.",
+      "status": "completed",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796794106505,
+      "updatedAt": 1796794355646
+    }
+  ]
+}

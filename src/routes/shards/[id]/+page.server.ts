@@ -555,8 +555,8 @@ export const actions = {
 		const root = resolveRoot();
 		const entry = scanManifests(root).valid.find((e) => e.manifest.id === params.id);
 		if (!entry) return fail(404, { message: 'Shard not found' });
-		if (entry.manifest.driver !== 'minecraft.modrinth') {
-			return fail(400, { message: 'Mods are only manageable for Modrinth shards' });
+		if (entry.manifest.driver !== 'minecraft.modrinth' && entry.manifest.driver !== 'minecraft.curseforge') {
+			return fail(400, { message: 'Mods are only manageable for Modrinth and CurseForge shards' });
 		}
 
 		const inconsistent = await mutationBlocked(entry.manifest);

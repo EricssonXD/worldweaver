@@ -24,6 +24,9 @@ describe('mod platform drivers', () => {
 			expect(env.CF_SLUG).toBe('atm8');
 			expect(env.CF_FILE_ID).toBe('123');
 			expect(env.CF_API_KEY).toBeUndefined();
+			expect(env.CF_IGNORE_MISSING_FILES).toBeUndefined();
+			manifest.game.disabledMods = ['mods/a.jar', 'mods/b.jar'];
+			expect(CurseForgeDriver.createDeployment(manifest, { rconPassword: 'pw' }).environment.CF_IGNORE_MISSING_FILES).toBe('mods/a.jar,mods/b.jar');
 			expect(spec.secretFiles?.curseforgeApiKey).toBe(curseforgeApiKeyPath(root));
 		} finally {
 			rmSync(root, { recursive: true, force: true });

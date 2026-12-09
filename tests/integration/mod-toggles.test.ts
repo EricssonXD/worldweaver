@@ -248,6 +248,32 @@ describe('mod toggles', () => {
 		expect(readEnv()).not.toContain('MODRINTH_IGNORE_MISSING_FILES');
 	});
 
+	it('toggles CurseForge mods and persists its missing-file exclusion', async () => {
+		const manifest = readManifest();
+		manifest.driver = 'minecraft.curseforge';
+		manifest.game.curseforgeSlug = 'test-pack';
+		writeFileSync(join(shardRoot(), 'shard.json'), JSON.stringify(manifest));
+
+		const settings = await fetch(`${baseUrl}/shards/${shardId}/settings`, { headers: { Cookie: `session=${session}` } });
+		const html = await settings.text();
+		expect(html).toContain('foo-1.2.3.jar');
+		expect(html).not.toContain('Update Modpack');
+
+		const toggle = () => fetch(`${baseUrl}/shards/${shardId}?/toggleMod`, {
+			method: 'POST',
+			headers: { Cookie: `session=${session}`, Origin: baseUrl, 'Content-Type': 'application/x-www-form-urlencoded' },
+			body: new URLSearchParams({ filename: 'foo-1.2.3.jar' })
+		});
+		expect((await toggle()).status).toBe(200);
+		expect(existsSync(join(shardRoot(), 'data/mods/foo-1.2.3.jar.disabled'))).toBe(true);
+		expect(readManifest().game.disabledMods).toEqual(['mods/foo-1.2.3.jar']);
+		expect(readEnv()).toContain('CF_IGNORE_MISSING_FILES=mods/foo-1.2.3.jar');
+		expect((await toggle()).status).toBe(200);
+		expect(existsSync(join(shardRoot(), 'data/mods/foo-1.2.3.jar'))).toBe(true);
+		expect(readManifest().game.disabledMods).toEqual([]);
+		expect(readEnv()).not.toContain('CF_IGNORE_MISSING_FILES');
+	});
+
 	it('rejects invalid filenames', async () => {
 		for (const bad of ['../escape.jar', 'noextension', 'a/b.jar']) {
 			const res = await fetch(`${baseUrl}/shards/${shardId}?/toggleMod`, {

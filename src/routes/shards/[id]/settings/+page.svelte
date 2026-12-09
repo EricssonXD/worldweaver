@@ -185,9 +185,10 @@
 		</Card.Root>
 	</section>
 
-	{#if shard.modrinth}
+	{#if shard.modrinth || shard.driver === 'minecraft.curseforge'}
 		<section aria-labelledby="modpack-heading" class="mb-6">
 			<h2 id="modpack-heading" class="mb-3 text-lg font-medium">Modpack</h2>
+			{#if shard.modrinth}
 			<Card.Root class="mb-4">
 				<Card.Header>
 					<Card.Title>Update Modpack</Card.Title>
@@ -217,6 +218,7 @@
 					</form>
 				</Card.Content>
 			</Card.Root>
+			{/if}
 
 			<Card.Root>
 				<Card.Header>

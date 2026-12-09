@@ -12,7 +12,7 @@ export function load({ params }: { params: { id: string } }) {
 
 	const manifest = entry.manifest;
 	let mods: { filename: string; disabled: boolean }[] = [];
-	if (manifest.driver === 'minecraft.modrinth') {
+	if (manifest.driver === 'minecraft.modrinth' || manifest.driver === 'minecraft.curseforge') {
 		const disabledPaths = Array.isArray(manifest.game.disabledMods)
 			? (manifest.game.disabledMods as string[]).filter((path) => typeof path === 'string')
 			: [];

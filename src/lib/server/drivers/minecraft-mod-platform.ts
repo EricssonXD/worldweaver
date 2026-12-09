@@ -91,6 +91,10 @@ function createDeployment(manifest: ShardManifestV1, secrets: ShardSecrets, plat
 	if (platform === 'curseforge') {
 		env.CF_SLUG = game.curseforgeSlug as string;
 		if (game.curseforgeFileId) env.CF_FILE_ID = game.curseforgeFileId as string;
+		const disabledMods = Array.isArray(game.disabledMods)
+			? game.disabledMods.filter((mod): mod is string => typeof mod === 'string' && mod.trim().length > 0)
+			: [];
+		if (disabledMods.length > 0) env.CF_IGNORE_MISSING_FILES = disabledMods.join(',');
 	} else {
 		env.FTB_MODPACK_ID = game.ftbModpackId as string;
 		if (game.ftbVersionId) env.FTB_MODPACK_VERSION_ID = game.ftbVersionId as string;
