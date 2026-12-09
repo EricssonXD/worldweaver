@@ -27,7 +27,7 @@
 	<a href="/shards" class="inline-flex w-fit items-center gap-1.5 rounded-md text-sm text-muted-foreground transition-colors duration-150 hover:text-foreground">
 		<ArrowLeft class="size-3.5" aria-hidden="true" />All servers
 	</a>
-	<nav aria-label="Server sections" class="-mb-px flex items-center gap-1 overflow-x-auto text-sm">
+	<nav aria-label="Shard navigation" class="-mb-px flex items-center gap-1 overflow-x-auto text-sm">
 		{#each links as link (link.suffix)}
 			{@const active = isActive(link.suffix)}
 			<a

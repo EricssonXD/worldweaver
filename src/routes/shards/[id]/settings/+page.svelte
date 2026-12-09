@@ -3,10 +3,11 @@
 	import { onMount } from 'svelte';
 	import * as Card from '$lib/components/ui/card';
 	import * as Select from '$lib/components/ui/select';
-	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import ShardNavigation from '$lib/components/shard-navigation.svelte';
 	import ShardExtraMods from '$lib/components/shard-extra-mods.svelte';
+	import SubmitButton from '$lib/components/submit-button.svelte';
+	import { FormPending } from '$lib/client/form-pending.svelte';
 	import { JAVA_VERSION_OPTIONS } from '$lib/shared/constants';
 
 	let { data } = $props();
@@ -18,7 +19,9 @@
 	let javaVersion = $state((() => data.shard.javaVersion ?? 'auto')());
 	let targetVersionId = $state<string | undefined>(undefined);
 	let autoRestart = $state((() => data.shard.autoRestart)());
-	let statusMessage = $state<string | null>(null);
+	const pending = new FormPending();
+	const savedToast = { success: (data?: Record<string, unknown>) => (data?.restarted ? 'Saved and restarted the server' : 'Saved'), error: false as const };
+	const modToast = { success: (data?: Record<string, unknown>) => (data?.restarted ? 'Mod changed and server restarted' : 'Mod changed'), error: false as const };
 	let errorMessage = $state<string | null>(null);
 	let updateVersions = $state<{ versionId: string; versionNumber: string; gameVersions: string[]; loader: string | null }[]>([]);
 	let updateError = $state<string | null>(null);
@@ -54,7 +57,6 @@
 				if (typeof action.memoryMb === 'number') memoryMb = action.memoryMb;
 				if (typeof action.initMemoryMb === 'number') initMemoryMb = action.initMemoryMb;
 				if (typeof action.javaVersion === 'string') javaVersion = action.javaVersion as (typeof JAVA_VERSION_OPTIONS)[number];
-				statusMessage = action.restarted ? 'Saved and restarted the shard.' : 'Saved.';
 			}
 			await update({ reset: false, invalidateAll: true });
 		};
@@ -65,9 +67,6 @@
 			errorMessage = null;
 			if (result.type === 'failure') {
 				errorMessage = (result.data as { message?: string })?.message ?? 'Could not toggle mod';
-			} else if (result.type === 'success') {
-				const action = result.data as { filename?: string; disabled?: boolean; restarted?: boolean };
-				statusMessage = action.restarted ? 'Mod changed and shard restarted.' : 'Mod changed.';
 			}
 			await update({ reset: false, invalidateAll: true });
 		};
@@ -77,6 +76,8 @@
 		void loadUpdateVersions();
 	});
 </script>
+
+<svelte:head><title>Settings · {shard.displayName} · Worldweaver</title></svelte:head>
 
 <div class="mx-auto max-w-6xl p-4 sm:p-6">
 	<ShardNavigation />
@@ -88,8 +89,6 @@
 
 	{#if errorMessage}
 		<p class="mb-4 rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive" role="alert">{errorMessage}</p>
-	{:else if statusMessage}
-		<p class="mb-4 rounded-xl border bg-muted/20 p-3 text-sm" role="status">{statusMessage}</p>
 	{/if}
 
 	<section aria-labelledby="runtime-heading" class="mb-6">
@@ -101,12 +100,12 @@
 					<Card.Description>Changing the port restarts the shard when it is running. Players must connect using the new port.</Card.Description>
 				</Card.Header>
 				<Card.Content>
-					<form method="post" action={`/shards/${shard.id}?/updatePort`} use:enhance={submitAction} class="flex items-end gap-3">
+					<form method="post" action={`/shards/${shard.id}?/updatePort`} use:enhance={pending.enhance('port', submitAction, savedToast)} class="flex items-end gap-3">
 						<div class="flex-1">
 							<label for="port" class="mb-1 block text-sm font-medium">Game server port</label>
 							<Input id="port" name="port" type="number" bind:value={port} min="1" max="65535" required />
 						</div>
-						<Button type="submit" variant="outline">Save port</Button>
+						<SubmitButton variant="outline" pending={pending.is('port')} pendingLabel="Saving…">Save port</SubmitButton>
 					</form>
 				</Card.Content>
 			</Card.Root>
@@ -116,18 +115,18 @@
 					<Card.Description>Applying a new value restarts the shard when it is running.</Card.Description>
 				</Card.Header>
 				<Card.Content>
-					<form method="post" action={`/shards/${shard.id}?/updateMemory`} use:enhance={submitAction} class="flex flex-col gap-3 sm:flex-row sm:items-end">
+					<form method="post" action={`/shards/${shard.id}?/updateMemory`} use:enhance={pending.enhance('memory', submitAction, savedToast)} class="flex flex-col gap-3 sm:flex-row sm:items-end">
 						<div class="flex-1">
 							<label for="memoryMb" class="mb-1 block text-sm font-medium">Maximum memory (MB)</label>
 							<Input id="memoryMb" name="memoryMb" type="number" bind:value={memoryMb} min="256" max="65536" required />
-							<p class="mt-1 text-xs text-muted-foreground">{(memoryMb / 1024).toFixed(1)} GB maximum</p>
+							<p class="mt-1 text-xs text-muted-foreground tabular-nums">{(memoryMb / 1024).toFixed(1)} GB maximum</p>
 						</div>
 						<div class="flex-1">
 							<label for="initMemoryMb" class="mb-1 block text-sm font-medium">Initial memory (MB)</label>
 							<Input id="initMemoryMb" name="initMemoryMb" type="number" bind:value={initMemoryMb} min="256" max="65536" required />
-							<p class="mt-1 text-xs text-muted-foreground">{(initMemoryMb / 1024).toFixed(1)} GB initial; below maximum</p>
+							<p class="mt-1 text-xs text-muted-foreground tabular-nums">{(initMemoryMb / 1024).toFixed(1)} GB initial; below maximum</p>
 						</div>
-						<Button type="submit" variant="outline">Save memory</Button>
+						<SubmitButton variant="outline" pending={pending.is('memory')} pendingLabel="Saving…">Save memory</SubmitButton>
 					</form>
 				</Card.Content>
 			</Card.Root>
@@ -139,14 +138,14 @@
 						<Card.Description>Auto chooses the image from the Minecraft version. Manual overrides help with older modpacks.</Card.Description>
 					</Card.Header>
 					<Card.Content>
-						<form method="post" action={`/shards/${shard.id}?/updateJavaVersion`} use:enhance={submitAction} class="flex items-end gap-3">
+						<form method="post" action={`/shards/${shard.id}?/updateJavaVersion`} use:enhance={pending.enhance('java', submitAction, savedToast)} class="flex items-end gap-3">
 							<Select.Root type="single" name="javaVersion" items={JAVA_VERSION_OPTIONS.map((version) => ({ value: version, label: version === 'auto' ? 'Auto (recommended)' : `Java ${version}` }))} bind:value={javaVersion}>
 								<Select.Trigger id="javaVersion" class="flex-1" aria-label="Java Version"><Select.Value /></Select.Trigger>
 								<Select.Content>
 									{#each JAVA_VERSION_OPTIONS as version}<Select.Item value={version} label={version === 'auto' ? 'Auto (recommended)' : `Java ${version}`}>{version === 'auto' ? 'Auto (recommended)' : `Java ${version}`}</Select.Item>{/each}
 								</Select.Content>
 							</Select.Root>
-							<Button type="submit" variant="outline">Save</Button>
+							<SubmitButton variant="outline" pending={pending.is('java')} pendingLabel="Saving…">Save</SubmitButton>
 						</form>
 					</Card.Content>
 				</Card.Root>
@@ -158,9 +157,9 @@
 					<Card.Description>Automatically restart the container after an unexpected exit.</Card.Description>
 				</Card.Header>
 				<Card.Content>
-					<form method="post" action={`/shards/${shard.id}?/setAutoRestart`} use:enhance={submitAction}>
+					<form method="post" action={`/shards/${shard.id}?/setAutoRestart`} use:enhance={pending.enhance('autoRestart', submitAction, savedToast)}>
 						<label class="flex cursor-pointer items-center gap-2 text-sm">
-							<input name="autoRestart" type="checkbox" checked={autoRestart} onchange={(event) => event.currentTarget.form?.requestSubmit()} />
+							<input name="autoRestart" type="checkbox" checked={autoRestart} disabled={pending.is('autoRestart')} onchange={(event) => event.currentTarget.form?.requestSubmit()} />
 							Auto-restart server
 						</label>
 					</form>
@@ -175,8 +174,8 @@
 			<Card.Content class="grid gap-4 p-5 text-sm sm:grid-cols-2 lg:grid-cols-3">
 				<div><p class="text-muted-foreground">Driver</p><p class="font-medium">{shard.driver}</p></div>
 				<div><p class="text-muted-foreground">Game version</p><p class="font-medium">{shard.game.version ?? 'Unknown'}</p></div>
-				<div><p class="text-muted-foreground">CPU limit</p><p class="font-medium">{shard.cpuLimit}</p></div>
-				<div><p class="text-muted-foreground">Process limit</p><p class="font-medium">{shard.pidsLimit}</p></div>
+				<div><p class="text-muted-foreground">CPU limit</p><p class="font-medium tabular-nums">{shard.cpuLimit}</p></div>
+				<div><p class="text-muted-foreground">Process limit</p><p class="font-medium tabular-nums">{shard.pidsLimit}</p></div>
 				<div><p class="text-muted-foreground">Online mode</p><p class="font-medium">{shard.game.onlineMode === undefined ? 'Unknown' : shard.game.onlineMode ? 'Enabled' : 'Disabled'}</p></div>
 				<div><p class="text-muted-foreground">Whitelist</p><p class="font-medium">{shard.game.whitelistEnabled === undefined ? 'Unknown' : shard.game.whitelistEnabled ? 'Enabled' : 'Disabled'}</p></div>
 			</Card.Content>
@@ -196,11 +195,11 @@
 					{#if updateError}
 						<p class="mb-3 rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive" role="alert">{updateError}</p>
 					{/if}
-					<form method="post" action={`/shards/${shard.id}?/update`} use:enhance={submitAction} class="flex flex-col gap-3 sm:flex-row sm:items-end">
+					<form method="post" action={`/shards/${shard.id}?/update`} use:enhance={pending.enhance('update', submitAction, { success: 'Modpack update started', error: false })} class="flex flex-col gap-3 sm:flex-row sm:items-end">
 						<div class="flex-1">
 							<label for="updateVersion" class="mb-1 block text-sm font-medium">Target version</label>
 							<Select.Root type="single" name="targetVersionId" items={updateVersions.map((version) => ({ value: version.versionId, label: `${version.versionNumber} · ${version.loader ?? 'auto'} · MC ${version.gameVersions?.[0] ?? '?'}` }))} bind:value={targetVersionId} required>
-								<Select.Trigger id="updateVersion" class="w-full" aria-label="Target version"><Select.Value placeholder="Select a version..." /></Select.Trigger>
+								<Select.Trigger id="updateVersion" class="w-full" aria-label="Target version"><Select.Value placeholder="Select a version…" /></Select.Trigger>
 								<Select.Content>
 									{#if updateVersions.length === 0}
 										<Select.Empty>No newer versions are available.</Select.Empty>
@@ -212,7 +211,7 @@
 								</Select.Content>
 							</Select.Root>
 						</div>
-						<Button type="submit" variant="outline" disabled={updateVersions.length === 0 || data.extraMods.files.length > 0 || data.extraMods.awaitingCleanup}>Update modpack</Button>
+						<SubmitButton variant="outline" disabled={updateVersions.length === 0 || data.extraMods.files.length > 0 || data.extraMods.awaitingCleanup} pending={pending.is('update')} pendingLabel="Updating…">Update modpack</SubmitButton>
 					</form>
 					{#if data.extraMods.files.length || data.extraMods.awaitingCleanup}
 						<p class="mt-2 text-sm text-muted-foreground">Remove extra mods and resolve any unverified runtime copies before updating.</p>
@@ -240,10 +239,10 @@
 							{#each mods as mod (mod.filename)}
 								<li class="flex items-center justify-between gap-3 py-2">
 									<span class="truncate font-mono text-sm" title={mod.filename}>{mod.filename}</span>
-									<form method="post" action={`/shards/${shard.id}?/toggleMod`} use:enhance={submitToggleMod}>
+									<form method="post" action={`/shards/${shard.id}?/toggleMod`} use:enhance={pending.enhance(`mod:${mod.filename}`, submitToggleMod, modToast)}>
 										<input type="hidden" name="filename" value={mod.filename} />
 										<label class="flex cursor-pointer select-none items-center gap-2 text-sm">
-											<input type="checkbox" checked={mod.disabled} onchange={(event) => event.currentTarget.form?.requestSubmit()} />
+											<input type="checkbox" checked={mod.disabled} disabled={pending.is(`mod:${mod.filename}`)} onchange={(event) => event.currentTarget.form?.requestSubmit()} />
 											<span>{mod.disabled ? 'Disabled' : 'Enabled'}</span>
 										</label>
 									</form>
@@ -258,18 +257,18 @@
 
 	<section aria-labelledby="danger-heading">
 		<h2 id="danger-heading" class="mb-3 text-lg font-medium text-destructive">Danger zone</h2>
-		<Card.Root class="border-destructive">
+		<Card.Root class="ring-destructive/40">
 			<Card.Header>
 				<Card.Title>Delete shard</Card.Title>
-				<Card.Description>Move this shard and its files to trash.</Card.Description>
+				<Card.Description>Moves this server and its files to Trash. You can purge it from there.</Card.Description>
 			</Card.Header>
 			<Card.Content>
-				<form method="post" action={`/shards/${shard.id}?/delete`} class="flex flex-col gap-3 sm:flex-row sm:items-end">
+				<form method="post" action={`/shards/${shard.id}?/delete`} use:enhance={pending.enhance('delete', undefined, { success: 'Moved to Trash' })} class="flex flex-col gap-3 sm:flex-row sm:items-end">
 					<div class="flex-1">
 						<label for="confirmSlug" class="mb-1 block text-sm font-medium">Type <code class="font-bold text-destructive">{shard.slug}</code> to confirm</label>
 						<Input id="confirmSlug" name="confirmSlug" placeholder={shard.slug} required />
 					</div>
-					<Button type="submit" variant="destructive">Delete shard</Button>
+					<SubmitButton variant="destructive" pending={pending.is('delete')} pendingLabel="Deleting…">Delete server</SubmitButton>
 				</form>
 			</Card.Content>
 		</Card.Root>

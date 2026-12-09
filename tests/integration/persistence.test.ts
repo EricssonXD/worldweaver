@@ -137,7 +137,7 @@ describe('Paper shard persistence across container recreation', () => {
 			await new Promise((r) => setTimeout(r, 150));
 			html = await (await fetch(`${baseUrl}/shards/${shardId}`, { headers: { Cookie: `session=${session}` } })).text();
 		}
-		expect(html).toContain('>running<');
+		expect(html).toContain('data-state="running"');
 
 		// 2. Create a recognizable change under /data.
 		expect(existsSync(dataDir)).toBe(true);
@@ -161,7 +161,7 @@ describe('Paper shard persistence across container recreation', () => {
 			await new Promise((r) => setTimeout(r, 150));
 			html = await (await fetch(`${baseUrl}/shards/${shardId}`, { headers: { Cookie: `session=${session}` } })).text();
 		}
-		expect(html).toContain('>running<');
+		expect(html).toContain('data-state="running"');
 
 		// 5. Data survived: marker intact, and the regenerated compose still mounts the same data dir.
 		expect(readFileSync(`${dataDir}/marker.txt`, 'utf8')).toBe(marker);

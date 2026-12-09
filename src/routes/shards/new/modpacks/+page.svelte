@@ -1,4 +1,7 @@
 <script lang="ts">
+	import SubmitButton from '$lib/components/submit-button.svelte';
+	import { Skeleton } from '$lib/components/ui/skeleton';
+	import { ArrowLeft } from '@lucide/svelte';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -230,39 +233,39 @@
 
 <svelte:head><title>Choose Modpack · Worldweaver</title></svelte:head>
 
-<div class="mx-auto max-w-5xl p-6">
-	<a href={createPageHref()} class="mb-4 inline-block text-sm text-muted-foreground hover:underline">&larr; Back to shard creation</a>
+<div class="mx-auto max-w-5xl p-4 sm:p-6">
+	<a href={createPageHref()} class="mb-4 inline-flex items-center gap-1.5 rounded-md text-sm text-muted-foreground transition-colors duration-150 hover:text-foreground"><ArrowLeft class="size-3.5" aria-hidden="true" />Back to new server</a>
 	<div class="mb-6">
-		<p class="text-sm font-medium text-primary">Create Minecraft Shard</p>
+		<p class="text-sm font-medium text-muted-foreground">New server</p>
 		<h1 class="text-3xl font-bold tracking-tight">Choose a modpack</h1>
 		<p class="mt-2 max-w-2xl text-muted-foreground">Search supported modpack sources or paste a project URL. Choose an exact release, then finish configuring your shard.</p>
 	</div>
 
 	<Card.Root>
-		<Card.Content class="space-y-4 pt-6">
+		<Card.Content class="flex flex-col gap-4">
 			<p class="text-xs text-muted-foreground">Supported install platforms: Modrinth, CurseForge, and FTB. Platform filters are optional.</p>
 			<nav aria-label="Optional modpack platform filter" class="flex flex-wrap gap-2">
 				{#each Object.keys(labels) as item}
-					<button type="button" aria-pressed={platform === item} class="rounded-md border px-3 py-1.5 text-sm transition-colors hover:bg-muted" class:bg-primary={platform === item} class:text-primary-foreground={platform === item} onclick={() => { platform = item as Platform; offset = 0; clearSelection(); if (query.trim()) void search(0); }}>{labels[item as Platform]}</button>
+					<button type="button" aria-pressed={platform === item} class="rounded-4xl border px-3 py-1.5 text-sm transition-colors duration-150 hover:bg-muted aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground" onclick={() => { platform = item as Platform; offset = 0; clearSelection(); if (query.trim()) void search(0); }}>{labels[item as Platform]}</button>
 				{/each}
 			</nav>
 			<form class="flex gap-2" onsubmit={(event) => { event.preventDefault(); void search(0); }}>
 				<label class="sr-only" for="modpack-search">Search modpacks</label>
-				<Input id="modpack-search" bind:value={query} placeholder={`Search ${labels[platform].toLowerCase()}...`} autocomplete="off" />
-				<Button type="submit" disabled={loading || urlLoading || !query.trim()} data-icon="inline-start"><SearchIcon size={15} />{loading ? 'Searching…' : 'Search'}</Button>
+				<Input id="modpack-search" bind:value={query} placeholder={`Search ${labels[platform].toLowerCase()}…`} autocomplete="off" />
+				<SubmitButton disabled={urlLoading || !query.trim()} pending={loading} pendingLabel="Searching…"><SearchIcon data-icon="inline-start" />Search</SubmitButton>
 			</form>
 			<p class="text-xs text-muted-foreground">Results are limited to Minecraft modpacks. Modpack Index finds packs; provider APIs resolve exact releases. CurseForge search/install requires an API key configured in Settings.</p>
 		</Card.Content>
 	</Card.Root>
 
 	{#if error}<div class="mt-4 flex items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive" role="alert"><span>{error}</span><Button size="sm" variant="outline" onclick={() => urlInput ? void resolveUrl(urlInput) : void search(offset)}>Retry</Button></div>{/if}
-	{#if discoverySource === 'provider-fallback'}<p class="mt-4 rounded-md border border-yellow-500/30 bg-yellow-500/10 p-3 text-sm" role="status">Modpack Index is unavailable; showing provider fallback results.</p>{/if}
-	{#if Object.keys(platformErrors).length}<p class="mt-4 rounded-md border border-yellow-500/30 bg-yellow-500/10 p-3 text-sm" role="status">Some catalogs could not be searched: {Object.entries(platformErrors).map(([name, message]) => `${labels[name as Platform]} — ${message}`).join('; ')}</p>{/if}
-	{#if urlLoading}<p class="py-12 text-center text-sm text-muted-foreground" aria-live="polite">Resolving modpack URL…</p>{:else if loading}<p class="py-12 text-center text-sm text-muted-foreground" aria-live="polite">Searching catalogs…</p>{:else if query && !results.length && !error}<div class="py-12 text-center text-sm text-muted-foreground" aria-live="polite"><p>No modpacks matched on this page.</p>{#if hasNextPage}<Button class="mt-3" variant="outline" onclick={() => search(offset + 12)}>Next page</Button>{/if}</div>{:else if results.length}
-		<div class="mt-6 flex items-center justify-between text-sm text-muted-foreground"><span>{results.length} result{results.length === 1 ? '' : 's'}{totalHits > results.length ? ` · ${totalHits} matching` : ''}</span><span>Showing {offset + 1}–{offset + results.length}</span></div>
+	{#if discoverySource === 'provider-fallback'}<p class="mt-4 rounded-md border border-warning/30 bg-warning/10 p-3 text-sm" role="status">Modpack Index is unavailable; showing provider fallback results.</p>{/if}
+	{#if Object.keys(platformErrors).length}<p class="mt-4 rounded-md border border-warning/30 bg-warning/10 p-3 text-sm" role="status">Some catalogs could not be searched: {Object.entries(platformErrors).map(([name, message]) => `${labels[name as Platform]} — ${message}`).join('; ')}</p>{/if}
+	{#if urlLoading}<p class="py-12 text-center text-sm text-muted-foreground" aria-live="polite">Resolving modpack URL…</p>{:else if loading}<p class="sr-only" role="status">Searching catalogs…</p><div class="mt-6 grid gap-3 md:grid-cols-2" aria-hidden="true">{#each Array(4) as _, index (index)}<div class="flex gap-3 rounded-2xl border p-4"><Skeleton class="size-16 shrink-0" /><div class="flex flex-1 flex-col gap-2"><Skeleton class="h-4 w-1/2" /><Skeleton class="h-3 w-1/3" /><Skeleton class="h-3 w-full" /><Skeleton class="h-3 w-4/5" /></div></div>{/each}</div>{:else if query && !results.length && !error}<div class="py-12 text-center text-sm text-muted-foreground" aria-live="polite"><p>No modpacks matched on this page.</p>{#if hasNextPage}<Button class="mt-3" variant="outline" onclick={() => search(offset + 12)}>Next page</Button>{/if}</div>{:else if results.length}
+		<div class="mt-6 flex items-center justify-between text-sm text-muted-foreground"><span>{results.length} result{results.length === 1 ? '' : 's'}{totalHits > results.length ? ` · ${totalHits} matching` : ''}</span><span class="tabular-nums">Showing {offset + 1}–{offset + results.length}</span></div>
 		<div class="mt-3 grid gap-3 md:grid-cols-2" aria-live="polite">
-			{#each results as result}
-				<article class="flex gap-3 rounded-lg border p-4 transition-colors hover:bg-muted/30">
+			{#each results as result, index}
+				<article class="flex animate-enter gap-3 rounded-2xl border p-4 transition-colors duration-150 hover:bg-muted/30" style="--i: {index}">
 					<div class="relative flex size-16 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"><Package size={26} />{#if result.iconUrl}<img src={result.iconUrl} alt={`${result.title} icon`} class="absolute inset-0 size-16 rounded-lg object-cover" onerror={(event) => event.currentTarget.remove()} />{/if}</div>
 					<div class="min-w-0 flex-1"><div class="mb-1 flex flex-wrap items-center gap-2"><h2 class="truncate font-semibold">{result.title}</h2><Badge variant="outline">{result.installSources.map(sourceName).join(' · ')}</Badge></div><p class="text-xs text-muted-foreground">{result.author ?? result.installSources[0]?.projectSlug}</p><p class="mt-2 line-clamp-2 text-sm text-muted-foreground">{result.description || 'No description available.'}</p><p class="mt-2 text-xs text-muted-foreground">{result.versions.slice(0, 4).join(' · ') || 'Versions available after source selection'}</p><div class="mt-3 flex flex-wrap items-center gap-3"><Button size="sm" aria-label={`Choose ${result.title}`} onclick={() => chooseResult(result)}>Choose pack</Button>{#if result.modpackIndexUrl}<a href={result.modpackIndexUrl} target="_blank" rel="noreferrer" class="text-xs text-muted-foreground underline hover:no-underline">View on Modpack Index</a>{/if}</div></div>
 				</article>

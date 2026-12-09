@@ -1,18 +1,24 @@
 <script lang="ts">
+	import { enhance } from '$app/forms';
+	import { ArrowLeft } from '@lucide/svelte';
+	import SubmitButton from '$lib/components/submit-button.svelte';
+	import { FormPending } from '$lib/client/form-pending.svelte';
 	import * as Card from '$lib/components/ui/card';
-	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 
 	let { data, form } = $props();
+	const pending = new FormPending();
 	let { entries = [] } = $derived(data);
 </script>
 
-<div class="p-6 max-w-5xl mx-auto">
-	<a href="/shards" class="text-sm text-muted-foreground hover:underline mb-4 inline-block">&larr; Back to Shards</a>
+<svelte:head><title>Trash · Worldweaver</title></svelte:head>
+
+<div class="mx-auto max-w-6xl p-4 sm:p-6">
+	<a href="/shards" class="mb-4 inline-flex items-center gap-1.5 rounded-md text-sm text-muted-foreground transition-colors duration-150 hover:text-foreground"><ArrowLeft class="size-3.5" aria-hidden="true" />All servers</a>
 
 	<div class="flex items-center justify-between mb-6">
 		<h1 class="text-2xl font-bold">Trash</h1>
-		<span class="text-sm text-muted-foreground">{entries.length} deleted shard{entries.length === 1 ? '' : 's'}</span>
+		<span class="text-sm text-muted-foreground tabular-nums">{entries.length} deleted shard{entries.length === 1 ? '' : 's'}</span>
 	</div>
 
 	{#if form?.message}
@@ -23,14 +29,15 @@
 
 	{#if entries.length === 0}
 		<Card.Root>
-			<Card.Content>
-				<p class="text-muted-foreground text-center py-8">Trash is empty.</p>
+			<Card.Content class="py-8 text-center">
+				<p class="font-medium">Trash is empty</p>
+				<p class="mt-1 text-sm text-muted-foreground">Deleted servers appear here until you purge them.</p>
 			</Card.Content>
 		</Card.Root>
 	{:else}
 		<div class="grid gap-4">
-			{#each entries as entry}
-				<Card.Root>
+			{#each entries as entry, index (entry.name)}
+				<Card.Root class="animate-enter" style="--i: {index}">
 					<Card.Header>
 						<Card.Title>{entry.slug ?? entry.name}</Card.Title>
 						<Card.Description>
@@ -39,7 +46,7 @@
 						</Card.Description>
 					</Card.Header>
 					<Card.Content>
-						<form method="post" action="?/purge" class="flex items-end gap-3">
+						<form method="post" action="?/purge" use:enhance={pending.enhance(`purge:${entry.name}`, undefined, { success: `Purged ${entry.slug ?? entry.name}`, error: false })} class="flex flex-col gap-3 sm:flex-row sm:items-end">
 							<input type="hidden" name="name" value={entry.name} />
 							<div class="flex-1">
 								<label for="slug-{entry.name}" class="text-sm font-medium mb-1 block">
@@ -47,11 +54,11 @@
 								</label>
 								<Input id="slug-{entry.name}" name="slug" placeholder={entry.slug ?? 'unknown slug'} required />
 							</div>
-							<label class="flex items-center gap-2 text-sm mb-2">
+							<label class="flex items-center gap-2 text-sm sm:mb-2">
 								<input type="checkbox" name="confirm" value="on" required />
 								I understand this is irreversible
 							</label>
-							<Button type="submit" variant="destructive">Purge</Button>
+							<SubmitButton variant="destructive" pending={pending.is(`purge:${entry.name}`)} pendingLabel="Purging…">Purge</SubmitButton>
 						</form>
 					</Card.Content>
 				</Card.Root>

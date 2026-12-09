@@ -13,7 +13,7 @@
 	let current = $derived(meta[state] ?? { label: 'Offline', tone: 'border-border bg-muted text-muted-foreground' });
 </script>
 
-<Badge variant="outline" class={current.tone}>
+<Badge variant="outline" class={current.tone} data-state={state}>
 	<span class={cn('size-1.5 rounded-full bg-current', current.pulse && 'animate-status-pulse')} aria-hidden="true"></span>
 	{current.label}
 </Badge>

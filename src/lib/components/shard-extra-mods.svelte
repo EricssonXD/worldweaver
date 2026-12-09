@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { toast } from 'svelte-sonner';
+	import SubmitButton from '$lib/components/submit-button.svelte';
+	import { LoaderCircle } from '@lucide/svelte';
 	import { invalidateAll } from '$app/navigation';
 	import { Button, buttonVariants } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -27,6 +30,7 @@
 	let file = $state<FileList>();
 	let confirmed = $state(false);
 	let busy = $state(false);
+	let applying = $state(false);
 	let error = $state('');
 	let status = $state('');
 
@@ -84,13 +88,15 @@
 		error = '';
 		status = '';
 		busy = true;
+		applying = true;
 		try {
 			const body = await api(endpoint, { method: 'POST', body: data });
 			open = false;
 			status = `${body.filename} ${body.removed ? 'removed.' : 'added. Start the shard to apply the change.'}`;
+			toast.success(status);
 			await invalidateAll();
 		} catch (cause) { error = cause instanceof Error ? cause.message : 'Could not change extra mods'; }
-		finally { busy = false; }
+		finally { busy = false; applying = false; }
 	}
 </script>
 
@@ -178,7 +184,7 @@
 			{/if}
 		{/if}
 		{#if error}<p class="text-sm text-destructive" role="alert">{error}</p>{/if}
-		{#if busy}<p class="text-sm text-muted-foreground" role="status">Working…</p>{/if}
+		{#if busy}<p class="inline-flex items-center gap-1.5 text-sm text-muted-foreground" role="status"><LoaderCircle class="size-3.5 animate-spin" aria-hidden="true" />Working…</p>{/if}
 		{#if mode !== 'online' || releases.length}
 			<form class="flex flex-col gap-4" onsubmit={apply}>
 				<Field.FieldGroup class="gap-4">
@@ -208,7 +214,7 @@
 				</Field.FieldGroup>
 				<Dialog.Footer>
 					<Button type="button" variant="outline" disabled={busy} onclick={() => { open = false; }}>Cancel</Button>
-					<Button type="submit" disabled={!confirmed || busy || (mode === 'online' && !release) || (mode === 'upload' && !file?.length)} variant={mode === 'remove' ? 'destructive' : 'default'}>{mode === 'remove' ? 'Remove mod' : 'Add mod'}</Button>
+					<SubmitButton disabled={busy || !confirmed || (mode === 'online' && !release) || (mode === 'upload' && !file?.length)} pending={applying} pendingLabel={mode === 'remove' ? 'Removing…' : 'Adding…'} variant={mode === 'remove' ? 'destructive' : 'default'}>{mode === 'remove' ? 'Remove mod' : 'Add mod'}</SubmitButton>
 				</Dialog.Footer>
 			</form>
 		{/if}

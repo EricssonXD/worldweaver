@@ -1,4 +1,8 @@
 <script lang="ts">
+	import { enhance } from '$app/forms';
+	import { ArrowLeft } from '@lucide/svelte';
+	import SubmitButton from '$lib/components/submit-button.svelte';
+	import { FormPending } from '$lib/client/form-pending.svelte';
 	import { goto } from '$app/navigation';
 	import * as Card from '$lib/components/ui/card';
 	import { Button } from '$lib/components/ui/button';
@@ -21,6 +25,7 @@
 	versionNumber: string;
 };
 	let { data, form } = $props();
+	const pending = new FormPending();
 	let driver = $state(untrack(() => data.selectedDriver || data.drivers[0]?.id || 'minecraft.paper'));
 	let displayName = $state(untrack(() => data.draft.displayName));
 	let slug = $state(untrack(() => data.draft.slug));
@@ -81,18 +86,20 @@
 	void loadGameVersions();
 </script>
 
-<div class="mx-auto max-w-2xl p-6">
-	<a href="/shards" class="mb-4 inline-block text-sm text-muted-foreground hover:underline">&larr; Back to Shards</a>
+<svelte:head><title>New server · Worldweaver</title></svelte:head>
+
+<div class="mx-auto max-w-2xl p-4 sm:p-6">
+	<a href="/shards" class="mb-4 inline-flex items-center gap-1.5 rounded-md text-sm text-muted-foreground transition-colors duration-150 hover:text-foreground"><ArrowLeft class="size-3.5" aria-hidden="true" />All servers</a>
 
 	<Card.Root>
 		<Card.Header>
-			<Card.Title>Create Minecraft Shard</Card.Title>
+			<Card.Title>Create a Minecraft server</Card.Title>
 			<Card.Description>Choose a server type, then configure the server.</Card.Description>
 		</Card.Header>
 		<Card.Content>
 			{#if form?.message}<div class="mb-4 rounded-md bg-destructive/10 p-3 text-sm text-destructive" role="alert">{form.message}</div>{/if}
 
-			<form method="post" class="space-y-4">
+			<form method="post" use:enhance={pending.enhance('create', undefined, { success: 'Server created. Setup is starting…', error: false })} class="flex flex-col gap-4">
 				<Field.Field>
 					<Field.FieldLabel for="driver">Server Type</Field.FieldLabel>
 					<Select.Root type="single" name="driver" items={data.drivers.map((item) => ({ value: item.id, label: item.displayName }))} bind:value={driver} onValueChange={() => (selected = null)}>
@@ -122,27 +129,27 @@
 								<input type="hidden" name="ftbModpackId" value={selected.projectId} />
 								<input type="hidden" name="ftbVersionId" value={selected.versionId} />
 							{/if}
-							<div class="flex items-center gap-3 rounded-md border p-3">
+							<div class="flex items-center gap-3 rounded-2xl border p-3">
 								<div class="relative flex size-12 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"><Package size={18} />{#if selected.iconUrl}<img src={selected.iconUrl} alt="" class="absolute inset-0 size-12 rounded-md object-cover" onerror={(event) => event.currentTarget.remove()} />{/if}</div>
 								<div class="min-w-0 flex-1"><p class="truncate text-sm font-medium">{selected.title}</p><p class="text-xs text-muted-foreground">{selected.platform} · {selected.versionNumber}</p></div>
 								<a href={pickerHref()} class="text-sm text-muted-foreground hover:underline">Change</a>
 							</div>
 						{:else}
 							<div class="grid gap-3 sm:grid-cols-2">
-								<div class="rounded-lg border p-4">
+								<div class="rounded-2xl border p-4">
 									<div class="flex items-start gap-3">
-										<div class="flex size-9 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"><SearchIcon size={17} /></div>
+										<div class="flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground"><SearchIcon size={17} /></div>
 										<div><h3 class="font-medium">Search modpacks</h3><p class="mt-1 text-sm text-muted-foreground">Browse Modrinth, CurseForge, and FTB packs.</p></div>
 									</div>
 									<Button href={pickerHref()} variant="outline" class="mt-4 w-full">Browse modpacks</Button>
 								</div>
-								<div class="rounded-lg border p-4">
+								<div class="rounded-2xl border p-4">
 									<div class="flex items-start gap-3">
-										<div class="flex size-9 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"><LinkIcon size={17} /></div>
+										<div class="flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground"><LinkIcon size={17} /></div>
 										<div><h3 class="font-medium">Use a project URL</h3><p class="mt-1 text-sm text-muted-foreground">Paste a Modrinth, CurseForge, or FTB project page.</p></div>
 									</div>
 									<div class="mt-4 flex flex-col gap-2 sm:flex-row">
-										<Input id="modpack-url" bind:value={modpackUrl} aria-describedby="modpack-url-help" placeholder="https://modrinth.com/modpack/..." autocomplete="url" />
+										<Input id="modpack-url" bind:value={modpackUrl} aria-describedby="modpack-url-help" placeholder="https://modrinth.com/modpack/…" autocomplete="url" />
 										<Button type="button" disabled={!modpackUrl.trim()} onclick={() => void useModpackUrl()}>Continue</Button>
 									</div>
 									{#if modpackUrlError}<p class="mt-2 text-sm text-destructive" role="alert">{modpackUrlError}</p>{/if}
@@ -182,20 +189,20 @@
 				{/if}
 
 				<Field.FieldGroup class="gap-4">
-					<Field.Field><Field.FieldLabel for="displayName">Display Name</Field.FieldLabel><Input id="displayName" name="displayName" bind:value={displayName} required placeholder="My Survival World" /></Field.Field>
-					<Field.Field><Field.FieldLabel for="slug">Folder Slug</Field.FieldLabel><Input id="slug" name="slug" bind:value={slug} required placeholder="my-survival-world" /><Field.FieldDescription>Lowercase letters, numbers, and hyphens</Field.FieldDescription></Field.Field>
+					<Field.Field><Field.FieldLabel for="displayName">Display name</Field.FieldLabel><Input id="displayName" name="displayName" bind:value={displayName} required placeholder="My Survival World" /></Field.Field>
+					<Field.Field><Field.FieldLabel for="slug">Folder slug</Field.FieldLabel><Input id="slug" name="slug" bind:value={slug} required placeholder="my-survival-world" /><Field.FieldDescription>Lowercase letters, numbers, and hyphens</Field.FieldDescription></Field.Field>
 				</Field.FieldGroup>
 				{#if isModded}<input type="hidden" name="minecraftVersion" value="LATEST" />{/if}
 				<Separator />
 				<Field.FieldGroup class="gap-4">
 					<Field.Field><Field.FieldLabel for="memoryMb">Maximum memory (MB)</Field.FieldLabel><Field.FieldDescription>{defaultMemoryMb / 1024} GB maximum default; adjust as needed.</Field.FieldDescription><Input id="memoryMb" name="memoryMb" type="number" bind:value={memoryMb} min="256" max="65536" /></Field.Field>
 					<Field.Field><Field.FieldLabel for="initMemoryMb">Initial memory (MB)</Field.FieldLabel><Field.FieldDescription>{defaultInitMemoryMb / 1024} GB initial default; must be below maximum.</Field.FieldDescription><Input id="initMemoryMb" name="initMemoryMb" type="number" bind:value={initMemoryMb} min="256" max="65536" /></Field.Field>
-					<Field.Field><Field.FieldLabel for="cpuLimit">CPU Cores</Field.FieldLabel><Input id="cpuLimit" name="cpuLimit" type="number" bind:value={cpuLimit} min="1" max="64" /></Field.Field>
+					<Field.Field><Field.FieldLabel for="cpuLimit">CPU cores</Field.FieldLabel><Input id="cpuLimit" name="cpuLimit" type="number" bind:value={cpuLimit} min="1" max="64" /></Field.Field>
 					<Field.Field><Field.FieldLabel for="port">Port (0 = auto)</Field.FieldLabel><Input id="port" name="port" type="number" bind:value={port} min="0" max="65535" /></Field.Field>
 				</Field.FieldGroup>
 				<Separator />
-				<Field.FieldGroup class="gap-4"><label class="flex items-center gap-2"><input type="checkbox" name="onlineMode" bind:checked={onlineMode} /><span class="text-sm">Online Mode</span></label><label class="flex items-center gap-2"><input type="checkbox" name="whitelistEnabled" bind:checked={whitelistEnabled} /><span class="text-sm">Enable Whitelist</span></label></Field.FieldGroup>
-				<div class="pt-4"><Button type="submit">Create Shard</Button></div>
+				<Field.FieldGroup class="gap-4"><label class="flex items-center gap-2"><input type="checkbox" name="onlineMode" bind:checked={onlineMode} /><span class="text-sm">Online mode</span></label><label class="flex items-center gap-2"><input type="checkbox" name="whitelistEnabled" bind:checked={whitelistEnabled} /><span class="text-sm">Enable whitelist</span></label></Field.FieldGroup>
+				<div class="pt-4"><SubmitButton pending={pending.is('create')} pendingLabel="Creating…">Create server</SubmitButton></div>
 			</form>
 		</Card.Content>
 	</Card.Root>

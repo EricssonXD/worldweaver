@@ -436,7 +436,7 @@ describe('smoke tests', () => {
 		const shardHtml = await shardPage.text();
 		expect(shardHtml).toContain('action="?/start"');
 		expect(shardHtml).toContain('aria-label="Server terminal"');
-		expect(shardHtml).toContain('placeholder="Type a command..."');
+		expect(shardHtml).toContain('placeholder="Type a command…"');
 		expect(shardHtml).toContain(`href="/shards/${shardId}"`);
 		expect(shardHtml).toContain(`href="/shards/${shardId}/backups"`);
 		expect(shardHtml).toContain(`href="/shards/${shardId}/settings"`);
@@ -523,7 +523,7 @@ describe('smoke tests', () => {
 		});
 		const startedHtml = await startedPage.text();
 		expect(startedHtml).toContain('starting');
-		expect(startedHtml).toContain('Force Quit');
+		expect(startedHtml).toContain('Force quit');
 
 		let runningHtml = startedHtml;
 		for (let attempt = 0; attempt < 20 && !runningHtml.includes('>running<'); attempt++) {
@@ -533,7 +533,7 @@ describe('smoke tests', () => {
 			});
 			runningHtml = await page.text();
 		}
-		expect(runningHtml).toContain('>running<');
+		expect(runningHtml).toContain('data-state="running"');
 		expect(runningHtml).toContain('50.0%');
 		const runningList = await fetch(`${baseUrl}/shards`, { headers: { Cookie: `session=${session}` } });
 		expect(await runningList.text()).toContain('50.0%');
@@ -618,7 +618,7 @@ describe('smoke tests', () => {
 			cancelledHtml = await page.text();
 		}
 		expect(cancelledHtml).toContain('Startup failed: Startup cancelled');
-		expect(cancelledHtml).toContain('>stopped<');
+		expect(cancelledHtml).toContain('data-state="stopped"');
 	}, 15000);
 
 	it('covers bounded source filtering, release handoff, and provider IDs in the manifest', async () => {
