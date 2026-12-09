@@ -222,10 +222,11 @@
 		for (const file of files) {
 			const relativePath = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
 			const path = currentDirectory ? `${currentDirectory}/${relativePath}` : relativePath;
-			const form = new FormData();
-			form.set('path', path);
-			form.set('file', file);
-			const response = await fetch(`/shards/${shard.id}/files/upload`, { method: 'POST', body: form });
+			const response = await fetch(`/shards/${shard.id}/files/upload?path=${encodeURIComponent(path)}`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/octet-stream' },
+				body: file
+			});
 			if (!response.ok) {
 				uploadError = await responseMessage(response, `Upload failed: ${file.name}`);
 				return;

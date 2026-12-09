@@ -297,10 +297,9 @@ describe('shard file browser (read-only)', () => {
 		expect(res.status).toBe(200);
 		expect(await res.text()).toBe('edited');
 
-		const upload = new FormData();
-		upload.set('path', 'uploaded.bin');
-		upload.set('file', new File([new Uint8Array([0, 255])], 'uploaded.bin'));
-		res = await fetch(`${baseUrl}/shards/${shardId}/files/upload`, { method: 'POST', headers, body: upload });
+		res = await fetch(`${baseUrl}/shards/${shardId}/files/upload?path=uploaded.bin`, {
+			method: 'POST', headers: { ...headers, 'Content-Type': 'application/octet-stream' }, body: new Uint8Array([0, 255])
+		});
 		expect(res.status).toBe(200);
 
 		res = await fetch(`${baseUrl}/shards/${shardId}/files?/delete`, {

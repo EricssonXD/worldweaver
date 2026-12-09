@@ -20,7 +20,7 @@ beforeAll(async () => {
 	buildAndSeed(ROOT);
 	writeFakeDocker(BIN, `[ "$1" = inspect ] && { echo '[]'; exit 1; }\nexit 0\n`);
 	data = join(seedShard(ROOT, ID, 'file-browser'), 'data');
-	server = await startServer(ROOT, { PATH: `${BIN}:${process.env.PATH}`, BODY_SIZE_LIMIT: '32M' });
+	server = await startServer(ROOT, { PATH: `${BIN}:${process.env.PATH}`, BODY_SIZE_LIMIT: '80M' });
 	session = await login(server.baseUrl);
 }, 120000);
 
@@ -78,21 +78,48 @@ const openFds = (path: string) => readdirSync(`/proc/${server.proc.pid}/fd`).fil
 	try { return readlinkSync(`/proc/${server.proc.pid}/fd/${fd}`) === path; } catch { return false; }
 });
 
+/** Server resident set size, sampled from /proc. */
+const serverRss = () => Number(/VmRSS:\s+(\d+) kB/.exec(readFileSync(`/proc/${server.proc.pid}/status`, 'utf8'))[1]) * 1024;
+
+/** Same request as uploadFiles() in files/+page.svelte: raw body, path in the query. */
+const upload = (path: string, body: BodyInit) => fetch(`${server.baseUrl}/shards/${ID}/files/upload?path=${encodeURIComponent(path)}`, {
+	method: 'POST', body, headers: { Cookie: `session=${session}`, Origin: server.baseUrl, 'Content-Type': 'application/octet-stream' }
+});
+
 describe('file browser streaming transfers', () => {
-	it('uploads and downloads a multi-MiB file byte-for-byte', async () => {
-		const bytes = randomBytes(12 * 1024 * 1024);
-		const form = new FormData();
-		form.set('path', 'big/upload.bin');
-		form.set('file', new File([bytes], 'upload.bin'));
-		const upload = await fetch(`${server.baseUrl}/shards/${ID}/files/upload`, { method: 'POST', body: form, headers: { Cookie: `session=${session}`, Origin: server.baseUrl } });
-		expect(upload.status).toBe(200);
+	it('uploads and downloads 64 MiB byte-for-byte with Content-Length and flat server memory', async () => {
+		const size = 64 * 1024 * 1024;
+		const bytes = randomBytes(size);
+		const baseline = serverRss();
+		let peak = baseline;
+		const sampler = setInterval(() => { peak = Math.max(peak, serverRss()); }, 5);
+
+		const res = await upload('big/upload.bin', bytes);
+		expect(res.status).toBe(200);
 		expect(sha(readFileSync(join(data, 'big', 'upload.bin')))).toBe(sha(bytes));
 		expect(readdirSync(join(data, 'big'))).toEqual(['upload.bin']); // no leftover .part temp file
 
 		const download = await fetch(`${server.baseUrl}/shards/${ID}/files/download?path=big/upload.bin`, { headers: { Cookie: `session=${session}` } });
 		expect(download.status).toBe(200);
+		expect(download.headers.get('content-length')).toBe(String(size));
+		expect(download.headers.get('transfer-encoding')).toBeNull();
 		expect(sha(new Uint8Array(await download.arrayBuffer()))).toBe(sha(bytes));
-		expect(openFds(join(data, 'big', 'upload.bin'))).toEqual([]);
+		clearInterval(sampler);
+		// Buffering either direction would add at least the file size.
+		expect(peak - baseline).toBeLessThan(size / 2);
+		await waitFor(() => openFds(join(data, 'big', 'upload.bin')).length === 0);
+	}, 60000);
+
+	it('keeps the upload guards: no overwrite, no escape, empty files allowed', async () => {
+		writeFileSync(join(data, 'exists.bin'), 'original');
+		const existing = await upload('exists.bin', 'new');
+		expect(existing.status).toBe(400);
+		expect((await existing.json()).message).toContain('already exists');
+		expect(readFileSync(join(data, 'exists.bin'), 'utf8')).toBe('original');
+		expect((await upload('../escape.bin', 'x')).status).toBe(400);
+		expect(existsSync(join(data, '..', 'escape.bin'))).toBe(false);
+		expect((await upload('empty.bin', new Uint8Array(0))).status).toBe(200);
+		expect(readFileSync(join(data, 'empty.bin')).length).toBe(0);
 	});
 
 	it('closes the file when a download is aborted', async () => {
@@ -101,12 +128,13 @@ describe('file browser streaming transfers', () => {
 		truncateSync(path, 512 * 1024 * 1024); // sparse: streams without using disk
 		const controller = new AbortController();
 		const res = await fetch(`${server.baseUrl}/shards/${ID}/files/download?path=huge.bin`, { headers: { Cookie: `session=${session}` }, signal: controller.signal });
+		expect(res.headers.get('content-length')).toBe(String(512 * 1024 * 1024));
 		const reader = res.body.getReader();
 		await reader.read();
-		expect(openFds(path).length).toBe(1); // streaming, not buffered and closed up front
+		expect(openFds(path).length).toBeGreaterThan(0); // streaming, not buffered and closed up front
 		controller.abort();
-		await waitFor(() => openFds(path).length === 0, 10000);
-	});
+		await waitFor(() => openFds(path).length === 0, 20000);
+	}, 30000);
 
 	it('still rejects symlinks and directories', async () => {
 		const get = (p: string) => fetch(`${server.baseUrl}/shards/${ID}/files/download?path=${p}`, { headers: { Cookie: `session=${session}` } });

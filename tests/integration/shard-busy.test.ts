@@ -41,16 +41,13 @@ function setActive(kind: string | null) {
 }
 
 async function mutationStatuses(shardId: string) {
-	const upload = new FormData();
-	upload.set('path', 'uploaded.txt');
-	upload.set('file', new File(['hi'], 'uploaded.txt'));
 	const cookie = { Cookie: `session=${session}`, Origin: server.baseUrl };
 	return {
 		start: (await postAction(server.baseUrl, session, `/shards/${shardId}?/start`)).status,
 		stop: (await postAction(server.baseUrl, session, `/shards/${shardId}?/stop`, { level: '3' })).status,
 		restore: (await postAction(server.baseUrl, session, `/shards/${shardId}?/restore`, { backupId: 'x', confirm: 'on', slug: shardId === A ? 'busy-a' : 'busy-b' })).status,
 		createFile: (await postAction(server.baseUrl, session, `/shards/${shardId}/files?/createFile`, { name: `${shardId}.txt` })).status,
-		upload: (await fetch(`${server.baseUrl}/shards/${shardId}/files/upload`, { method: 'POST', headers: cookie, body: upload })).status,
+		upload: (await fetch(`${server.baseUrl}/shards/${shardId}/files/upload?path=uploaded.txt`, { method: 'POST', headers: { ...cookie, 'Content-Type': 'application/octet-stream' }, body: 'hi' })).status,
 		downloadUrl: (await fetch(`${server.baseUrl}/shards/${shardId}/files/download-from-url`, { method: 'POST', headers: { ...cookie, 'Content-Type': 'application/json' }, body: JSON.stringify({ url: 'https://example.invalid/x', path: 'x' }) })).status
 	};
 }
