@@ -172,6 +172,9 @@ export function helperRunArgs(
 		'--label', `worldweaver.helper=${kind}`,
 		'--user', `${uid}:${gid}`,
 		'--group-add', dockerGid,
+		// Compose reads these from the shell env (the image sets BODY_SIZE_LIMIT=16M) and no env file
+		// carries them, so pass the running worldweaver's values through or a recreate resets them.
+		'--env', 'BODY_SIZE_LIMIT', '--env', 'WORLDWEAVER_TRUST_PROXY',
 		'--cap-drop', 'ALL',
 		'--security-opt', 'no-new-privileges',
 		'--network', 'none',

@@ -79,6 +79,8 @@ describe('Worldweaver updater', () => {
 			expect(args[args.indexOf('--name') + 1]).toMatch(/^worldweaver-update-[0-9a-f]{8}$/);
 			expect(args[args.indexOf('--name') + 1]).not.toBe(again[again.indexOf('--name') + 1]);
 			expect(args[args.indexOf('--group-add') + 1]).toBe('966');
+			// `--env NAME` hands the helper the caller's value, so compose keeps a raised upload limit.
+			expect(args.join(' ')).toContain('--env BODY_SIZE_LIMIT --env WORLDWEAVER_TRUST_PROXY');
 			expect(args).toContain(`${root}:${root}`);
 			expect(args).toContain('worldweaver:test');
 			const script = args.at(-1)!;

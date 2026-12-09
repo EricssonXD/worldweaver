@@ -104,6 +104,7 @@ describe('HTTPS deployment runtime', () => {
 		try {
 			const args = makeHttpsSettingsApplyArgs(root, enabled, join(root, 'state/https-settings.pending.env'), 'worldweaver:local');
 			expect(args[args.indexOf('--group-add') + 1]).toBe('966');
+			expect(args.join(' ')).toContain('--env BODY_SIZE_LIMIT --env WORLDWEAVER_TRUST_PROXY');
 			expect(args[args.indexOf('--name') + 1]).toMatch(/^worldweaver-https-settings-apply-[0-9a-f]{8}$/);
 			expect(args).toContain('worldweaver.helper=https-settings-apply');
 			const script = args.at(-1)!;
