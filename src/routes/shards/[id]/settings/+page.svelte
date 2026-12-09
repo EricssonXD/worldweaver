@@ -26,7 +26,7 @@
 		if (!shard.modrinth) return;
 		try {
 			const response = await fetch(
-				`/shards/new/modrinth/versions?project=${encodeURIComponent(shard.modrinth.projectId)}`
+				`/shards/new/modrinth/versions?project=${encodeURIComponent(shard.modrinth.projectId)}&platform=modrinth`
 			);
 			const body = await response.json();
 			if (!response.ok) {
