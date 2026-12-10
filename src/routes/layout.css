@@ -86,6 +86,126 @@
   --sidebar-ring: oklch(0.556 0 0);
 }
 
+/* Warm Cartography & Arcane: deep espresso parchment with burnished gold accents. */
+:root[data-theme="cartography"] {
+  --background: #141210;
+  --foreground: #F3ECE0;
+  --card: #1D1A17;
+  --card-foreground: #F3ECE0;
+  --popover: #1D1A17;
+  --popover-foreground: #F3ECE0;
+  --primary: #E0A138;
+  --primary-foreground: #141210;
+  --secondary: #28241F;
+  --secondary-foreground: #F3ECE0;
+  --muted: #25211D;
+  --muted-foreground: #A89D8E;
+  --accent: #2C2721;
+  --accent-foreground: #F3ECE0;
+  --destructive: #D15B5B;
+  --border: rgb(243 236 224 / 12%);
+  --input: rgb(243 236 224 / 16%);
+  --ring: rgb(224 161 56 / 55%);
+  --brand: #E0A138;
+  --brand-foreground: #141210;
+  --success: #58A67C;
+  --warning: #E0A138;
+  color-scheme: dark;
+  --chart-1: #E0A138;
+  --chart-2: #58A67C;
+  --chart-3: #C48B5C;
+  --chart-4: #8B7E74;
+  --chart-5: #D15B5B;
+  --sidebar: #1D1A17;
+  --sidebar-foreground: #F3ECE0;
+  --sidebar-primary: #E0A138;
+  --sidebar-primary-foreground: #141210;
+  --sidebar-accent: #28241F;
+  --sidebar-accent-foreground: #F3ECE0;
+  --sidebar-border: rgb(243 236 224 / 12%);
+  --sidebar-ring: rgb(224 161 56 / 55%);
+}
+
+/* Twilight Loom / Midnight Slate: calm midnight slate with electric indigo highlights. */
+:root[data-theme="twilight"] {
+  --background: #0F131A;
+  --foreground: #E6ECF5;
+  --card: #171D28;
+  --card-foreground: #E6ECF5;
+  --popover: #171D28;
+  --popover-foreground: #E6ECF5;
+  --primary: #6384FF;
+  --primary-foreground: #0F131A;
+  --secondary: #1F2736;
+  --secondary-foreground: #E6ECF5;
+  --muted: #1D2432;
+  --muted-foreground: #8D99AE;
+  --accent: #232C3D;
+  --accent-foreground: #E6ECF5;
+  --destructive: #F43F5E;
+  --border: rgb(230 236 245 / 11%);
+  --input: rgb(230 236 245 / 16%);
+  --ring: rgb(99 132 255 / 55%);
+  --brand: #6384FF;
+  --brand-foreground: #0F131A;
+  --success: #22C55E;
+  --warning: #F59E0B;
+  color-scheme: dark;
+  --chart-1: #6384FF;
+  --chart-2: #38BDF8;
+  --chart-3: #22C55E;
+  --chart-4: #F59E0B;
+  --chart-5: #F43F5E;
+  --sidebar: #171D28;
+  --sidebar-foreground: #E6ECF5;
+  --sidebar-primary: #6384FF;
+  --sidebar-primary-foreground: #0F131A;
+  --sidebar-accent: #1F2736;
+  --sidebar-accent-foreground: #E6ECF5;
+  --sidebar-border: rgb(230 236 245 / 11%);
+  --sidebar-ring: rgb(99 132 255 / 55%);
+}
+
+/* Daylight Field Notes: warm paper and ink with deep forest green accents. */
+:root[data-theme="field-notes"] {
+  --background: #F6F4EF;
+  --foreground: #1C1B18;
+  --card: #FFFFFF;
+  --card-foreground: #1C1B18;
+  --popover: #FFFFFF;
+  --popover-foreground: #1C1B18;
+  --primary: #1E5F4B;
+  --primary-foreground: #F6F4EF;
+  --secondary: #ECE8DF;
+  --secondary-foreground: #1C1B18;
+  --muted: #ECE8DF;
+  --muted-foreground: #66625A;
+  --accent: #E7E2D7;
+  --accent-foreground: #1C1B18;
+  --destructive: #B83B3B;
+  --border: #DED9CE;
+  --input: #D5CFC2;
+  --ring: rgb(30 95 75 / 45%);
+  --brand: #1E5F4B;
+  --brand-foreground: #F6F4EF;
+  --success: #1E5F4B;
+  --warning: #B7791F;
+  color-scheme: light;
+  --chart-1: #1E5F4B;
+  --chart-2: #2554C7;
+  --chart-3: #B7791F;
+  --chart-4: #66625A;
+  --chart-5: #B83B3B;
+  --sidebar: #EFECE5;
+  --sidebar-foreground: #1C1B18;
+  --sidebar-primary: #1E5F4B;
+  --sidebar-primary-foreground: #F6F4EF;
+  --sidebar-accent: #E7E2D7;
+  --sidebar-accent-foreground: #1C1B18;
+  --sidebar-border: #DED9CE;
+  --sidebar-ring: rgb(30 95 75 / 45%);
+}
+
 @theme inline {
   --font-sans: "Inter Variable", sans-serif;
   --color-sidebar-ring: var(--sidebar-ring);

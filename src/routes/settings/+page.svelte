@@ -7,6 +7,7 @@
 	import { Switch } from '$lib/components/ui/switch';
 	import { Textarea } from '$lib/components/ui/textarea';
 	import SettingsRow from '$lib/components/settings-row.svelte';
+	import ThemePicker from '$lib/components/theme-picker.svelte';
 	import { untrack } from 'svelte';
 
 	let { data, form } = $props();
@@ -78,6 +79,15 @@
 	{#if updateMessage || updateState === 'complete' || updateState === 'failed'}
 		<p class="mb-4 rounded-md border bg-muted/30 p-3 text-sm" role="status" aria-live="polite">{updateMessage || data.updateStatus.message}</p>
 	{/if}
+
+	<section aria-labelledby="appearance-heading" class="mb-6">
+		<h2 id="appearance-heading" class="mb-2 text-sm font-medium text-muted-foreground">Appearance</h2>
+		<Card.Root>
+			<Card.Content>
+				<ThemePicker />
+			</Card.Content>
+		</Card.Root>
+	</section>
 
 	<section aria-labelledby="general-heading" class="mb-6">
 		<h2 id="general-heading" class="mb-2 text-sm font-medium text-muted-foreground">General</h2>

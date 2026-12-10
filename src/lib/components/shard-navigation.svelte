@@ -35,7 +35,7 @@
 				aria-current={active ? 'page' : undefined}
 				class={cn(
 					'shrink-0 rounded-t-md border-b-2 border-transparent px-3 py-2 text-muted-foreground transition-colors duration-150 hover:text-foreground',
-					active && 'border-foreground font-medium text-foreground'
+					active && 'border-primary font-medium text-foreground'
 				)}
 			>
 				{link.label}

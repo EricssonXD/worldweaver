@@ -1,13 +1,15 @@
 <script lang="ts">
 	import './layout.css';
 	import favicon from '../favicon.svg';
-	import { ModeWatcher, mode, toggleMode } from 'mode-watcher';
-	import { LogOut, Moon, Sun } from '@lucide/svelte';
+	import { ModeWatcher, mode, theme, userPrefersMode } from 'mode-watcher';
+	import { LogOut } from '@lucide/svelte';
 	import { navigating, page } from '$app/state';
 	import { onNavigate } from '$app/navigation';
 	import { Button } from '$lib/components/ui/button';
 	import { Toaster } from '$lib/components/ui/sonner';
 	import ConfirmHost from '$lib/components/confirm-host.svelte';
+	import ThemeSwitcher from '$lib/components/theme-switcher.svelte';
+	import { getThemeById, resolveActiveThemeId } from '$lib/client/themes';
 	import { cn } from '$lib/utils';
 
 	let { children } = $props();
@@ -23,6 +25,15 @@
 		const path = page.url.pathname;
 		return path === href || path.startsWith(`${href}/`) || (href === '/shards' && path === '/trash');
 	}
+
+	// Keep the browser chrome color aligned with custom theme backgrounds.
+	$effect(() => {
+		const active = getThemeById(resolveActiveThemeId(theme.current, userPrefersMode.current));
+		const color = active.themeColor ?? (mode.current === 'dark' ? '#0a0a0a' : '#ffffff');
+		for (const el of document.querySelectorAll('meta[name="theme-color"]')) {
+			el.setAttribute('content', color);
+		}
+	});
 
 	// Cross-fade page content between routes; search-param changes (e.g. file browsing) stay instant.
 	onNavigate((navigation) => {
@@ -66,7 +77,7 @@
 						aria-current={active ? 'page' : undefined}
 						class={cn(
 							'relative rounded-md px-2.5 py-1.5 text-muted-foreground transition-colors duration-150 hover:text-foreground',
-							active && 'text-foreground after:absolute after:inset-x-2.5 after:-bottom-[calc(0.75rem+1px)] after:h-0.5 after:rounded-full after:bg-foreground'
+							active && 'text-foreground after:absolute after:inset-x-2.5 after:-bottom-[calc(0.75rem+1px)] after:h-0.5 after:rounded-full after:bg-primary'
 						)}
 					>
 						{link.label}
@@ -80,13 +91,7 @@
 				<Button type="submit" variant="ghost" size="icon" aria-label="Sign out" title="Sign out"><LogOut /></Button>
 			</form>
 		{/if}
-		<Button variant="ghost" size="icon" aria-label={mode.current === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} onclick={toggleMode}>
-			{#if mode.current === 'dark'}
-				<Sun />
-			{:else}
-				<Moon />
-			{/if}
-		</Button>
+		<ThemeSwitcher />
 		</div>
 	</div>
 </header>
