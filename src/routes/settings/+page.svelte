@@ -3,8 +3,10 @@
 	import { FormPending } from '$lib/client/form-pending.svelte';
 	import { enhance } from '$app/forms';
 	import * as Card from '$lib/components/ui/card';
-	import * as Field from '$lib/components/ui/field';
 	import { Input } from '$lib/components/ui/input';
+	import { Switch } from '$lib/components/ui/switch';
+	import { Textarea } from '$lib/components/ui/textarea';
+	import SettingsRow from '$lib/components/settings-row.svelte';
 	import { untrack } from 'svelte';
 
 	let { data, form } = $props();
@@ -67,81 +69,66 @@
 
 <div class="mx-auto max-w-3xl p-4 sm:p-6">
 	<div class="mb-6">
-		<h1 class="text-3xl font-semibold">Settings</h1>
-		<p class="mt-2 text-muted-foreground">Manage integrations used across your shards.</p>
+		<h1 class="text-2xl font-semibold">Settings</h1>
+		<p class="text-sm text-muted-foreground">Integrations and deployment options shared by all shards.</p>
 	</div>
 
-	<Card.Root>
-		<Card.Header>
-			<Card.Title>CurseForge</Card.Title>
-			<Card.Description>The API key is stored on the server and is never sent back to the browser.</Card.Description>
-		</Card.Header>
-		<Card.Content>
-			{#if message}<p class="mb-4 rounded-md border bg-muted/30 p-3 text-sm" role="status" aria-live="polite">{message}</p>{/if}
-			{#if form?.message}<p class="mb-4 rounded-md bg-destructive/10 p-3 text-sm text-destructive" role="alert">{form.message}</p>{/if}
-			<form method="post" action="?/save" use:enhance={pending.enhance('save', submit, { error: false })} class="flex flex-col gap-4">
-				<Field.Field>
-					<Field.FieldLabel for="curseforgeApiKey">API key</Field.FieldLabel>
-					<Input id="curseforgeApiKey" name="curseforgeApiKey" type="password" autocomplete="new-password" placeholder={configured ? 'Enter a new key to replace it' : 'Paste your CurseForge API key'} />
-					<Field.FieldDescription>{configured ? `Configured: ${preview}. Leave blank to clear it.` : 'Required for CurseForge modpack search and installation.'}</Field.FieldDescription>
-				</Field.Field>
-				<SubmitButton class="self-start" pending={pending.is('save')} pendingLabel="Saving…">Save API key</SubmitButton>
-			</form>
-		</Card.Content>
-	</Card.Root>
+	{#if message}<p class="mb-4 rounded-md border bg-muted/30 p-3 text-sm" role="status" aria-live="polite">{message}</p>{/if}
+	{#if form?.message}<p class="mb-4 rounded-md bg-destructive/10 p-3 text-sm text-destructive" role="alert">{form.message}</p>{/if}
+	{#if updateMessage || updateState === 'complete' || updateState === 'failed'}
+		<p class="mb-4 rounded-md border bg-muted/30 p-3 text-sm" role="status" aria-live="polite">{updateMessage || data.updateStatus.message}</p>
+	{/if}
 
-	<Card.Root class="mt-6">
-		<Card.Header>
-			<Card.Title>LAN HTTPS access</Card.Title>
-			<Card.Description>Manage the HTTPS gateway, certificate host, and exact browser origins. Applying changes recreates the deployment.</Card.Description>
-		</Card.Header>
-		<Card.Content>
-			{#if httpsMessage}<p class="mb-4 rounded-md border bg-muted/30 p-3 text-sm" role="status" aria-live="polite">{httpsMessage}</p>{/if}
-			{#if httpsApplyState === 'failed'}<p class="mb-4 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive" role="alert">The last HTTPS settings apply failed. Check the deployment logs and try again.</p>{/if}
-			<form method="post" action="?/saveHttps" use:enhance={pending.enhance('https', submitHttps, { error: false })} class="flex flex-col gap-4">
-				<Field.FieldGroup class="gap-4">
-					<Field.Field>
-						<Field.FieldLabel for="httpsEnabled">Enable LAN HTTPS</Field.FieldLabel>
-						<label class="flex items-start gap-2 text-sm font-normal"><input class="mt-0.5" id="httpsEnabled" name="httpsEnabled" type="checkbox" value="on" checked={httpsSettings.enabled} /><span>Expose the optional HTTPS gateway on port 25555 on every IPv4 host interface.</span></label>
-					</Field.Field>
-					<Field.Field>
-						<Field.FieldLabel for="httpsHost">Certificate host or IPv4 address</Field.FieldLabel>
-						<Input id="httpsHost" name="httpsHost" value={httpsSettings.host} placeholder="192.168.50.7" autocomplete="off" spellcheck="false" />
-						<Field.FieldDescription>The generated certificate includes this host as its Subject Alternative Name. The gateway listens on every IPv4 host interface; list each browser URL explicitly below.</Field.FieldDescription>
-					</Field.Field>
-					<Field.Field>
-						<Field.FieldLabel for="httpsOrigin">Canonical origin</Field.FieldLabel>
-						<Input id="httpsOrigin" name="httpsOrigin" value={httpsSettings.origin} placeholder="https://192.168.50.7:25555" autocomplete="off" spellcheck="false" />
-						<Field.FieldDescription>When HTTPS is enabled, use https:// followed by the certificate host and :25555.</Field.FieldDescription>
-					</Field.Field>
-					<Field.Field>
-						<Field.FieldLabel for="httpsOrigins">Allowed browser origins</Field.FieldLabel>
-						<textarea id="httpsOrigins" name="httpsOrigins" rows="3" spellcheck="false" class="min-h-20 rounded-2xl border-input bg-background px-3 py-2 text-sm shadow-xs dark:bg-input/30" value={httpsSettings.origins}></textarea>
-						<Field.FieldDescription>Comma-separated exact origins. Paths, wildcards, and query strings are rejected.</Field.FieldDescription>
-					</Field.Field>
-				</Field.FieldGroup>
-				<SubmitButton class="self-start" pending={pending.is('https') || httpsApplyState === 'applying'} pendingLabel="Applying…">Save and apply HTTPS settings</SubmitButton>
-			</form>
-		</Card.Content>
-	</Card.Root>
+	<section aria-labelledby="general-heading" class="mb-6">
+		<h2 id="general-heading" class="mb-2 text-sm font-medium text-muted-foreground">General</h2>
+		<Card.Root class="py-1">
+			<Card.Content class="divide-y">
+				<SettingsRow label="CurseForge API key" for="curseforgeApiKey" description={configured ? `Configured: ${preview}. Save it blank to clear it. Stored on the server only.` : 'Needed to search and install CurseForge modpacks. Stored on the server only.'}>
+					<form method="post" action="?/save" use:enhance={pending.enhance('save', submit, { error: false })} class="flex items-center gap-2">
+						<Input id="curseforgeApiKey" name="curseforgeApiKey" type="password" autocomplete="new-password" placeholder={configured ? 'New key to replace it' : 'Paste API key'} class="w-56" />
+						<SubmitButton size="sm" variant="outline" pending={pending.is('save')} pendingLabel="Saving…">Save</SubmitButton>
+					</form>
+				</SettingsRow>
+				<SettingsRow label="Worldweaver updates" description="Pull the latest published image and restart Worldweaver without the host shell.">
+					<form method="post" action="?/update" use:enhance={pending.enhance('update', submitUpdate, { error: false })}>
+						<SubmitButton
+							size="sm"
+							variant="outline"
+							pending={pending.is('update') || updateState === 'updating' || updateState === 'restarting'}
+							pendingLabel={updateState === 'restarting' ? 'Restarting…' : updateState === 'updating' ? 'Downloading…' : 'Starting update…'}
+						>Update Worldweaver</SubmitButton>
+					</form>
+				</SettingsRow>
+			</Card.Content>
+		</Card.Root>
+	</section>
 
-	<Card.Root class="mt-6">
-		<Card.Header>
-			<Card.Title>Worldweaver updates</Card.Title>
-			<Card.Description>Pull the latest published image and restart Worldweaver without using the host shell.</Card.Description>
-		</Card.Header>
-		<Card.Content>
-			{#if updateMessage || updateState === 'complete' || updateState === 'failed'}
-				<p class="mb-4 rounded-md border bg-muted/30 p-3 text-sm" role="status" aria-live="polite">
-					{updateMessage || data.updateStatus.message}
-				</p>
-			{/if}
-			<form method="post" action="?/update" use:enhance={pending.enhance('update', submitUpdate, { error: false })}>
-				<SubmitButton
-					pending={pending.is('update') || updateState === 'updating' || updateState === 'restarting'}
-					pendingLabel={updateState === 'restarting' ? 'Restarting…' : updateState === 'updating' ? 'Downloading…' : 'Starting update…'}
-				>Update Worldweaver</SubmitButton>
-			</form>
-		</Card.Content>
-	</Card.Root>
+	<section aria-labelledby="https-heading">
+		<h2 id="https-heading" class="mb-2 text-sm font-medium text-muted-foreground">LAN HTTPS access</h2>
+		{#if httpsMessage}<p class="mb-3 rounded-md border bg-muted/30 p-3 text-sm" role="status" aria-live="polite">{httpsMessage}</p>{/if}
+		{#if httpsApplyState === 'failed'}<p class="mb-3 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive" role="alert">The last HTTPS settings apply failed. Check the deployment logs and try again.</p>{/if}
+		<Card.Root class="py-1">
+			<Card.Content>
+				<form method="post" action="?/saveHttps" use:enhance={pending.enhance('https', submitHttps, { error: false })} class="divide-y">
+					<SettingsRow label="Enable LAN HTTPS" for="httpsEnabled" description="Expose the optional HTTPS gateway on port 25555 on every IPv4 host interface.">
+						<!-- Posts httpsEnabled=on when checked, nothing when off, like the old checkbox. -->
+						<Switch id="httpsEnabled" name="httpsEnabled" checked={httpsSettings.enabled} />
+					</SettingsRow>
+					<SettingsRow label="Certificate host or IPv4 address" for="httpsHost" description="Added to the certificate as its Subject Alternative Name.">
+						<Input id="httpsHost" name="httpsHost" value={httpsSettings.host} placeholder="192.168.50.7" autocomplete="off" spellcheck="false" class="w-64" />
+					</SettingsRow>
+					<SettingsRow label="Canonical origin" for="httpsOrigin" description="With HTTPS on: https://, the certificate host, then :25555.">
+						<Input id="httpsOrigin" name="httpsOrigin" value={httpsSettings.origin} placeholder="https://192.168.50.7:25555" autocomplete="off" spellcheck="false" class="w-64" />
+					</SettingsRow>
+					<SettingsRow label="Allowed browser origins" for="httpsOrigins" description="Comma-separated exact origins, one per browser URL. Paths, wildcards and query strings are rejected.">
+						<Textarea id="httpsOrigins" name="httpsOrigins" rows={2} spellcheck="false" class="min-h-0 w-64" value={httpsSettings.origins} />
+					</SettingsRow>
+					<div class="flex items-center justify-between gap-3 py-3">
+						<p class="text-sm text-muted-foreground">Applying recreates the deployment; this page may reconnect.</p>
+						<SubmitButton size="sm" pending={pending.is('https') || httpsApplyState === 'applying'} pendingLabel="Applying…">Save and apply</SubmitButton>
+					</div>
+				</form>
+			</Card.Content>
+		</Card.Root>
+	</section>
 </div>
