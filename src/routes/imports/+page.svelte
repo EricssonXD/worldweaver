@@ -2,6 +2,8 @@
 	import SubmitButton from '$lib/components/submit-button.svelte';
 	import * as Card from '$lib/components/ui/card';
 	import { Button } from '$lib/components/ui/button';
+	import { Checkbox } from '$lib/components/ui/checkbox';
+	import * as Select from '$lib/components/ui/select';
 	import { uploadImportArchive } from '$lib/client/import-upload';
 	import { goto } from '$app/navigation';
 
@@ -9,6 +11,7 @@
 	let removedSessionIds = $state<string[]>([]);
 	let sessions = $derived(data.sessions.filter((session) => !removedSessionIds.includes(session.id)));
 	let sourceName = $state('');
+	const sourceItems = $derived(data.sources.map((source) => ({ value: source.name, label: `${source.name} · ${Math.ceil(source.size / 1024 / 1024)} MB` })));
 	let sourceStopped = $state(false);
 	let busy = $state(false);
 	let errorMessage = $state<string | null>(null);
@@ -93,13 +96,16 @@
 		<Card.Root>
 			<Card.Header><Card.Title id="source-heading">On this host</Card.Title><Card.Description>Select a <code>.tar.zst</code>, <code>.tar</code>, or <code>.zip</code> from the service-owned imports folder.</Card.Description></Card.Header>
 			<Card.Content class="grid gap-4">
-				<label class="grid gap-2 text-sm font-medium" for="source">Archive
-					<select id="source" bind:value={sourceName} class="h-9 rounded-4xl border-input bg-background px-3 text-sm font-normal shadow-xs dark:bg-input/30" disabled={busy}>
-						<option value="">Choose an archive</option>
-						{#each data.sources as source}<option value={source.name}>{source.name} · {Math.ceil(source.size / 1024 / 1024)} MB</option>{/each}
-					</select>
-				</label>
-				<label class="flex items-start gap-2 text-sm" for="host-stopped"><input id="host-stopped" type="checkbox" bind:checked={sourceStopped} disabled={busy} /><span>I stopped the source server and ran <code>save-all flush</code>.</span></label>
+				<div class="grid gap-2">
+					<label class="text-sm font-medium" for="source">Archive</label>
+					<Select.Root type="single" bind:value={sourceName} disabled={busy} items={sourceItems}>
+						<Select.Trigger id="source" class="w-full"><Select.Value placeholder="Choose an archive" /></Select.Trigger>
+						<Select.Content>
+							{#each sourceItems as item (item.value)}<Select.Item value={item.value} label={item.label}>{item.label}</Select.Item>{:else}<Select.Empty>No eligible archives found.</Select.Empty>{/each}
+						</Select.Content>
+					</Select.Root>
+				</div>
+				<label class="flex items-start gap-2 text-sm" for="host-stopped"><Checkbox id="host-stopped" class="mt-0.5" bind:checked={sourceStopped} disabled={busy} /><span>I stopped the source server and ran <code>save-all flush</code>.</span></label>
 				<SubmitButton type="button" disabled={busy || !sourceName || !sourceStopped} pending={busy && progress === 0} pendingLabel="Staging…" onclick={importHostArchive}>Inspect archive</SubmitButton>
 				{#if data.sources.length === 0}<p class="text-sm text-muted-foreground">No eligible archives found.</p>{/if}
 			</Card.Content>

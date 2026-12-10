@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { LoaderCircle } from '@lucide/svelte';
 	import * as Card from '$lib/components/ui/card';
+	import * as RadioGroup from '$lib/components/ui/radio-group';
+	import { Checkbox } from '$lib/components/ui/checkbox';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import * as Field from '$lib/components/ui/field';
@@ -283,12 +285,14 @@
 				<fieldset aria-labelledby="root-selection-title" aria-describedby="root-selection-help" class="grid gap-3">
 					<legend class="sr-only">Available archive roots</legend>
 					<p id="root-selection-help" class="text-sm text-muted-foreground">The choices are archive-relative paths. The selected archive root is imported into the shard, including regular runtime files and the custom JAR.</p>
+					<RadioGroup.Root bind:value={() => selectedCandidateId ?? '', (value) => (selectedCandidateId = value || null)} disabled={busy} aria-labelledby="root-selection-title" class="grid gap-3">
 					{#each candidates() as candidate (candidate.id)}
-						<label class="flex cursor-pointer items-start gap-3 rounded-md border p-4 transition-colors hover:bg-muted/40 has-[:checked]:border-primary has-[:checked]:bg-muted/30">
-							<input class="mt-1" type="radio" name="import-root" value={candidate.id} bind:group={selectedCandidateId} aria-label={`Import ${candidateLabel(candidate)}`} disabled={busy} />
+						<label class="flex cursor-pointer items-start gap-3 rounded-md border p-4 transition-colors hover:bg-muted/40 has-data-checked:border-primary has-data-checked:bg-muted/30">
+							<RadioGroup.Item class="mt-1" value={candidate.id} aria-label={`Import ${candidateLabel(candidate)}`} />
 							<span class="grid gap-1"><span class="font-medium">{candidateLabel(candidate)}</span><span class="text-sm text-muted-foreground">{evidenceLabel(candidate)}{candidate.worldRoots?.length ? ` · ${candidate.worldRoots.join(', ')}` : ''}</span></span>
 						</label>
 					{/each}
+					</RadioGroup.Root>
 					{#if candidates().length === 0}<p class="text-sm text-muted-foreground">No selectable archive roots remain. Choose another archive.</p>{/if}
 				</fieldset>
 				<div class="flex flex-wrap gap-2">
@@ -385,7 +389,7 @@
 			<Card.Root class="mt-4">
 				<Card.Header><Card.Title>Final confirmation</Card.Title><Card.Description>This creates a new shard and applies only the exact include set above.</Card.Description></Card.Header>
 				<Card.Content class="grid gap-4">
-					<label class="flex items-start gap-2 text-sm" for="include-confirm"><input id="include-confirm" type="checkbox" bind:checked={confirmInclude} /><span>I reviewed the archive contents and understand the source must remain stopped. The new server will run the selected custom JAR.</span></label>
+					<label class="flex items-start gap-2 text-sm" for="include-confirm"><Checkbox id="include-confirm" class="mt-0.5" bind:checked={confirmInclude} /><span>I reviewed the archive contents and understand the source must remain stopped. The new server will run the selected custom JAR.</span></label>
 					<p class="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm" role="alert">All regular files from this archive, including JARs, mods, scripts, and configs, will be imported. Only safe archive paths and file types are accepted.</p>
 					<Button onclick={attach} disabled={busy || !confirmInclude}>Create, import, and start</Button>
 				</Card.Content>

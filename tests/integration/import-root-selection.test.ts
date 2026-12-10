@@ -88,7 +88,7 @@ describe('production import root selection flow', () => {
 		const chooserHtml = await chooserPage.text();
 		expect(chooserPage.status).toBe(200);
 		expect(chooserHtml).toContain('Choose the archive root');
-		expect(chooserHtml).toContain('type="radio"');
+		expect(chooserHtml).toContain('role="radio"');
 		expect(chooserHtml).not.toContain('Waiting for archive verification');
 
 		const candidate = session.rootDetection.candidates[0];

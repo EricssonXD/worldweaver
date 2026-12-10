@@ -5,6 +5,7 @@
 	import { invalidateAll } from '$app/navigation';
 	import { Button, buttonVariants } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
+	import { Checkbox } from '$lib/components/ui/checkbox';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import * as Field from '$lib/components/ui/field';
 	import * as Select from '$lib/components/ui/select';
@@ -208,7 +209,7 @@
 					{/if}
 					{#if mode !== 'remove'}<p class="text-sm text-muted-foreground">Dependencies are not installed automatically. Back up the world and check the mod’s requirements first.</p>{/if}
 					<label class="flex items-center gap-2 text-sm">
-						<input name="confirm" type="checkbox" bind:checked={confirmed} required disabled={busy} />
+						<Checkbox name="confirm" bind:checked={confirmed} required disabled={busy} />
 						{mode === 'remove' ? 'Confirm removal' : 'I trust this mod and want to add it'}
 					</label>
 				</Field.FieldGroup>

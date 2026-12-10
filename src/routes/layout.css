@@ -146,11 +146,8 @@
   h1, h2, h3 {
     @apply tracking-tight text-balance;
   }
-  :where(a, summary, [tabindex], input[type="checkbox"], input[type="radio"], input[type="file"], select, textarea):focus-visible {
+  :where(a, [tabindex], input[type="file"], textarea):focus-visible {
     @apply outline-2 outline-offset-2 outline-ring;
-  }
-  :where(input[type="checkbox"], input[type="radio"]) {
-    @apply text-primary;
   }
 }
 
