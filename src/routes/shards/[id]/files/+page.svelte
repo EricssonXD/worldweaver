@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { deserialize, enhance } from '$app/forms';
 	import { actionResultError } from '$lib/client/action-result';
 	import { invalidateAll } from '$app/navigation';
@@ -36,7 +37,7 @@
 	let search = $derived(data.search);
 	let preview = $state<{ name: string; content: string; truncated: boolean; binary: boolean } | null>(null);
 	let previewError = $state<string | null>(null);
-	let loading = $state(false);
+	let loadingPath = $state<string | null>(null);
 	let selectedPaths = $state<string[]>([]);
 	let dialogMode = $state<'new-file' | 'new-folder' | 'rename' | 'url' | null>(null);
 	let dialogPath = $state('');
@@ -144,9 +145,10 @@
 	}
 
 	async function openFile(relPath: string): Promise<void> {
+		if (loadingPath) return;
 		preview = null;
 		previewError = null;
-		loading = true;
+		loadingPath = relPath;
 		try {
 			const res = await fetch(`/shards/${shard.id}/files/content?path=${encodeURIComponent(relPath)}`);
 			const body = await res.json();
@@ -155,13 +157,16 @@
 				return;
 			}
 			preview = { name: relPath.split('/').pop() ?? relPath, content: body.content, truncated: body.truncated, binary: body.binary };
-			editorPath = relPath;
-			editorContent = body.content;
-			if (!body.binary) editorDialog.showModal();
+			if (!body.binary) {
+				editorPath = relPath;
+				editorContent = body.content;
+				await tick();
+				editorDialog.showModal();
+			}
 		} catch {
 			previewError = 'Could not read file';
 		} finally {
-			loading = false;
+			loadingPath = null;
 		}
 	}
 
@@ -370,9 +375,7 @@
 				</div>
 			{/if}
 
-			{#if loading}
-				<p class="py-12 text-center text-sm text-muted-foreground" role="status">Loading…</p>
-			{:else if search && search.results.length === 0}
+			{#if search && search.results.length === 0}
 				<p class="py-12 text-center text-sm text-muted-foreground">No files match “{search.query}”.</p>
 			{:else if listing && listing.entries.length === 0}
 				<p class="py-12 text-center text-sm text-muted-foreground">This directory is empty.</p>
@@ -390,7 +393,7 @@
 							{#if isDirectory}
 								<a href={dirHref(path)} class="flex min-w-0 items-center gap-2 truncate font-medium hover:underline"><Folder size={16} class="shrink-0 text-primary" />{path}/</a>
 							{:else}
-								<button onclick={() => openFile(path)} class="flex min-w-0 items-center gap-2 truncate text-left hover:underline"><FileIcon size={16} class="shrink-0 text-muted-foreground" />{path}</button>
+								<button onclick={() => openFile(path)} class="flex min-w-0 items-center gap-2 truncate text-left hover:underline"><FileIcon size={16} class="shrink-0 text-muted-foreground" />{path}{#if loadingPath === path}<RefreshCw size={14} class="shrink-0 animate-spin text-muted-foreground animate-delayed-in" aria-hidden="true" />{/if}</button>
 							{/if}
 							<span class="text-xs text-muted-foreground tabular-nums">{formatBytes(entry.size)}</span>
 							<span class="text-xs text-muted-foreground tabular-nums">{isDirectory ? '—' : new Date(entry.mtimeMs).toLocaleDateString()}</span>
