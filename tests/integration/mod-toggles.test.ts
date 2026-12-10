@@ -205,7 +205,7 @@ describe('mod toggles', () => {
 		const settings = await fetch(`${baseUrl}/shards/${shardId}/settings`, { headers: { Cookie: `session=${session}` } });
 		const html = await settings.text();
 		expect(html).toContain('foo-1.2.3.jar');
-		expect(html).not.toContain('Update Modpack');
+		expect(html).not.toContain('Update modpack');
 
 		const toggle = () => fetch(`${baseUrl}/shards/${shardId}?/toggleMod`, {
 			method: 'POST',
