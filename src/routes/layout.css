@@ -303,10 +303,32 @@
   animation: ww-delayed-in 150ms linear 150ms both;
 }
 
-/* Route transitions (see onNavigate in +layout.svelte): only the page content moves. */
-::view-transition-old(root),
+/* Route transitions (see onNavigate in +layout.svelte): keep the sticky header above moving page content. */
+::view-transition-old(root) {
+  display: none;
+}
 ::view-transition-new(root) {
   animation: none;
+  mix-blend-mode: normal;
+}
+::view-transition-group(header) {
+  z-index: 40;
+  animation: none;
+  backdrop-filter: blur(var(--blur-md, 12px));
+}
+::view-transition-old(header) {
+  display: none;
+}
+::view-transition-new(header) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+::view-transition-group(page) {
+  z-index: 1;
+}
+::view-transition-old(page),
+::view-transition-new(page) {
+  height: auto;
 }
 ::view-transition-old(page) {
   animation: ww-fade-out 120ms ease-in both;
