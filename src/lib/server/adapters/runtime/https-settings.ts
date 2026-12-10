@@ -90,7 +90,8 @@ export function writeHttpsComposeEnv(root: string, settings: HttpsDeploymentSett
 		envLine('WORLDWEAVER_GID', env.WORLDWEAVER_GID ?? '1000'),
 		envLine('DOCKER_GID', env.DOCKER_GID ?? '998'),
 		envLine('WORLDWEAVER_HOST_ROOT', root),
-		envLine('WORLDWEAVER_BIND', '127.0.0.1'),
+		// HTTPS publishes through nginx; HTTP must stay reachable from the LAN after HTTPS is turned off.
+		envLine('WORLDWEAVER_BIND', normalized.enabled ? '127.0.0.1' : '0.0.0.0'),
 		envLine('WORLDWEAVER_ORIGIN', normalized.origin),
 		envLine('WORLDWEAVER_ORIGINS', normalized.origins),
 		envLine('COMPOSE_PROFILES', normalized.enabled ? 'https' : ''),

@@ -99,7 +99,7 @@ case ",${COMPOSE_PROFILES:-}," in
   *)
     worldweaver_origin="${WORLDWEAVER_ORIGIN:-http://localhost:25555}"
     worldweaver_origins="${WORLDWEAVER_ORIGINS:-$worldweaver_origin}"
-    worldweaver_bind="${WORLDWEAVER_BIND:-127.0.0.1}"
+    worldweaver_bind="${WORLDWEAVER_BIND:-0.0.0.0}"
     ;;
 esac
 
@@ -138,5 +138,11 @@ printf '\nWorldweaver is running in %s\n' "$INSTALL_DIR"
 printf 'Data root: %s\n' "$root"
 case ",${COMPOSE_PROFILES:-}," in
   *,https,*) printf 'Open: https://%s:25555\n' "$WORLDWEAVER_HTTPS_HOST" ;;
-  *) printf 'Open: http://localhost:25555\n' ;;
+  *)
+    printf 'Open: http://localhost:25555\n'
+    lan_ip=$(hostname -I 2>/dev/null | awk '{print $1}')
+    if [ "$worldweaver_bind" = 0.0.0.0 ] && [ -n "$lan_ip" ]; then
+      printf 'From other machines on your network: http://%s:25555\n' "$lan_ip"
+    fi
+    ;;
 esac

@@ -41,17 +41,28 @@ To roll back, edit `compose.yaml` and replace `:latest` with an immutable
 release tag such as `:v0.1.0`, then run `./run.sh`.
 
 The SQLite database, shard files, and backups remain in the selected data root.
-The default bind is `127.0.0.1`; exposing the UI beyond localhost is an explicit
-operator decision and should use appropriate HTTPS/authenticated access. For
-multiple browser URLs, keep `WORLDWEAVER_ORIGIN` as the canonical URL and set
-`WORLDWEAVER_ORIGINS` to a comma-separated list of allowed origins, for example:
+By default Worldweaver serves plain HTTP on port 25555 on all interfaces, so it
+opens at whatever address you type (`http://localhost:25555`,
+`http://<lan-ip>:25555`, `http://myhost.lan:25555`) with no extra config.
+Plain HTTP sends passwords and session cookies unencrypted, and Worldweaver
+controls Docker, so a session is root-equivalent on the host: use it only on
+trusted networks. To allow only this machine, set `WORLDWEAVER_BIND=127.0.0.1` in
+`.env` and run `./run.sh`. For anything else, enable HTTPS (below) with a
+trusted certificate (for example your own domain with Let's Encrypt, such as
+DuckDNS with a DNS-01 challenge) placed at `state/tls/server.crt` and
+`state/tls/server.key` under the data root.
+
+Requests whose `Origin` matches the address the browser used are always
+allowed. To also allow other (cross-origin) browser URLs, keep
+`WORLDWEAVER_ORIGIN` as the canonical URL and set `WORLDWEAVER_ORIGINS` to a
+comma-separated list of allowed origins, for example:
 
 ```dotenv
 WORLDWEAVER_ORIGIN=https://worldweaver.example.com
 WORLDWEAVER_ORIGINS=https://worldweaver.example.com,https://worldweaver.internal
 ```
 
-Requests from an origin outside that list receive a clear configuration error.
+Cross-origin requests from an origin outside that list receive a clear configuration error.
 
 ### LAN HTTPS access
 

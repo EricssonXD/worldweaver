@@ -16,6 +16,7 @@ describe.skipIf(!RUN_DOCKER)('release Compose contract (docker)', () => {
 		const root = `/tmp/worldweaver-compose-${process.pid}`;
 		const result = compose(['-f', 'compose.yaml', 'config'], {
 			COMPOSE_PROFILES: '',
+			WORLDWEAVER_BIND: '',
 			WORLDWEAVER_HOST_ROOT: root
 		});
 		const output = result.stdout.toString();
@@ -26,6 +27,8 @@ describe.skipIf(!RUN_DOCKER)('release Compose contract (docker)', () => {
 		expect(output).toContain(`target: ${root}`);
 		expect(output).toContain(`WORLDWEAVER_ROOT: ${root}`);
 		expect(output).toContain('BODY_SIZE_LIMIT: 16M');
+		// Fresh HTTP installs are reachable from the LAN.
+		expect(output).toContain('host_ip: 0.0.0.0');
 		expect(output).not.toContain('worldweaver-https:');
 		expect(readFileSync('compose.yaml', 'utf8')).not.toContain('build:');
 		expect(readFileSync('compose.https.yaml', 'utf8')).toContain('ports: !reset []');

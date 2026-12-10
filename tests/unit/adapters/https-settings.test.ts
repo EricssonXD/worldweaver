@@ -45,6 +45,13 @@ describe('HTTPS deployment runtime', () => {
 		expect(readFileSync(path, 'utf8')).not.toContain('PASSWORD');
 	});
 
+	it('binds HTTP to all interfaces when HTTPS is off, loopback when nginx fronts it', () => {
+		const root = tempRoot();
+		const off = { enabled: false, host: '', bind: '0.0.0.0', origin: 'http://localhost:25555', origins: 'http://localhost:25555' };
+		expect(readFileSync(writeHttpsComposeEnv(root, off, {}), 'utf8')).toContain('WORLDWEAVER_BIND="0.0.0.0"\n');
+		expect(readFileSync(writeHttpsComposeEnv(root, enabled, {}), 'utf8')).toContain('WORLDWEAVER_BIND="127.0.0.1"\n');
+	});
+
 	it('reads the current SvelteKit ORIGIN when no override file exists', () => {
 		const root = tempRoot();
 		expect(readHttpsSettings(root, { ORIGIN: 'http://127.0.0.1:5217' }).origin).toBe('http://127.0.0.1:5217');
