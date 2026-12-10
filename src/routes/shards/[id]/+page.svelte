@@ -537,31 +537,19 @@
 				{/if}
 				<Button href={`/shards/${shard.id}/files`} variant="outline">Files</Button>
 			</div>
+			<!-- Health stats share the header card: three one-value cards took a whole row. -->
+			<dl class="mt-5 grid grid-cols-3 gap-4 border-t pt-4 text-sm" aria-label="Shard health">
+				<div><dt class="text-xs text-muted-foreground">CPU</dt><dd class="font-medium tabular-nums">{stats?.cpuPercent != null ? `${stats.cpuPercent.toFixed(1)}%` : 'Unavailable'}</dd></div>
+				<div><dt class="text-xs text-muted-foreground">Memory</dt><dd class="font-medium tabular-nums">{stats ? `${stats.memoryMb.toFixed(0)} / ${shard.memoryMb} MB` : `${(shard.memoryMb / 1024).toFixed(1)} GB allocated`}</dd></div>
+				<div><dt class="text-xs text-muted-foreground">Auto-restart</dt><dd class="font-medium">{shard.autoRestart ? 'Enabled' : 'Disabled'}</dd></div>
+			</dl>
+			{#if backupOp}
+				<p class="mt-3 rounded-xl border bg-muted/20 p-3 text-sm" role="status">
+					{backupOp.kind === 'BACKUP' ? 'Backup' : 'Restore'} {backupOp.status}: {backupOp.message || 'Working'}
+				</p>
+			{/if}
 		</Card.Content>
 	</Card.Root>
-
-	<section aria-labelledby="health-heading" class="mb-6">
-		<h2 id="health-heading" class="sr-only">Shard health</h2>
-		<div class="grid gap-3 sm:grid-cols-3">
-			<div class="rounded-2xl border bg-muted/20 p-4">
-				<p class="text-xs uppercase tracking-wide text-muted-foreground">CPU</p>
-				<p class="mt-1 text-lg font-semibold tabular-nums">{stats?.cpuPercent != null ? `${stats.cpuPercent.toFixed(1)}%` : 'Unavailable'}</p>
-			</div>
-			<div class="rounded-2xl border bg-muted/20 p-4">
-				<p class="text-xs uppercase tracking-wide text-muted-foreground">Memory</p>
-				<p class="mt-1 text-lg font-semibold tabular-nums">{stats ? `${stats.memoryMb.toFixed(0)} / ${shard.memoryMb} MB` : `${(shard.memoryMb / 1024).toFixed(1)} GB allocated`}</p>
-			</div>
-			<div class="rounded-2xl border bg-muted/20 p-4">
-				<p class="text-xs uppercase tracking-wide text-muted-foreground">Auto-restart</p>
-				<p class="mt-1 text-lg font-semibold">{shard.autoRestart ? 'Enabled' : 'Disabled'}</p>
-			</div>
-		</div>
-		{#if backupOp}
-			<p class="mt-3 rounded-xl border bg-muted/20 p-3 text-sm" role="status">
-				{backupOp.kind === 'BACKUP' ? 'Backup' : 'Restore'} {backupOp.status}: {backupOp.message || 'Working'}
-			</p>
-		{/if}
-	</section>
 
 	<Card.Root>
 		<Card.Header>
