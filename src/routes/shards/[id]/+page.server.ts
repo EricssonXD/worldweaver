@@ -573,43 +573,51 @@ const shardActions = {
 		const inconsistent = await mutationBlocked(entry.manifest);
 		if (inconsistent) return inconsistent;
 
+		// One or more `filename` fields; each listed mod flips state, then the shard restarts once.
 		const data = await request.formData();
-		const filename = String(data.get('filename') ?? '').trim();
-		if (!isModFilename(filename)) {
+		const filenames = [...new Set(data.getAll('filename').map((value) => String(value).trim()))];
+		if (filenames.length === 0 || filenames.length > 1000 || !filenames.every(isModFilename)) {
 			return fail(400, { message: 'Invalid mod filename' });
 		}
 		const dataDir = join(entry.shardRoot, 'data');
-		if ([...listExtraMods(dataDir), ...trackedExtraMods(dataDir)].some((name) => name.toLowerCase() === filename.toLowerCase())) {
+		const extraNames = new Set([...listExtraMods(dataDir), ...trackedExtraMods(dataDir)].map((name) => name.toLowerCase()));
+		if (filenames.some((filename) => extraNames.has(filename.toLowerCase()))) {
 			return fail(409, { message: 'Use the extra mods list to remove this mod' });
 		}
 
 		const manifest = readManifest(entry.shardRoot);
 		if (!manifest) return fail(400, { message: 'Shard manifest not found' });
 
-		const current = Array.isArray(manifest.game.disabledMods)
+		let next = Array.isArray(manifest.game.disabledMods)
 			? (manifest.game.disabledMods as string[]).filter((p) => typeof p === 'string')
 			: [];
-		const pathEntry = `mods/${filename}`;
-		const wasDisabled = current.includes(pathEntry);
-		const next = wasDisabled
-			? current.filter((p) => p !== pathEntry)
-			: [...current, pathEntry];
 
 		// Disable renames the jar (loaders skip non-.jar names) and records the
 		// path so the image's missing-file check ignores it on the next start;
 		// enable moves it back and clears the entry.
 		const modsDir = join(entry.shardRoot, 'data', 'mods');
-		const jarPath = join(modsDir, filename);
-		const renamedPath = join(modsDir, `${filename}.disabled`);
-		try {
-			if (wasDisabled) {
-				if (existsSync(renamedPath)) renameSync(renamedPath, jarPath);
-			} else if (existsSync(jarPath)) {
-				renameSync(jarPath, renamedPath);
+		const toggled: { filename: string; disabled: boolean }[] = [];
+		let moveError: string | null = null;
+		for (const filename of filenames) {
+			const pathEntry = `mods/${filename}`;
+			const wasDisabled = next.includes(pathEntry);
+			const jarPath = join(modsDir, filename);
+			const renamedPath = join(modsDir, `${filename}.disabled`);
+			try {
+				if (wasDisabled) {
+					if (existsSync(renamedPath)) renameSync(renamedPath, jarPath);
+				} else if (existsSync(jarPath)) {
+					renameSync(jarPath, renamedPath);
+				}
+			} catch (err) {
+				// Stop here but still record the mods already moved so the manifest matches the disk.
+				moveError = err instanceof Error ? err.message : 'Could not move mod file';
+				break;
 			}
-		} catch (err) {
-			return fail(500, { message: err instanceof Error ? err.message : 'Could not move mod file' });
+			next = wasDisabled ? next.filter((p) => p !== pathEntry) : [...next, pathEntry];
+			toggled.push({ filename, disabled: !wasDisabled });
 		}
+		if (toggled.length === 0) return fail(500, { message: moveError ?? 'Could not move mod file' });
 
 		const updated: ShardManifestV1 = { ...manifest, game: { ...manifest.game, disabledMods: next } };
 		writeManifest(entry.shardRoot, updated);
@@ -623,11 +631,10 @@ const shardActions = {
 		writeComposeEnvironment(entry.shardRoot, spec, updated.runtime.autoRestart === true);
 
 		const db = getDatabaseSync(root);
-		writeAuditEvent(db, 'shard.mod.toggled', entry.manifest.slug, {
-			shardId: entry.manifest.id,
-			filename,
-			disabled: !wasDisabled
-		});
+		for (const { filename, disabled } of toggled) {
+			writeAuditEvent(db, 'shard.mod.toggled', entry.manifest.slug, { shardId: entry.manifest.id, filename, disabled });
+		}
+		if (moveError) return fail(500, { message: `${moveError} (${toggled.length} of ${filenames.length} mods changed)` });
 
 		// Env changes only reach the container on recreate — restart to apply now.
 		const runtime = new DockerCliRuntime();
@@ -645,7 +652,7 @@ const shardActions = {
 			return fail(500, { message: err instanceof Error ? err.message : 'Failed to restart server' });
 		}
 
-		return { success: true, filename, disabled: !wasDisabled, restarted };
+		return { success: true, filename: toggled[0].filename, disabled: toggled[0].disabled, changed: toggled.length, restarted };
 	},
 
 	command: async ({ params, request }) => {

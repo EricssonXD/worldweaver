@@ -222,6 +222,34 @@ describe('mod toggles', () => {
 		expect(readEnv()).not.toContain('CF_IGNORE_MISSING_FILES');
 	});
 
+	it('toggles several mods in one request (staged apply)', async () => {
+		const post = (body: URLSearchParams) => fetch(`${baseUrl}/shards/${shardId}?/toggleMod`, {
+			method: 'POST',
+			headers: { Cookie: `session=${session}`, Origin: baseUrl, 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+			body
+		});
+		const both = new URLSearchParams([['filename', 'foo-1.2.3.jar'], ['filename', 'bar-4.5.6.jar']]);
+
+		const disable = await post(both);
+		expect(disable.status).toBe(200);
+		expect(await disable.json()).toMatchObject({ type: 'success' });
+		const modsDir = join(shardRoot(), 'data', 'mods');
+		expect(existsSync(join(modsDir, 'foo-1.2.3.jar.disabled'))).toBe(true);
+		expect(existsSync(join(modsDir, 'bar-4.5.6.jar.disabled'))).toBe(true);
+		expect(readManifest().game.disabledMods).toEqual(['mods/foo-1.2.3.jar', 'mods/bar-4.5.6.jar']);
+		expect(readEnv()).toContain('mods/foo-1.2.3.jar,mods/bar-4.5.6.jar');
+
+		// One bad name rejects the whole batch before anything moves.
+		const bad = await post(new URLSearchParams([['filename', 'foo-1.2.3.jar'], ['filename', '../x.jar']]));
+		expect(await bad.json()).toMatchObject({ type: 'failure', status: 400 });
+		expect(readManifest().game.disabledMods).toEqual(['mods/foo-1.2.3.jar', 'mods/bar-4.5.6.jar']);
+
+		expect((await post(both)).status).toBe(200);
+		expect(existsSync(join(modsDir, 'foo-1.2.3.jar'))).toBe(true);
+		expect(existsSync(join(modsDir, 'bar-4.5.6.jar'))).toBe(true);
+		expect(readManifest().game.disabledMods).toEqual([]);
+	});
+
 	it('rejects invalid filenames', async () => {
 		for (const bad of ['../escape.jar', 'noextension', 'a/b.jar']) {
 			const res = await fetch(`${baseUrl}/shards/${shardId}?/toggleMod`, {
