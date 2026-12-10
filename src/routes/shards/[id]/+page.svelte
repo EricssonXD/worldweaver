@@ -321,7 +321,7 @@
 				fontSize: 14,
 				fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
 				// Keep in sync with --terminal-bg below so the padding and scrollbar track blend with the canvas.
-				theme: { background: '#161616' },
+				theme: { background: '#0c0c0c' },
 				allowProposedApi: true,
 				allowTransparency: false
 			});
@@ -616,7 +616,7 @@
 
 <style>
 	.console-wrapper {
-		--terminal-bg: #161616;
+		--terminal-bg: #0c0c0c;
 		position: relative;
 		/* Card radius (2rem) minus its 1.5rem padding keeps the corners concentric. */
 		border-radius: 0.5rem;
