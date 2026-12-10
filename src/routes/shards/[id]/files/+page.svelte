@@ -3,7 +3,9 @@
 	import { actionResultError } from '$lib/client/action-result';
 	import { invalidateAll } from '$app/navigation';
 	import * as Card from '$lib/components/ui/card';
-	import { Button } from '$lib/components/ui/button';
+	import { Button, buttonVariants } from '$lib/components/ui/button';
+	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
+	import { Checkbox } from '$lib/components/ui/checkbox';
 	import { Input } from '$lib/components/ui/input';
 	import ShardNavigation from '$lib/components/shard-navigation.svelte';
 	import SubmitButton from '$lib/components/submit-button.svelte';
@@ -300,20 +302,21 @@
 					<Card.Description>{shard.displayName} · /data</Card.Description>
 				</div>
 				<div class="flex flex-wrap items-center gap-2">
-					<details class="relative">
-						<summary class="flex h-9 cursor-pointer list-none items-center gap-1.5 rounded-4xl border px-3 text-sm font-medium transition-colors duration-150 hover:bg-muted"><Plus size={15} /> New</summary>
-						<div class="absolute right-0 z-20 mt-2 w-44 animate-enter rounded-xl border bg-popover p-1 shadow-lg">
-							<button class="block w-full rounded-lg px-3 py-2 text-left text-sm transition-colors duration-150 hover:bg-muted" onclick={() => openAction('new-file')}><FileIcon size={14} class="mr-2 inline" />File</button>
-							<button class="block w-full rounded-lg px-3 py-2 text-left text-sm transition-colors duration-150 hover:bg-muted" onclick={() => openAction('new-folder')}><FolderPlus size={14} class="mr-2 inline" />Folder</button>
-						</div>
-					</details>
-					<details class="relative">
-						<summary class="flex h-9 cursor-pointer list-none items-center gap-1.5 rounded-4xl border px-3 text-sm font-medium transition-colors duration-150 hover:bg-muted"><Upload size={15} /> Upload</summary>
-						<div class="absolute right-0 z-20 mt-2 w-44 animate-enter rounded-xl border bg-popover p-1 shadow-lg">
-							<button class="block w-full rounded-lg px-3 py-2 text-left text-sm transition-colors duration-150 hover:bg-muted" onclick={() => uploadInput.click()}>Files</button>
-							<button class="block w-full rounded-lg px-3 py-2 text-left text-sm transition-colors duration-150 hover:bg-muted" onclick={() => folderInput.click()}>Folder</button>
-						</div>
-					</details>
+					<DropdownMenu.Root>
+						<DropdownMenu.Trigger class={buttonVariants({ variant: 'outline' })}><Plus data-icon="inline-start" /> New</DropdownMenu.Trigger>
+						<DropdownMenu.Content align="end" class="w-44">
+							<DropdownMenu.Item onSelect={() => openAction('new-file')}><FileIcon />File</DropdownMenu.Item>
+							<DropdownMenu.Item onSelect={() => openAction('new-folder')}><FolderPlus />Folder</DropdownMenu.Item>
+						</DropdownMenu.Content>
+					</DropdownMenu.Root>
+					<DropdownMenu.Root>
+						<DropdownMenu.Trigger class={buttonVariants({ variant: 'outline' })} disabled={uploading}><Upload data-icon="inline-start" /> Upload</DropdownMenu.Trigger>
+						<DropdownMenu.Content align="end" class="w-44">
+							<!-- onSelect runs inside the click, so the hidden inputs still get user activation. -->
+							<DropdownMenu.Item onSelect={() => uploadInput.click()}><FileIcon />Files</DropdownMenu.Item>
+							<DropdownMenu.Item onSelect={() => folderInput.click()}><Folder />Folder</DropdownMenu.Item>
+						</DropdownMenu.Content>
+					</DropdownMenu.Root>
 					<Button variant="outline" onclick={() => openAction('url')}><ArrowDownToLine data-icon="inline-start" /> URL</Button>
 					<Button variant="outline" size="icon" onclick={() => invalidateAll()} aria-label="Refresh files" title="Refresh"><RefreshCw /></Button>
 				</div>
@@ -376,14 +379,14 @@
 			{:else}
 				<div class="overflow-x-auto rounded-md border">
 					<div class="grid min-w-[620px] grid-cols-[2rem_1fr_7rem_7rem_7rem] items-center gap-2 border-b bg-muted/30 px-3 py-2 text-xs font-medium text-muted-foreground">
-						<input type="checkbox" checked={allVisibleSelected} onchange={toggleAllVisible} aria-label="Select all visible files" />
+						<Checkbox checked={allVisibleSelected} indeterminate={!allVisibleSelected && visiblePaths.some(isSelected)} onCheckedChange={toggleAllVisible} aria-label="Select all visible files" />
 						<span>Name</span><span>Size</span><span>Modified</span><span class="text-right">Actions</span>
 					</div>
 					{#each search ? search.results : listing?.entries ?? [] as entry}
 						{@const path = entryPath(entry)}
 						{@const isDirectory = entry.isDirectory}
 						<div class="grid min-w-[620px] grid-cols-[2rem_1fr_7rem_7rem_7rem] items-center gap-2 border-b px-3 py-2 transition-colors duration-150 last:border-0 hover:bg-muted/30">
-							<input type="checkbox" checked={isSelected(path)} onchange={() => toggleSelection(path)} aria-label={`Select ${path}`} />
+							<Checkbox checked={isSelected(path)} onCheckedChange={() => toggleSelection(path)} aria-label={`Select ${path}`} />
 							{#if isDirectory}
 								<a href={dirHref(path)} class="flex min-w-0 items-center gap-2 truncate font-medium hover:underline"><Folder size={16} class="shrink-0 text-primary" />{path}/</a>
 							{:else}
@@ -395,13 +398,13 @@
 								{#if !isDirectory}<a href={`/shards/${shard.id}/files/download?path=${encodeURIComponent(path)}`} download aria-label={`Download ${path}`} class="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><Download size={15} /></a>{/if}
 								<button onclick={() => openAction('rename', path)} aria-label={`Rename ${path}`} class="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><Pencil size={15} /></button>
 								<button onclick={() => setClipboard('move', [path])} aria-label={`Move ${path}`} class="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><ArrowRight size={15} /></button>
-								<details class="relative">
-									<summary aria-label={`More actions for ${path}`} class="flex cursor-pointer list-none rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><MoreHorizontal size={15} /></summary>
-									<div class="absolute right-0 z-10 mt-1 w-36 animate-enter rounded-xl border bg-popover p-1 shadow-lg">
-										<button class="block w-full rounded-lg px-2 py-1.5 text-left text-xs transition-colors duration-150 hover:bg-muted" onclick={() => setClipboard('copy', [path])}><Copy size={13} class="mr-2 inline" />Copy</button>
-										<button class="block w-full rounded-lg px-2 py-1.5 text-left text-xs transition-colors duration-150 hover:bg-muted" onclick={() => { selectedPaths = [path]; deleteSelected(); }}><Trash2 size={13} class="mr-2 inline" />Delete</button>
-									</div>
-								</details>
+								<DropdownMenu.Root>
+									<DropdownMenu.Trigger aria-label={`More actions for ${path}`} class="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><MoreHorizontal size={15} /></DropdownMenu.Trigger>
+									<DropdownMenu.Content align="end" class="w-36">
+										<DropdownMenu.Item onSelect={() => setClipboard('copy', [path])}><Copy />Copy</DropdownMenu.Item>
+										<DropdownMenu.Item variant="destructive" onSelect={() => { selectedPaths = [path]; deleteSelected(); }}><Trash2 />Delete</DropdownMenu.Item>
+									</DropdownMenu.Content>
+								</DropdownMenu.Root>
 							</div>
 						</div>
 					{/each}
