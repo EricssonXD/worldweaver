@@ -1,7 +1,7 @@
 // @ts-nocheck — integration test, not part of SvelteKit build
 import { afterAll, beforeAll, expect, it } from 'bun:test';
 import { existsSync, rmSync } from 'node:fs';
-import { buildAndSeed, login, seedShard, startServer, writeFakeDocker } from '../helpers/prod-server';
+import { buildAndSeed, login, postAction, seedShard, startServer, writeFakeDocker } from '../helpers/prod-server';
 
 const ROOT = `/tmp/worldweaver-test-streaming-${process.pid}`;
 const BIN = `${ROOT}-bin`;
@@ -44,6 +44,24 @@ it.each(['/shards', `/shards/${ID}`])('streams client navigation data before Doc
 	expect(existsSync(DOCKER_FINISHED)).toBe(true);
 	expect(rest).toContain('"type":"chunk"');
 }, 20000);
+
+it('shows running status without waiting for Docker stats and retains mutation checks', async () => {
+	writeFakeDocker(BIN, `case "$1" in
+  inspect) echo '[{"Name":"/ww-${ID}","State":{"Status":"running"}}]' ;;
+  ps) echo '{"Names":"ww-${ID}","State":"running","Labels":"worldweaver.managed=true,worldweaver.shard-id=${ID},worldweaver.shard-type=minecraft.modrinth,worldweaver.shard-slug=streaming-test"}' ;;
+  stats) sleep 2; echo '{"CPUPerc":"20%","MemUsage":"512MiB / 2GiB","MemPerc":"25%"}' ;;
+esac\n`);
+	const headers = { Cookie: `session=${session}` };
+	for (const path of ['/shards', `/shards/${ID}`]) {
+		const response = await fetch(`${server.baseUrl}${path}`, { headers, signal: AbortSignal.timeout(1500) });
+		expect(response.status).toBe(200);
+		expect(await response.text()).toContain('running');
+	}
+	const response = await fetch(`${server.baseUrl}/shards/${ID}/stats`, { headers });
+	expect(await response.json()).toMatchObject({ stats: { cpuPercent: 10, memoryMb: 512 } });
+	const action = await postAction(server.baseUrl, session, `/shards/${ID}?/setAutoRestart`, { autoRestart: 'on' });
+	expect(action.status).toBe(200);
+}, 15000);
 
 it('renders dashboard and shard controls on the server', async () => {
 	const response = await fetch(`${server.baseUrl}/shards`, { headers: { Cookie: `session=${session}` } });

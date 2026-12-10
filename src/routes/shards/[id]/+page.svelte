@@ -11,7 +11,9 @@
 		<p>Loading server status…</p>
 	</div>
 {:then runtimeData}
-	<ShardDetail data={{ ...data, ...runtimeData }} />
+	{#key data.shard.id}
+		<ShardDetail data={{ ...data, ...runtimeData }} />
+	{/key}
 {:catch}
 	<p role="alert">Unable to load server status. Please refresh the page.</p>
 {/await}

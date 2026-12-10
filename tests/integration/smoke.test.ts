@@ -534,9 +534,9 @@ describe('smoke tests', () => {
 			runningHtml = await page.text();
 		}
 		expect(runningHtml).toContain('data-state="running"');
-		expect(runningHtml).toContain('50.0%');
+		expect(runningHtml).toContain('Unavailable');
 		const runningList = await fetch(`${baseUrl}/shards`, { headers: { Cookie: `session=${session}` } });
-		expect(await runningList.text()).toContain('50.0%');
+		expect(await runningList.text()).toContain('data-state="running"');
 		const runningPort = await changePort('25574');
 		expect(runningPort.status).toBe(200);
 		expect((await runningPort.json()).data).toContain('restarted');

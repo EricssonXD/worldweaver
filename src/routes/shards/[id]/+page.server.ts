@@ -10,7 +10,7 @@ import type { Actions, RequestEvent } from './$types';
 import { DockerCliRuntime, makePullArgs } from '$lib/server/adapters/runtime/docker-cli';
 import { runProcess, spawnProcess } from '$lib/server/adapters/runtime/process-runner';
 import { getAppServices } from '$lib/server/composition';
-import { allocatedStats, type DerivedRuntimeState } from '$lib/server/core/runtime-state';
+import { type DerivedRuntimeState } from '$lib/server/core/runtime-state';
 import type { ShardManifestV1 } from '$lib/server/core/shard';
 import { getTerminalTransport, isPtyTerminalEnabled } from '$lib/server/terminal/config';
 import { dispatchTerminalCommand } from '$lib/server/terminal/command';
@@ -38,7 +38,7 @@ import { join, dirname } from 'node:path';
 import { readCurseforgeApiKey } from '$lib/server/adapters/filesystem/curseforge-secret';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs';
 
-export async function load({ params, isDataRequest }) {
+export async function load({ params, isDataRequest, locals }) {
 	const root = resolveRoot();
 	const scan = scanManifests(root);
 	const entry = scan.valid.find(e => e.manifest.id === params.id);
@@ -63,7 +63,6 @@ export async function load({ params, isDataRequest }) {
 	const runtimeData = (async () => {
 	const runtime = new DockerCliRuntime();
 	let runtimeState: DerivedRuntimeState = startupInProgress ? 'starting' : 'stopped';
-	let stats: ReturnType<typeof allocatedStats> = null;
 
 	if (runtimeState !== 'starting') {
 		try {
@@ -82,21 +81,13 @@ export async function load({ params, isDataRequest }) {
 		}
 	}
 
-	if (runtimeState === 'running') {
-		try {
-			stats = allocatedStats(await runtime.currentStats(entry.manifest.runtime.containerName), entry.manifest.runtime.resources.cpuLimit);
-		} catch {
-			// Stats unavailable
-		}
-	}
-
 	// Correlate this shard's container labels with its manifest (WW-044).
 	// An inconsistent shard is blocked from mutation; the UI shows recovery guidance.
 	const report = await reconcileShards(root, db, runtime);
 	const inconsistency =
 		report.shards.inconsistent.find((i) => i.shardId === entry.manifest.id) ?? null;
 	if (inconsistency) runtimeState = 'inconsistent';
-	return { runtimeState, stats, inconsistency };
+	return { runtimeState, inconsistency };
 	})();
 
 	const backupOp =
@@ -107,6 +98,7 @@ export async function load({ params, isDataRequest }) {
 			: null;
 
 	return {
+		ownerId: locals.ownerId,
 		terminalTransport: getTerminalTransport(),
 		shard: {
 			id: entry.manifest.id,

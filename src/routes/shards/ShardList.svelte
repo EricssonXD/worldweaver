@@ -7,11 +7,41 @@
 	import SubmitButton from '$lib/components/submit-button.svelte';
 	import { FormPending } from '$lib/client/form-pending.svelte';
 	import { confirmDialog } from '$lib/client/confirm.svelte';
+	import { getCachedStats, cacheStats, clearCachedStats } from '$lib/client/stats-cache';
 
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import type { PageData } from './$types';
-	let { data, pendingRuntime = false }: { data: Omit<Awaited<PageData['dashboard']>, 'reconcile'> & { reconcile: Awaited<PageData['dashboard']>['reconcile'] | null }; pendingRuntime?: boolean } = $props();
+	let { data, ownerId, pendingRuntime = false }: { data: Omit<Awaited<PageData['dashboard']>, 'reconcile'> & { reconcile: Awaited<PageData['dashboard']>['reconcile'] | null }; ownerId: number | undefined; pendingRuntime?: boolean } = $props();
 	let { shards = [], reconcile } = $derived(data);
+	let statsByShard = $state<Record<string, NonNullable<(typeof shards)[number]['stats']>>>({});
+	let loadingStats = $state<Record<string, boolean>>({});
+
+	$effect(() => {
+		const running = shards.filter((shard) => shard.runtimeState === 'running');
+		const controller = new AbortController();
+		statsByShard = {};
+		loadingStats = {};
+		if (pendingRuntime) return () => controller.abort();
+		for (const shard of shards) {
+			if (shard.runtimeState !== 'running') clearCachedStats(ownerId, shard.id);
+		}
+		for (const shard of running) {
+			const cached = getCachedStats(ownerId, shard.id);
+			if (cached) statsByShard[shard.id] = cached;
+			loadingStats[shard.id] = true;
+			void fetch(`/shards/${encodeURIComponent(shard.id)}/stats`, { cache: 'no-store', signal: controller.signal })
+				.then((response) => response.ok ? response.json() : null)
+				.then((body) => {
+					if (body?.stats && !controller.signal.aborted) {
+						statsByShard[shard.id] = body.stats;
+						cacheStats(ownerId, shard.id, body.stats);
+					}
+				})
+				.catch(() => {})
+				.finally(() => { if (!controller.signal.aborted) loadingStats[shard.id] = false; });
+		}
+		return () => controller.abort();
+	});
 
 	let findingCount = $derived(
 		(reconcile?.shards?.orphaned?.length ?? 0) +
@@ -193,13 +223,13 @@
 								<div class="grid grid-cols-2 gap-2 rounded-2xl border bg-muted/25 p-3">
 									<div>
 										<div class="flex items-center gap-1.5 text-xs text-muted-foreground"><Cpu class="size-3.5" /> CPU</div>
-										<p class="mt-2 text-lg font-semibold tracking-tight tabular-nums">{shard.stats?.cpuPercent != null ? `${shard.stats.cpuPercent.toFixed(1)}%` : '—'}</p>
-										<p class="mt-0.5 text-[11px] text-muted-foreground">{shard.stats?.cpuPercent != null ? 'Current usage' : shard.runtimeState === 'running' ? 'Unavailable' : 'Server offline'}</p>
+										<p class:animate-pulse={loadingStats[shard.id] && !!statsByShard[shard.id]} class="mt-2 text-lg font-semibold tracking-tight tabular-nums motion-reduce:animate-none">{statsByShard[shard.id]?.cpuPercent != null ? `${statsByShard[shard.id].cpuPercent!.toFixed(1)}%` : '—'}</p>
+										<p class="mt-0.5 text-[11px] text-muted-foreground">{loadingStats[shard.id] && statsByShard[shard.id] ? 'Updating usage…' : statsByShard[shard.id]?.cpuPercent != null ? 'Last available usage' : shard.runtimeState === 'running' ? 'Unavailable' : 'Server offline'}</p>
 									</div>
 									<div>
 										<div class="flex items-center gap-1.5 text-xs text-muted-foreground"><HardDrive class="size-3.5" /> Memory</div>
-										<p class="mt-2 text-lg font-semibold tracking-tight tabular-nums">{shard.stats ? formatMemory(shard.stats.memoryMb) : formatMemory(shard.memoryMb)}</p>
-										<p class="mt-0.5 text-[11px] text-muted-foreground">{shard.stats ? `of ${formatMemory(shard.memoryMb)}` : 'Allocated limit'}</p>
+										<p class:animate-pulse={loadingStats[shard.id] && !!statsByShard[shard.id]} class="mt-2 text-lg font-semibold tracking-tight tabular-nums motion-reduce:animate-none">{statsByShard[shard.id] ? formatMemory(statsByShard[shard.id].memoryMb) : formatMemory(shard.memoryMb)}</p>
+										<p class="mt-0.5 text-[11px] text-muted-foreground">{statsByShard[shard.id] ? `of ${formatMemory(shard.memoryMb)}` : 'Allocated limit'}</p>
 									</div>
 								</div>
 								{/if}

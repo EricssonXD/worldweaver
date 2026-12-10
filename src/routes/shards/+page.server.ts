@@ -49,7 +49,7 @@ export const actions = {
 	}
 };
 
-export async function load({ isDataRequest }) {
+export async function load({ isDataRequest, locals }) {
 	const root = resolveRoot();
 	const db = getDatabaseSync(root);
 	const scan = scanManifests(root);
@@ -76,16 +76,6 @@ export async function load({ isDataRequest }) {
 			.map((container) => [container.labels[MANAGED_LABELS.shardId], container] as const)
 			.filter(([shardId]) => shardId)
 	);
-	const statsByShardId = new Map<string, ReturnType<typeof allocatedStats>>();
-
-	await Promise.all(
-		manifests.map(async (shard) => {
-			const container = containersByShardId.get(shard.id);
-			if (inconsistentIds.has(shard.id) || container?.state !== 'running') return;
-			statsByShardId.set(shard.id, allocatedStats(await runtime.currentStats(container.containerName).catch(() => null), shard.cpuLimit));
-		})
-	);
-
 	const shards: ShardListItem[] = manifests.map((shard) => ({
 		...shard,
 		runtimeState: inconsistentIds.has(shard.id)
@@ -93,10 +83,10 @@ export async function load({ isDataRequest }) {
 			: containersByShardId.get(shard.id)?.state === 'running'
 				? 'running'
 				: 'stopped',
-		stats: statsByShardId.get(shard.id) ?? null
+		stats: null
 	}));
 
 	return { shards, reconcile };
 	})();
-	return { manifests, dashboard: isDataRequest ? dashboard : await dashboard };
+	return { manifests, ownerId: locals.ownerId, dashboard: isDataRequest ? dashboard : await dashboard };
 }

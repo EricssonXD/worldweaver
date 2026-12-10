@@ -9,6 +9,7 @@
 	import { Input } from '$lib/components/ui/input';
 	import ShardNavigation from '$lib/components/shard-navigation.svelte';
 	import { createStatsPoller } from '$lib/client/stats-poller';
+	import { getCachedStats, cacheStats, clearCachedStats, type UsageStats } from '$lib/client/stats-cache';
 	import { onMount } from 'svelte';
 	import { ChevronDown } from '@lucide/svelte';
 	import '@xterm/xterm/css/xterm.css';
@@ -22,8 +23,9 @@
 	let inconsistency = $derived(data.inconsistency);
 	let backupOp = $derived(data.backupOp);
 	let terminalTransport = $derived(data.terminalTransport);
-	type CurrentStats = { cpuPercent: number | null; memoryMb: number; memoryPercent: number };
-	let stats = $state<CurrentStats | null>((() => data.stats)());
+	type CurrentStats = UsageStats;
+	let stats = $state<CurrentStats | null>(null);
+	let statsLoading = $state(false);
 	// $state(data.x) trips state_referenced_locally; these are intentional one-time
 	// snapshots (mutated later by events/status stream), so wrap the reads in an IIFE.
 	let runtimeState = $state((() => data?.runtimeState ?? 'stopped')());
@@ -256,22 +258,33 @@
 	async function refreshStats() {
 		if (statsRequestInFlight) return;
 		statsRequestInFlight = true;
+		statsLoading = true;
+		const shardId = shard.id;
 		try {
 			const response = await fetch(`/shards/${shard.id}/stats`, { cache: 'no-store' });
 			if (response.ok) {
 				const body = (await response.json()) as { stats: CurrentStats | null };
-				stats = body.stats ?? null;
+				if (body.stats && runtimeState === 'running' && shard.id === shardId) {
+					stats = body.stats;
+					cacheStats(data.ownerId, shardId, body.stats);
+				}
 			}
 		} catch {
-			stats = null;
+			// Keep the last available sample when a refresh fails.
 		} finally {
+			statsLoading = false;
 			statsRequestInFlight = false;
 		}
 	}
 
 	/** /stats runs `docker stats`: poll only while this tab is visible and the shard is running. */
 	function syncStatsPolling() {
-		if (runtimeState !== 'running') stats = null;
+		if (runtimeState !== 'running') {
+			stats = null;
+			clearCachedStats(data.ownerId, shard.id);
+		} else if (!stats) {
+			stats = getCachedStats(data.ownerId, shard.id) ?? null;
+		}
 		statsPoller.setActive(document.visibilityState === 'visible' && runtimeState === 'running');
 	}
 
@@ -537,8 +550,8 @@
 			</div>
 			<!-- Health stats share the header card: three one-value cards took a whole row. -->
 			<dl class="mt-5 grid grid-cols-3 gap-4 border-t pt-4 text-sm" aria-label="Shard health">
-				<div><dt class="text-xs text-muted-foreground">CPU</dt><dd class="font-medium tabular-nums">{stats?.cpuPercent != null ? `${stats.cpuPercent.toFixed(1)}%` : 'Unavailable'}</dd></div>
-				<div><dt class="text-xs text-muted-foreground">Memory</dt><dd class="font-medium tabular-nums">{stats ? `${stats.memoryMb.toFixed(0)} / ${shard.memoryMb} MB` : `${(shard.memoryMb / 1024).toFixed(1)} GB allocated`}</dd></div>
+				<div><dt class="text-xs text-muted-foreground">CPU{#if statsLoading && stats} <span>· Updating…</span>{/if}</dt><dd class:animate-pulse={statsLoading && !!stats} class="font-medium tabular-nums motion-reduce:animate-none">{stats?.cpuPercent != null ? `${stats.cpuPercent.toFixed(1)}%` : 'Unavailable'}</dd></div>
+				<div><dt class="text-xs text-muted-foreground">Memory</dt><dd class:animate-pulse={statsLoading && !!stats} class="font-medium tabular-nums motion-reduce:animate-none">{stats ? `${stats.memoryMb.toFixed(0)} / ${shard.memoryMb} MB` : `${(shard.memoryMb / 1024).toFixed(1)} GB allocated`}</dd></div>
 				<div><dt class="text-xs text-muted-foreground">Auto-restart</dt><dd class="font-medium">{shard.autoRestart ? 'Enabled' : 'Disabled'}</dd></div>
 			</dl>
 			{#if backupOp}
