@@ -72,10 +72,10 @@
 <svelte:head><title>Import a world · Worldweaver</title></svelte:head>
 
 <div class="mx-auto max-w-3xl p-4 sm:p-6">
-	<header class="mb-8">
+	<header class="mb-6">
 		<p class="text-sm font-medium text-muted-foreground">Import</p>
-		<h1 class="mt-2 text-3xl font-bold tracking-tight">Import an existing world</h1>
-		<p class="mt-2 max-w-2xl text-muted-foreground">Start from a stopped and flushed Minecraft server. Worldweaver imports the archive into a custom-JAR shard without pinning a Minecraft version.</p>
+		<h1 class="mt-1 text-2xl font-semibold">Import an existing world</h1>
+		<p class="mt-1 max-w-2xl text-sm text-muted-foreground">Start from a stopped and flushed Minecraft server. Worldweaver imports the archive into a custom-JAR shard without pinning a Minecraft version.</p>
 	</header>
 
 	{#if errorMessage}<p class="mb-4 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive" role="alert">{errorMessage}</p>{/if}

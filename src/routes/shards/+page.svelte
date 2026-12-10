@@ -58,38 +58,23 @@
 		</div>
 	</header>
 
-	<section aria-label="Server summary" class="mb-7 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-		<div class="animate-enter rounded-2xl border bg-card p-4 shadow-xs" style="--i: 0">
-			<div class="flex items-center justify-between text-muted-foreground">
-				<span class="text-sm">Total servers</span>
-				<Server class="size-4" />
-			</div>
-			<p class="mt-3 text-2xl font-semibold tracking-tight tabular-nums">{shards.length}</p>
-			<p class="mt-1 text-xs text-muted-foreground">Managed instances</p>
+	<!-- One strip instead of four single-number cards; gap-px over bg-border draws the dividers at any column count. -->
+	<section aria-label="Server summary" class="mb-7 grid animate-enter grid-cols-2 gap-px overflow-hidden rounded-2xl border bg-border shadow-xs lg:grid-cols-4">
+		<div class="bg-card px-4 py-3">
+			<p class="flex items-center gap-1.5 text-xs text-muted-foreground"><Server class="size-3.5" aria-hidden="true" />Total servers</p>
+			<p class="mt-1 flex items-baseline gap-2"><span class="text-xl font-semibold tracking-tight tabular-nums">{shards.length}</span><span class="truncate text-xs text-muted-foreground">Managed instances</span></p>
 		</div>
-		<div class="animate-enter rounded-2xl border bg-card p-4 shadow-xs" style="--i: 1">
-			<div class="flex items-center justify-between text-muted-foreground">
-				<span class="text-sm">Online now</span>
-				<Activity class="size-4" />
-			</div>
-			<p class="mt-3 text-2xl font-semibold tracking-tight tabular-nums">{onlineCount}</p>
-			<p class="mt-1 text-xs text-muted-foreground">{shards.length ? `${Math.round((onlineCount / shards.length) * 100)}% of servers` : 'Nothing running'}</p>
+		<div class="bg-card px-4 py-3">
+			<p class="flex items-center gap-1.5 text-xs text-muted-foreground"><Activity class="size-3.5" aria-hidden="true" />Online now</p>
+			<p class="mt-1 flex items-baseline gap-2"><span class="text-xl font-semibold tracking-tight tabular-nums">{onlineCount}</span><span class="truncate text-xs text-muted-foreground">{shards.length ? `${Math.round((onlineCount / shards.length) * 100)}% of servers` : 'Nothing running'}</span></p>
 		</div>
-		<div class="animate-enter rounded-2xl border bg-card p-4 shadow-xs" style="--i: 2">
-			<div class="flex items-center justify-between text-muted-foreground">
-				<span class="text-sm">Allocated RAM</span>
-				<HardDrive class="size-4" />
-			</div>
-			<p class="mt-3 text-2xl font-semibold tracking-tight tabular-nums">{formatMemory(allocatedMemoryMb)}</p>
-			<p class="mt-1 text-xs text-muted-foreground">Across all servers</p>
+		<div class="bg-card px-4 py-3">
+			<p class="flex items-center gap-1.5 text-xs text-muted-foreground"><HardDrive class="size-3.5" aria-hidden="true" />Allocated RAM</p>
+			<p class="mt-1 flex items-baseline gap-2"><span class="text-xl font-semibold tracking-tight tabular-nums">{formatMemory(allocatedMemoryMb)}</span><span class="truncate text-xs text-muted-foreground">Across all servers</span></p>
 		</div>
-		<div class="animate-enter rounded-2xl border bg-card p-4 shadow-xs" style="--i: 3">
-			<div class="flex items-center justify-between text-muted-foreground">
-				<span class="text-sm">Needs attention</span>
-				<AlertTriangle class="size-4" />
-			</div>
-			<p class="mt-3 text-2xl font-semibold tracking-tight tabular-nums">{findingCount}</p>
-			<p class="mt-1 text-xs text-muted-foreground">Reconciliation findings</p>
+		<div class="bg-card px-4 py-3">
+			<p class="flex items-center gap-1.5 text-xs text-muted-foreground"><AlertTriangle class="size-3.5" aria-hidden="true" />Needs attention</p>
+			<p class="mt-1 flex items-baseline gap-2"><span class="text-xl font-semibold tracking-tight tabular-nums">{findingCount}</span><span class="truncate text-xs text-muted-foreground">Reconciliation findings</span></p>
 		</div>
 	</section>
 

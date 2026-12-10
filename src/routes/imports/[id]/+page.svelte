@@ -271,7 +271,7 @@
 
 <div class="mx-auto max-w-4xl p-4 sm:p-6">
 	<header class="mb-6 flex items-start justify-between gap-4">
-		<div><p class="text-sm font-medium text-muted-foreground"><a href="/imports" class="rounded-md transition-colors duration-150 hover:text-foreground">Import</a> / Review</p><h1 class="mt-2 text-3xl font-bold tracking-tight">Review before creating</h1><p class="mt-2 text-muted-foreground">Detected values are suggestions only. Nothing is created until the final confirmation.</p></div>
+		<div><p class="text-sm font-medium text-muted-foreground"><a href="/imports" class="rounded-md transition-colors duration-150 hover:text-foreground">Import</a> / Review</p><h1 class="mt-1 text-2xl font-semibold">Review before creating</h1><p class="mt-1 text-sm text-muted-foreground">Detected values are suggestions only. Nothing is created until the final confirmation.</p></div>
 		<Button variant="outline" onclick={cancel} disabled={busy || !canCancel()}>Cancel</Button>
 	</header>
 
@@ -315,10 +315,12 @@
 			<Card.Root>
 				<Card.Header><Card.Title>Source inventory</Card.Title><Card.Description>Every detected value remains unverified until you review it.</Card.Description></Card.Header>
 				<Card.Content class="grid gap-3 text-sm">
-					<p><span class="font-medium">Entries:</span> {inventory().entriesScanned ?? '—'}</p>
-					<p><span class="font-medium">Archive bytes:</span> {inventory().totalBytes ?? '—'}</p>
-					<p><span class="font-medium">World roots:</span> {(inventory().worldRoots ?? []).join(', ') || 'none detected'}</p>
-					<p><span class="font-medium">Imported entries:</span> {includePaths().length}</p>
+					<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
+						<dt class="text-muted-foreground">Entries</dt><dd class="tabular-nums">{inventory().entriesScanned ?? '—'}</dd>
+						<dt class="text-muted-foreground">Archive bytes</dt><dd class="tabular-nums">{inventory().totalBytes ?? '—'}</dd>
+						<dt class="text-muted-foreground">World roots</dt><dd class="break-all">{(inventory().worldRoots ?? []).join(', ') || 'none detected'}</dd>
+						<dt class="text-muted-foreground">Imported entries</dt><dd class="tabular-nums">{includePaths().length}</dd>
+					</dl>
 					{#if inventory().warnings?.length}<ul class="list-disc pl-5 text-warning">{#each inventory().warnings ?? [] as warning}<li>{warning}</li>{/each}</ul>{/if}
 				</Card.Content>
 			</Card.Root>
