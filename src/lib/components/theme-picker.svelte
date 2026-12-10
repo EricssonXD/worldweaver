@@ -1,18 +1,15 @@
 <script lang="ts">
 	import { Check } from '@lucide/svelte';
 	import { setMode, setTheme, theme, userPrefersMode } from 'mode-watcher';
-	import {
-		THEMES,
-		applyTheme,
-		resolveActiveThemeId,
-		type ThemeId
-	} from '$lib/client/themes';
+	import { THEMES, getThemeById, type ThemeId } from '$lib/client/themes';
 	import { cn } from '$lib/utils';
+	import * as RadioGroup from '$lib/components/ui/radio-group';
+	import { Label } from '$lib/components/ui/label';
 
-	let activeThemeId = $derived(resolveActiveThemeId(theme.current, userPrefersMode.current));
+	let activeThemeId = $derived(getThemeById(theme.current).id);
 
 	function select(id: ThemeId): void {
-		applyTheme(id, { setTheme, setMode });
+		setTheme(id);
 	}
 </script>
 
@@ -63,3 +60,17 @@
 		</button>
 	{/each}
 </div>
+
+<fieldset class="mt-4">
+	<legend class="mb-2 text-sm font-medium">Appearance mode</legend>
+	<RadioGroup.Root value={userPrefersMode.current} onValueChange={(value) => {
+		if (value === 'light' || value === 'dark' || value === 'system') setMode(value);
+	}} class="flex flex-wrap items-center gap-4">
+		{#each ['light', 'dark', 'system'] as mode}
+			<div class="flex items-center gap-2">
+				<RadioGroup.Item id="appearance-{mode}" value={mode} />
+				<Label for="appearance-{mode}" class="capitalize">{mode}</Label>
+			</div>
+		{/each}
+	</RadioGroup.Root>
+</fieldset>

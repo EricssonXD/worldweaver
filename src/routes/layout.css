@@ -87,7 +87,7 @@
 }
 
 /* Warm Cartography & Arcane: deep espresso parchment with burnished gold accents. */
-:root[data-theme="cartography"] {
+:root.dark[data-theme="cartography"] {
   --background: #141210;
   --foreground: #F3ECE0;
   --card: #1D1A17;
@@ -127,7 +127,7 @@
 }
 
 /* Twilight Loom / Midnight Slate: calm midnight slate with electric indigo highlights. */
-:root[data-theme="twilight"] {
+:root.dark[data-theme="twilight"] {
   --background: #0F131A;
   --foreground: #E6ECF5;
   --card: #171D28;
@@ -167,7 +167,7 @@
 }
 
 /* Daylight Field Notes: warm paper and ink with deep forest green accents. */
-:root[data-theme="field-notes"] {
+:root:not(.dark)[data-theme="field-notes"] {
   --background: #F6F4EF;
   --foreground: #1C1B18;
   --card: #FFFFFF;
@@ -204,6 +204,124 @@
   --sidebar-accent-foreground: #1C1B18;
   --sidebar-border: #DED9CE;
   --sidebar-ring: rgb(30 95 75 / 45%);
+}
+
+
+:root:not(.dark)[data-theme="cartography"] {
+  --background: #F7F0E2;
+  --foreground: #2B2118;
+  --card: #FFFCF6;
+  --card-foreground: #2B2118;
+  --popover: #FFFCF6;
+  --popover-foreground: #2B2118;
+  --primary: #87530B;
+  --primary-foreground: #F7F0E2;
+  --secondary: #EEE3D1;
+  --secondary-foreground: #2B2118;
+  --muted: #EEE3D1;
+  --muted-foreground: #6B5C4A;
+  --accent: #E9DAC2;
+  --accent-foreground: #2B2118;
+  --destructive: #B83B3B;
+  --border: #D9CBB6;
+  --input: #CFC0A8;
+  --ring: rgb(135 83 11 / 45%);
+  --brand: #87530B;
+  --brand-foreground: #F7F0E2;
+  --success: #87530B;
+  --warning: #B7791F;
+  color-scheme: light;
+  --chart-1: #87530B;
+  --chart-2: #2554C7;
+  --chart-3: #B7791F;
+  --chart-4: #6B5C4A;
+  --chart-5: #B83B3B;
+  --sidebar: #F0E7D8;
+  --sidebar-foreground: #2B2118;
+  --sidebar-primary: #87530B;
+  --sidebar-primary-foreground: #F7F0E2;
+  --sidebar-accent: #E9DAC2;
+  --sidebar-accent-foreground: #2B2118;
+  --sidebar-border: #D9CBB6;
+  --sidebar-ring: rgb(135 83 11 / 45%);
+}
+
+:root:not(.dark)[data-theme="twilight"] {
+  --background: #F2F5FC;
+  --foreground: #1B2435;
+  --card: #FFFFFF;
+  --card-foreground: #1B2435;
+  --popover: #FFFFFF;
+  --popover-foreground: #1B2435;
+  --primary: #3656C7;
+  --primary-foreground: #F2F5FC;
+  --secondary: #E6EBF6;
+  --secondary-foreground: #1B2435;
+  --muted: #E6EBF6;
+  --muted-foreground: #58657B;
+  --accent: #DFE7F5;
+  --accent-foreground: #1B2435;
+  --destructive: #B83B3B;
+  --border: #D0D9E9;
+  --input: #C5D0E3;
+  --ring: rgb(54 86 199 / 45%);
+  --brand: #3656C7;
+  --brand-foreground: #F2F5FC;
+  --success: #3656C7;
+  --warning: #B7791F;
+  color-scheme: light;
+  --chart-1: #3656C7;
+  --chart-2: #2554C7;
+  --chart-3: #B7791F;
+  --chart-4: #58657B;
+  --chart-5: #B83B3B;
+  --sidebar: #E9EEF8;
+  --sidebar-foreground: #1B2435;
+  --sidebar-primary: #3656C7;
+  --sidebar-primary-foreground: #F2F5FC;
+  --sidebar-accent: #DFE7F5;
+  --sidebar-accent-foreground: #1B2435;
+  --sidebar-border: #D0D9E9;
+  --sidebar-ring: rgb(54 86 199 / 45%);
+}
+
+:root.dark[data-theme="field-notes"] {
+  --background: #111A17;
+  --foreground: #E7F0E9;
+  --card: #1A2821;
+  --card-foreground: #E7F0E9;
+  --popover: #1A2821;
+  --popover-foreground: #E7F0E9;
+  --primary: #79C69A;
+  --primary-foreground: #111A17;
+  --secondary: #24362B;
+  --secondary-foreground: #E7F0E9;
+  --muted: #213128;
+  --muted-foreground: #A3B6A8;
+  --accent: #293D30;
+  --accent-foreground: #E7F0E9;
+  --destructive: #D15B5B;
+  --border: rgb(231 240 233 / 12%);
+  --input: rgb(231 240 233 / 16%);
+  --ring: rgb(121 198 154 / 55%);
+  --brand: #79C69A;
+  --brand-foreground: #111A17;
+  --success: #58A67C;
+  --warning: #79C69A;
+  color-scheme: dark;
+  --chart-1: #79C69A;
+  --chart-2: #58A67C;
+  --chart-3: #C48B5C;
+  --chart-4: #83988A;
+  --chart-5: #D15B5B;
+  --sidebar: #1A2821;
+  --sidebar-foreground: #E7F0E9;
+  --sidebar-primary: #79C69A;
+  --sidebar-primary-foreground: #111A17;
+  --sidebar-accent: #24362B;
+  --sidebar-accent-foreground: #E7F0E9;
+  --sidebar-border: rgb(231 240 233 / 12%);
+  --sidebar-ring: rgb(121 198 154 / 55%);
 }
 
 @theme inline {

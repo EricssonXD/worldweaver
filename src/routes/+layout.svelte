@@ -1,7 +1,7 @@
 <script lang="ts">
 	import './layout.css';
 	import favicon from '../favicon.svg';
-	import { ModeWatcher, mode, theme, userPrefersMode } from 'mode-watcher';
+	import { ModeWatcher, mode, theme } from 'mode-watcher';
 	import { LogOut } from '@lucide/svelte';
 	import { navigating, page } from '$app/state';
 	import { onNavigate } from '$app/navigation';
@@ -9,7 +9,6 @@
 	import { Toaster } from '$lib/components/ui/sonner';
 	import ConfirmHost from '$lib/components/confirm-host.svelte';
 	import ThemeSwitcher from '$lib/components/theme-switcher.svelte';
-	import { getThemeById, resolveActiveThemeId } from '$lib/client/themes';
 	import { cn } from '$lib/utils';
 
 	let { children } = $props();
@@ -28,8 +27,10 @@
 
 	// Keep the browser chrome color aligned with custom theme backgrounds.
 	$effect(() => {
-		const active = getThemeById(resolveActiveThemeId(theme.current, userPrefersMode.current));
-		const color = active.themeColor ?? (mode.current === 'dark' ? '#0a0a0a' : '#ffffff');
+		// Read both dependencies so the meta color follows appearance changes.
+		theme.current;
+		mode.current;
+		const color = getComputedStyle(document.documentElement).getPropertyValue('--background').trim();
 		for (const el of document.querySelectorAll('meta[name="theme-color"]')) {
 			el.setAttribute('content', color);
 		}
@@ -47,7 +48,7 @@
 	});
 </script>
 
-<ModeWatcher />
+<ModeWatcher defaultTheme="twilight" />
 
 <svelte:head>
 	<link rel="icon" href={favicon} />

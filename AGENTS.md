@@ -234,7 +234,9 @@ All code using `bun:sqlite` or other `bun:` protocol modules MUST be isolated in
 
 ## 5. shadcn-svelte UI components
 
-This project uses [shadcn-svelte](https://shadcn-svelte.com) (style: `luma`, icons: `lucide`).
+This project uses [shadcn-svelte](https://shadcn-svelte.com) (style: `rhea`, icons: `lucide`).
+
+**Before any UI work, read [`docs/DESIGN.md`](docs/DESIGN.md)** — page shell, tokens/themes, house components, feedback states, motion, accessibility and the definition of done for UI changes.
 
 ### 5.1 Use existing components first
 
