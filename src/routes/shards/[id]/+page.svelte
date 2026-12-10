@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import * as Card from '$lib/components/ui/card';
-	import { Button } from '$lib/components/ui/button';
+	import { Button, buttonVariants } from '$lib/components/ui/button';
+	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
 	import ShardStatus from '$lib/components/shard-status.svelte';
 	import SubmitButton from '$lib/components/submit-button.svelte';
 	import { FormPending } from '$lib/client/form-pending.svelte';
@@ -49,7 +50,7 @@
 	let statusWasStopped = false;
 	let pullProgress = $state<string[]>([]);
 	let pullError = $state<string | null>(null);
-	let stopMenu = $state<HTMLDetailsElement>();
+	const stopForms: Record<number, HTMLFormElement | undefined> = {};
 
 	function writeTerminal(text: string) {
 		if (!terminal || !text) return;
@@ -319,7 +320,8 @@
 				cursorBlink: true,
 				fontSize: 14,
 				fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-				theme: { background: '#1e1e1e' },
+				// Keep in sync with --terminal-bg below so the padding and scrollbar track blend with the canvas.
+				theme: { background: '#161616' },
 				allowProposedApi: true,
 				allowTransparency: false
 			});
@@ -446,10 +448,6 @@
 	};
 </script>
 
-<svelte:window onpointerdown={(event) => {
-	if (stopMenu && !stopMenu.contains(event.target as Node)) stopMenu.open = false;
-}} />
-
 <svelte:head><title>{shard.displayName} · Worldweaver</title></svelte:head>
 
 <div class="mx-auto max-w-6xl p-4 sm:p-6">
@@ -514,24 +512,26 @@
 					<form method="post" action="?/cancel" use:enhance={lifecycle('cancel')}><SubmitButton variant="destructive" pending={pending.is('cancel')} pendingLabel="Quitting…">Force quit</SubmitButton></form>
 				{:else}
 					<form method="post" action="?/start" use:enhance={lifecycle('start')}><SubmitButton disabled={runtimeState !== 'stopped'} pending={pending.is('start')} pendingLabel="Starting…">Start</SubmitButton></form>
-					<div class="stop-control">
+					<div class="flex gap-px">
 						<form method="post" action="?/stop" use:enhance={lifecycle('stop:1')}>
 							<input type="hidden" name="level" value="1" />
-							<SubmitButton variant="secondary" disabled={runtimeState !== 'running'} pending={pending.is('stop:1')} pendingLabel="Stopping…">Stop</SubmitButton>
+							<SubmitButton variant="secondary" class="rounded-r-md" disabled={runtimeState !== 'running'} pending={pending.is('stop:1') || pending.is('stop:2') || pending.is('stop:3')} pendingLabel="Stopping…">Stop</SubmitButton>
 						</form>
-						<details class="stop-menu" bind:this={stopMenu}>
-							<summary aria-label="More stop options" title="More stop options"><ChevronDown size={16} /></summary>
-							<div class="stop-menu-items">
-								<form method="post" action="?/stop" use:enhance={lifecycle('stop:2')}>
-									<input type="hidden" name="level" value="2" />
-									<button type="submit" disabled={runtimeState !== 'running' || pending.current !== null}>Send Ctrl+C</button>
-								</form>
-								<form method="post" action="?/stop" use:enhance={lifecycle('stop:3')}>
-									<input type="hidden" name="level" value="3" />
-									<button type="submit" disabled={runtimeState !== 'running' || pending.current !== null}>Stop container</button>
-								</form>
-							</div>
-						</details>
+						<!-- Menu items submit these forms so use:enhance and pending states still apply. -->
+						{#each [2, 3] as level (level)}
+							<form method="post" action="?/stop" use:enhance={lifecycle(`stop:${level}`)} bind:this={stopForms[level]} hidden>
+								<input type="hidden" name="level" value={level} />
+							</form>
+						{/each}
+						<DropdownMenu.Root>
+							<DropdownMenu.Trigger class={buttonVariants({ variant: 'secondary', size: 'icon', class: 'rounded-l-md' })} disabled={runtimeState !== 'running' || pending.current !== null} aria-label="More stop options" title="More stop options">
+								<ChevronDown />
+							</DropdownMenu.Trigger>
+							<DropdownMenu.Content align="end" class="w-44">
+								<DropdownMenu.Item onSelect={() => stopForms[2]?.requestSubmit()}>Send Ctrl+C</DropdownMenu.Item>
+								<DropdownMenu.Item variant="destructive" onSelect={() => stopForms[3]?.requestSubmit()}>Stop container</DropdownMenu.Item>
+							</DropdownMenu.Content>
+						</DropdownMenu.Root>
 					</div>
 					<form method="post" action="?/restart" use:enhance={lifecycle('restart')}><SubmitButton variant="outline" disabled={runtimeState !== 'running'} pending={pending.is('restart')} pendingLabel="Restarting…">Restart</SubmitButton></form>
 				{/if}
@@ -589,7 +589,8 @@
 			</div>
 		</Card.Header>
 		<Card.Content>
-			<div class="console-wrapper">
+			<!-- `dark` scopes the overlay controls to dark tokens: the console is dark in both themes. -->
+			<div class="console-wrapper dark text-foreground">
 				<div class="terminal-actions">
 					<Button variant="ghost" size="sm" onclick={clearTerminal}>Clear</Button>
 				</div>
@@ -626,55 +627,12 @@
 </div>
 
 <style>
-	.stop-control {
-		position: relative;
-		display: flex;
-		gap: 1px;
-	}
-
-	.stop-menu summary {
-		display: grid;
-		place-items: center;
-		width: 2.25rem;
-		height: 2.25rem;
-		border-radius: 9999px;
-		background: var(--secondary);
-		color: var(--secondary-foreground);
-		cursor: pointer;
-		list-style: none;
-	}
-
-	.stop-menu summary::-webkit-details-marker { display: none; }
-	.stop-menu summary:focus-visible { outline: 3px solid var(--ring); }
-	.stop-menu-items {
-		position: absolute;
-		right: 0;
-		z-index: 10;
-		margin-top: 0.35rem;
-		min-width: 9rem;
-		padding: 0.25rem;
-		border: 1px solid var(--border);
-		border-radius: 0.5rem;
-		background: var(--background);
-		box-shadow: 0 4px 12px rgb(0 0 0 / 0.12);
-	}
-
-	.stop-menu-items button {
-		width: 100%;
-		padding: 0.45rem 0.6rem;
-		border-radius: 0.35rem;
-		text-align: left;
-		font-size: 0.875rem;
-	}
-
-	.stop-menu-items button:hover:not(:disabled) { background: var(--muted); }
-	.stop-menu-items button:disabled { opacity: 0.5; }
-
 	.console-wrapper {
+		--terminal-bg: #161616;
 		position: relative;
-		border: 1px solid var(--border);
+		/* Card radius (2rem) minus its 1.5rem padding keeps the corners concentric. */
 		border-radius: 0.5rem;
-		background: #1e1e1e;
+		background: var(--terminal-bg);
 		overflow: hidden;
 	}
 
@@ -688,7 +646,13 @@
 		width: 100%;
 		height: 100%;
 		box-sizing: border-box;
-		padding: 0.5rem;
+		padding: 0.75rem;
+		background: var(--terminal-bg);
+	}
+
+	/* xterm.css paints the viewport #000, which showed as a black band around the canvas. */
+	:global(.terminal-container .xterm .xterm-viewport) {
+		background-color: var(--terminal-bg) !important;
 	}
 
 	.terminal-actions {
