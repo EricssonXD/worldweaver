@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { dockerSocketGid } from '../../../src/lib/server/adapters/runtime/https-settings';
 import {
 	makeWorldweaverPullArgs,
 	makeWorldweaverUpArgs,
@@ -92,6 +93,19 @@ describe('Worldweaver updater', () => {
 		} finally {
 			if (previous === undefined) delete process.env.DOCKER_GID;
 			else process.env.DOCKER_GID = previous;
+		}
+	});
+
+	it('falls back to the Docker socket group when DOCKER_GID is not in the environment', () => {
+		const previous = process.env.DOCKER_GID;
+		delete process.env.DOCKER_GID;
+		try {
+			const gid = dockerSocketGid();
+			expect(gid).toMatch(/^\d+$/);
+			const args = makeWorldweaverUpdateHelperArgs(tempRoot(), 'worldweaver:test');
+			expect(args[args.indexOf('--group-add') + 1]).toBe(gid);
+		} finally {
+			if (previous !== undefined) process.env.DOCKER_GID = previous;
 		}
 	});
 

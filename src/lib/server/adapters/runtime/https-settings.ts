@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { DEFAULT_HTTPS_SETTINGS, normalizeHttpsSettings, type HttpsDeploymentSettings } from '$lib/shared/https-settings';
 import { readJsonFile, writeJsonAtomic, writeTextAtomic } from '$lib/server/adapters/filesystem/atomic';
@@ -7,6 +7,17 @@ import { WorldweaverError } from '$lib/server/core/errors';
 import { runProcess } from './process-runner';
 
 const PROJECT_NAME = 'worldweaver';
+const DOCKER_SOCKET = '/var/run/docker.sock';
+
+/** Group that owns the Docker socket. Older compose files never pass DOCKER_GID into the container, so ask the socket itself. */
+export function dockerSocketGid(): string {
+	if (process.env.DOCKER_GID) return process.env.DOCKER_GID;
+	try {
+		return String(statSync(DOCKER_SOCKET).gid);
+	} catch {
+		return '998';
+	}
+}
 const SETTINGS_FILE = 'state/https-settings.json';
 const ENV_FILE = 'state/https-settings.env';
 const STATUS_FILE = 'state/https-settings-status.json';
@@ -88,7 +99,7 @@ export function writeHttpsComposeEnv(root: string, settings: HttpsDeploymentSett
 	const content = [
 		envLine('WORLDWEAVER_UID', env.WORLDWEAVER_UID ?? '1000'),
 		envLine('WORLDWEAVER_GID', env.WORLDWEAVER_GID ?? '1000'),
-		envLine('DOCKER_GID', env.DOCKER_GID ?? '998'),
+		envLine('DOCKER_GID', env.DOCKER_GID ?? dockerSocketGid()),
 		envLine('WORLDWEAVER_HOST_ROOT', root),
 		// HTTPS publishes through nginx; HTTP must stay reachable from the LAN after HTTPS is turned off.
 		envLine('WORLDWEAVER_BIND', normalized.enabled ? '127.0.0.1' : '0.0.0.0'),
@@ -166,7 +177,7 @@ export function helperRunArgs(
 	script: string,
 	uid = process.env.WORLDWEAVER_UID ?? '1000',
 	gid = process.env.WORLDWEAVER_GID ?? '1000',
-	dockerGid = process.env.DOCKER_GID ?? '998'
+	dockerGid = dockerSocketGid()
 ): string[] {
 	return [
 		'run', '--detach', '--rm', '--name', `worldweaver-${kind}-${crypto.randomUUID().slice(0, 8)}`,
@@ -202,7 +213,7 @@ export function makeHttpsSettingsApplyArgs(
 	image: string,
 	uid = process.env.WORLDWEAVER_UID ?? '1000',
 	gid = process.env.WORLDWEAVER_GID ?? '1000',
-	dockerGid = process.env.DOCKER_GID ?? '998',
+	dockerGid = dockerSocketGid(),
 	removeHttps = true
 ): string[] {
 	const commands = [composeCommand(makeHttpsComposeConfigArgs(root, settings, envFile))];
