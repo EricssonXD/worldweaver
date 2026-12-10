@@ -57,7 +57,7 @@
 <a href="#main" class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[60] focus:rounded-md focus:bg-background focus:px-3 focus:py-2 focus:text-sm focus:shadow-md">Skip to content</a>
 
 {#if navigating.to}
-	<div class="fixed inset-x-0 top-0 z-[60] h-0.5 overflow-hidden animate-delayed-in" role="progressbar" aria-label="Loading page">
+	<div class="fixed inset-x-0 top-0 z-[60] h-0.5 overflow-hidden" role="progressbar" aria-label="Loading page">
 		<div class="h-full w-2/5 bg-brand [animation:ww-progress_1s_var(--ease-out)_infinite]"></div>
 	</div>
 {/if}

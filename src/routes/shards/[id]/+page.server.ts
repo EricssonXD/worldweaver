@@ -38,7 +38,7 @@ import { join, dirname } from 'node:path';
 import { readCurseforgeApiKey } from '$lib/server/adapters/filesystem/curseforge-secret';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs';
 
-export async function load({ params }) {
+export async function load({ params, isDataRequest }) {
 	const root = resolveRoot();
 	const scan = scanManifests(root);
 	const entry = scan.valid.find(e => e.manifest.id === params.id);
@@ -60,6 +60,7 @@ export async function load({ params }) {
 		completeOperation(db, latestOperation.id, 'failed', 'Startup interrupted by server restart', 'INTERNAL_ERROR');
 	}
 
+	const runtimeData = (async () => {
 	const runtime = new DockerCliRuntime();
 	let runtimeState: DerivedRuntimeState = startupInProgress ? 'starting' : 'stopped';
 	let stats: ReturnType<typeof allocatedStats> = null;
@@ -95,6 +96,8 @@ export async function load({ params }) {
 	const inconsistency =
 		report.shards.inconsistent.find((i) => i.shardId === entry.manifest.id) ?? null;
 	if (inconsistency) runtimeState = 'inconsistent';
+	return { runtimeState, stats, inconsistency };
+	})();
 
 	const backupOp =
 		latestOperation &&
@@ -127,9 +130,7 @@ export async function load({ params }) {
 						}
 					: null
 		},
-		runtimeState,
-		stats,
-		inconsistency,
+		runtimeData: isDataRequest ? runtimeData : await runtimeData,
 		backupOp,
 		startup: startupInProgress
 			? { status: 'starting', message: latestOperation.message }

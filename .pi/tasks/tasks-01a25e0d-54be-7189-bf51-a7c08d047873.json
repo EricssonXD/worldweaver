@@ -1,0 +1,16 @@
+{
+  "nextId": 2,
+  "tasks": [
+    {
+      "id": "1",
+      "subject": "Improve perceived navigation speed",
+      "description": "Trace navigation and data loading, implement immediate destination feedback without compromising data or error handling, and verify behavior.",
+      "status": "completed",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796874275731,
+      "updatedAt": 1796876979084
+    }
+  ]
+}

@@ -303,7 +303,7 @@
 					{#if !selectedSource}
 						<p class="rounded-md border border-dashed p-4 text-sm text-muted-foreground" aria-live="polite">Choose an install source to load releases.</p>
 					{:else if versionsLoading}
-						<p class="rounded-md border border-dashed p-4 text-sm text-muted-foreground" aria-live="polite">Loading {sourceName(selectedSource)} releases…</p>
+						<div aria-busy="true" aria-label="Fetching releases"><Skeleton class="h-12 w-full" /></div>
 					{:else if versionsError}
 						<div class="flex items-center justify-between gap-3 rounded-md bg-destructive/10 p-3 text-sm text-destructive" role="alert"><span>{versionsError}</span><Button size="sm" variant="outline" onclick={() => void loadVersions(selectedSource!)}>Retry</Button></div>
 					{:else if !versions.length}

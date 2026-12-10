@@ -49,7 +49,7 @@ export const actions = {
 	}
 };
 
-export async function load() {
+export async function load({ isDataRequest }) {
 	const root = resolveRoot();
 	const db = getDatabaseSync(root);
 	const scan = scanManifests(root);
@@ -67,6 +67,7 @@ export async function load() {
 
 	// Deterministic view after restart or external Docker changes (WW-044).
 	// Read-only report; Docker unavailability yields an empty report, not an error.
+	const dashboard = (async () => {
 	const runtime = new DockerCliRuntime();
 	const reconcile = await reconcileShards(root, db, runtime);
 	const inconsistentIds = new Set(reconcile.shards.inconsistent.map((shard) => shard.shardId));
@@ -96,4 +97,6 @@ export async function load() {
 	}));
 
 	return { shards, reconcile };
+	})();
+	return { manifests, dashboard: isDataRequest ? dashboard : await dashboard };
 }
