@@ -2,6 +2,7 @@
 	import * as Card from '$lib/components/ui/card';
 	import { Button } from '$lib/components/ui/button';
 	import { enhance } from '$app/forms';
+	import { untrack } from 'svelte';
 	import { Activity, AlertTriangle, ArrowUpRight, Cpu, HardDrive, Plus, Server } from '@lucide/svelte';
 	import ShardStatus from '$lib/components/shard-status.svelte';
 	import SubmitButton from '$lib/components/submit-button.svelte';
@@ -16,7 +17,15 @@
 	let statsByShard = $state<Record<string, NonNullable<(typeof shards)[number]['stats']>>>({});
 	let loadingStats = $state<Record<string, boolean>>({});
 
+	// Re-fetch only when ids/states change, not whenever `data` gets a new object identity (that aborted in-flight requests).
+	let statsKey = $derived(`${ownerId}|${pendingRuntime}|${shards.map((s) => `${s.id}:${s.runtimeState}`).join(',')}`);
+
 	$effect(() => {
+		void statsKey;
+		return untrack(() => loadStats());
+	});
+
+	function loadStats() {
 		const running = shards.filter((shard) => shard.runtimeState === 'running');
 		const controller = new AbortController();
 		statsByShard = {};
@@ -50,7 +59,7 @@
 				.finally(() => { if (!controller.signal.aborted) loadingStats[shard.id] = false; });
 		}
 		return () => controller.abort();
-	});
+	}
 
 	let findingCount = $derived(
 		(reconcile?.shards?.orphaned?.length ?? 0) +

@@ -49,6 +49,7 @@
 	let statusEventSource: EventSource | null = null;
 	const statsPoller = createStatsPoller(() => void refreshStats());
 	let statsRequestInFlight = false;
+	let statsFetched = false;
 	let statusWasStopped = false;
 	let pullProgress = $state<string[]>([]);
 	let pullError = $state<string | null>(null);
@@ -258,7 +259,7 @@
 	async function refreshStats() {
 		if (statsRequestInFlight) return;
 		statsRequestInFlight = true;
-		statsLoading = true;
+		statsLoading = !statsFetched; // background polls are silent; only the first fetch shows "Updating…"
 		const shardId = shard.id;
 		try {
 			const response = await fetch(`/shards/${shard.id}/stats`, { cache: 'no-store' });
@@ -273,6 +274,7 @@
 			// Keep the last available sample when a refresh fails.
 		} finally {
 			statsLoading = false;
+			statsFetched = true;
 			statsRequestInFlight = false;
 		}
 	}
