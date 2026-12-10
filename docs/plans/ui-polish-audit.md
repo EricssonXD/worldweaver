@@ -33,7 +33,17 @@ Status: `[x]` fixed in this pass, `[ ]` left open.
 - [x] `backups`, `trash`: one-line empty states; "MiB" vs "MB".
 
 ## Left open
-- [ ] Console: xterm leaves a black band around the canvas (pre-existing renderer padding vs `#1e1e1e`).
-- [ ] `shards/[id]/+page` stop menu and `files` "New/Upload/More" menus are custom `<details>` dropdowns. A shadcn dropdown-menu would add keyboard roving and Escape handling.
-- [ ] Native checkboxes/selects (`settings`, `imports`) are restyled but are not shadcn Checkbox/Switch/Select.
-- [ ] Shard detail stat labels use uppercase tracking while the list page uses sentence case. The mix is deliberate but could be unified.
+- [x] Console: xterm leaves a black band around the canvas (pre-existing renderer padding vs `#1e1e1e`).
+- [x] `shards/[id]/+page` stop menu and `files` "New/Upload/More" menus are custom `<details>` dropdowns. A shadcn dropdown-menu would add keyboard roving and Escape handling.
+- [x] Native checkboxes/selects (`settings`, `imports`) are restyled but are not shadcn Checkbox/Switch/Select.
+- [x] Shard detail stat labels use uppercase tracking while the list page uses sentence case. The mix is deliberate but could be unified.
+
+## Density pass (2026-12)
+- [x] Settings rows (`settings-row.svelte`): shard settings, global settings and the new-server toggles group small settings into one card per section; Save shows only when a value changed.
+- [x] Pack mods: search, All/Enabled/Disabled filter, bounded list, staged switches applied in one `toggleMod` request (repeated `filename`, one restart).
+- [x] Delete / restore / purge use `typed-confirm-dialog.svelte`; Backups and Trash are single cards of rows.
+- [x] Overview health stats and the server-list summary are inline strips instead of one-value cards.
+- [ ] `shards/new`: "Server Type" / "Minecraft Version" / "Java Version" labels are Title Case; Minecraft and Java could share a row.
+- [ ] `shards/+page`: "Control center" eyebrow and 3xl heading are larger than other pages.
+- [ ] `shards/new/modpacks`, `imports/[id]` review form: not reworked beyond the inventory list.
+- [ ] Files: the action and editor dialogs are native `<dialog>` rather than shadcn Dialog.
