@@ -21,7 +21,16 @@
 		const controller = new AbortController();
 		statsByShard = {};
 		loadingStats = {};
-		if (pendingRuntime) return () => controller.abort();
+		if (pendingRuntime) {
+			for (const shard of shards) {
+				const cached = getCachedStats(ownerId, shard.id);
+				if (cached) {
+					statsByShard[shard.id] = cached;
+					loadingStats[shard.id] = true;
+				}
+			}
+			return () => controller.abort();
+		}
 		for (const shard of shards) {
 			if (shard.runtimeState !== 'running') clearCachedStats(ownerId, shard.id);
 		}
@@ -219,7 +228,7 @@
 								<Card.Description class="tabular-nums">Port {shard.port || '—'} · Created {new Date(shard.createdAt).toLocaleDateString()}</Card.Description>
 							</Card.Header>
 							<Card.Content class="mt-auto">
-								{#if pendingRuntime}<Skeleton class="h-20 w-full rounded-2xl" />{:else}
+								{#if pendingRuntime && !statsByShard[shard.id]}<Skeleton class="h-20 w-full rounded-2xl" />{:else}
 								<div class="grid grid-cols-2 gap-2 rounded-2xl border bg-muted/25 p-3">
 									<div>
 										<div class="flex items-center gap-1.5 text-xs text-muted-foreground"><Cpu class="size-3.5" /> CPU</div>
