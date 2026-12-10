@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { onMount, tick } from 'svelte';
-	import * as AlertDialog from '$lib/components/ui/alert-dialog';
 	import * as Card from '$lib/components/ui/card';
 	import * as Select from '$lib/components/ui/select';
 	import { Button } from '$lib/components/ui/button';
@@ -11,6 +10,7 @@
 	import ShardExtraMods from '$lib/components/shard-extra-mods.svelte';
 	import PackMods from '$lib/components/pack-mods.svelte';
 	import SettingsRow from '$lib/components/settings-row.svelte';
+	import TypedConfirmDialog from '$lib/components/typed-confirm-dialog.svelte';
 	import SubmitButton from '$lib/components/submit-button.svelte';
 	import { FormPending } from '$lib/client/form-pending.svelte';
 	import { JAVA_VERSION_OPTIONS } from '$lib/shared/constants';
@@ -26,7 +26,6 @@
 	let autoRestart = $state((() => data.shard.autoRestart)());
 	let autoRestartForm = $state<HTMLFormElement>();
 	let deleteOpen = $state(false);
-	let confirmSlug = $state('');
 	const pending = new FormPending();
 	const savedToast = { success: (data?: Record<string, unknown>) => (data?.restarted ? 'Saved and restarted the server' : 'Saved'), error: false as const };
 	const javaLabel = (version: string) => (version === 'auto' ? 'Auto (recommended)' : `Java ${version}`);
@@ -204,25 +203,22 @@
 		<Card.Root class="py-1 ring-destructive/40">
 			<Card.Content>
 				<SettingsRow label="Delete shard" description="Moves this server and its files to Trash. You can purge it from there.">
-					<Button variant="destructive" size="sm" onclick={() => { confirmSlug = ''; deleteOpen = true; }}>Delete server…</Button>
+					<Button variant="destructive" size="sm" onclick={() => (deleteOpen = true)}>Delete server…</Button>
 				</SettingsRow>
 			</Card.Content>
 		</Card.Root>
 	</section>
 </div>
 
-<AlertDialog.Root bind:open={deleteOpen}>
-	<AlertDialog.Content>
-		<form method="post" action={`/shards/${shard.id}?/delete`} use:enhance={pending.enhance('delete', undefined, { success: 'Moved to Trash' })} class="flex flex-col gap-4">
-			<AlertDialog.Header>
-				<AlertDialog.Title>Delete {shard.displayName}?</AlertDialog.Title>
-				<AlertDialog.Description>The server and its files move to Trash. Type <code class="font-semibold text-destructive">{shard.slug}</code> to confirm.</AlertDialog.Description>
-			</AlertDialog.Header>
-			<Input id="confirmSlug" name="confirmSlug" bind:value={confirmSlug} placeholder={shard.slug} aria-label={`Type ${shard.slug} to confirm`} autocomplete="off" required />
-			<AlertDialog.Footer>
-				<AlertDialog.Cancel type="button" disabled={pending.is('delete')}>Cancel</AlertDialog.Cancel>
-				<SubmitButton variant="destructive" disabled={confirmSlug !== shard.slug} pending={pending.is('delete')} pendingLabel="Deleting…">Delete server</SubmitButton>
-			</AlertDialog.Footer>
-		</form>
-	</AlertDialog.Content>
-</AlertDialog.Root>
+<TypedConfirmDialog
+	bind:open={deleteOpen}
+	title={`Delete ${shard.displayName}?`}
+	description="The server and its files move to Trash. You can purge them from there."
+	action={`/shards/${shard.id}?/delete`}
+	expected={shard.slug}
+	inputName="confirmSlug"
+	submit={pending.enhance('delete', undefined, { success: 'Moved to Trash' })}
+	pending={pending.is('delete')}
+	confirmLabel="Delete server"
+	pendingLabel="Deleting…"
+/>

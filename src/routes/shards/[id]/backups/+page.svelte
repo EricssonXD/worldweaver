@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import * as Card from '$lib/components/ui/card';
-	import { Input } from '$lib/components/ui/input';
+	import { Button } from '$lib/components/ui/button';
+	import TypedConfirmDialog from '$lib/components/typed-confirm-dialog.svelte';
 	import ShardNavigation from '$lib/components/shard-navigation.svelte';
 	import SubmitButton from '$lib/components/submit-button.svelte';
 	import { FormPending } from '$lib/client/form-pending.svelte';
@@ -13,6 +14,14 @@
 	let backupOp = $derived(data.backupOp);
 	let errorMessage = $state<string | null>(null);
 	const pending = new FormPending();
+	let restoreOpen = $state(false);
+	let restoreId = $state('');
+
+	// Close the dialog on success; failures keep it open and toast (the inline error sits behind the modal).
+	const restoreAction = () => async (input: { result: { type: string; data?: unknown }; update: (options: { reset: boolean; invalidateAll: boolean }) => Promise<void> }) => {
+		if (input.result.type === 'success') restoreOpen = false;
+		await submitAction()(input);
+	};
 
 	const submitAction = () => {
 		return async ({ result, update }: { result: { type: string; data?: unknown }; update: (options: { reset: boolean; invalidateAll: boolean }) => Promise<void> }) => {
@@ -45,62 +54,55 @@
 	{/if}
 
 	{#if backupOp}
-		<Card.Root class="mb-6">
-			<Card.Content class="flex items-start gap-3 p-4" role="status">
-				<LoaderCircle class="mt-0.5 size-4 shrink-0 animate-spin text-muted-foreground" aria-hidden="true" />
-				<div>
-				<p class="font-medium">{backupOp.kind === 'BACKUP' ? 'Backup' : 'Restore'} {backupOp.status}</p>
-				<p class="text-sm text-muted-foreground">{backupOp.message || 'Working…'}</p>
-				</div>
-			</Card.Content>
-		</Card.Root>
+		<p class="mb-4 flex items-center gap-2 rounded-xl border bg-muted/30 px-3 py-2 text-sm" role="status">
+			<LoaderCircle class="size-4 shrink-0 animate-spin text-muted-foreground" aria-hidden="true" />
+			<span class="font-medium">{backupOp.kind === 'BACKUP' ? 'Backup' : 'Restore'} {backupOp.status}</span>
+			<span class="text-muted-foreground">{backupOp.message || 'Working…'}</span>
+		</p>
 	{/if}
 
 	<section aria-labelledby="backup-list-heading">
-		<h2 id="backup-list-heading" class="mb-3 text-lg font-medium">Available backups</h2>
-		{#if backups.length === 0}
-			<Card.Root>
-				<Card.Content class="p-6">
-					<p class="text-sm font-medium">No backups yet</p>
-					<p class="mt-1 text-sm text-muted-foreground">Create one before risky changes; restores overwrite the server's current data.</p>
-				</Card.Content>
-			</Card.Root>
-		{:else}
-			<div class="grid gap-3">
-				{#each backups as backup, index (backup.backupId)}
-					<Card.Root class="animate-enter" style="--i: {index}">
-						<Card.Content class="p-4">
-							<div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+		<h2 id="backup-list-heading" class="mb-2 text-sm font-medium text-muted-foreground">Available backups</h2>
+		<Card.Root class="py-1">
+			<Card.Content>
+				{#if backups.length === 0}
+					<div class="py-6">
+						<p class="text-sm font-medium">No backups yet</p>
+						<p class="mt-1 text-sm text-muted-foreground">Create one before risky changes; restores overwrite the server's current data.</p>
+					</div>
+				{:else}
+					<ul class="divide-y">
+						{#each backups as backup, index (backup.backupId)}
+							<li class="flex animate-enter items-center justify-between gap-4 py-3" style="--i: {index}">
 								<div class="min-w-0">
-									<p class="truncate font-medium">{backup.backupId}</p>
+									<p class="truncate text-sm font-medium" title={backup.backupId}>{backup.backupId}</p>
 									<p class="text-sm text-muted-foreground tabular-nums">
 										{new Date(backup.createdAt).toLocaleString()} · {(backup.archiveSizeBytes / 1024 / 1024).toFixed(1)} MB · {backup.consistencyMethod}
 									</p>
 								</div>
-								<details class="w-full sm:w-auto">
-									<summary class="w-fit cursor-pointer rounded-md text-sm text-muted-foreground transition-colors duration-150 hover:text-foreground">Restore…</summary>
-									<div class="mt-3 animate-enter rounded-xl border bg-muted/30 p-3 sm:min-w-96">
-										<form method="post" action={`/shards/${shard.id}?/restore`} use:enhance={pending.enhance(`restore:${backup.backupId}`, submitAction, { success: 'Restore queued', error: false })} class="grid gap-3">
-											<input type="hidden" name="backupId" value={backup.backupId} />
-											<div>
-												<label for="restore-{backup.backupId}" class="mb-1 block text-xs font-medium">
-													Type <code class="font-bold text-destructive">{shard.slug}</code> to overwrite current data
-												</label>
-												<Input id="restore-{backup.backupId}" name="slug" placeholder={shard.slug} required />
-											</div>
-											<label class="flex items-center gap-2 text-xs">
-												<input type="checkbox" name="confirm" value="on" required />
-												I understand this is irreversible
-											</label>
-											<SubmitButton variant="destructive" size="sm" disabled={backupOp !== null} pending={pending.is(`restore:${backup.backupId}`)} pendingLabel="Queuing…">Restore</SubmitButton>
-										</form>
-									</div>
-								</details>
-							</div>
-						</Card.Content>
-					</Card.Root>
-				{/each}
-			</div>
-		{/if}
+								<Button variant="outline" size="sm" disabled={backupOp !== null} onclick={() => { restoreId = backup.backupId; restoreOpen = true; }}>Restore…</Button>
+							</li>
+						{/each}
+					</ul>
+				{/if}
+			</Card.Content>
+		</Card.Root>
 	</section>
 </div>
+
+<TypedConfirmDialog
+	bind:open={restoreOpen}
+	title="Restore this backup?"
+	description={`Overwrites the current data of ${shard.displayName} with ${restoreId}. This cannot be undone.`}
+	action={`/shards/${shard.id}?/restore`}
+	expected={shard.slug}
+	inputName="slug"
+	acknowledge="I understand this is irreversible"
+	submit={pending.enhance('restore', restoreAction, { success: 'Restore queued' })}
+	pending={pending.is('restore')}
+	disabled={backupOp !== null}
+	confirmLabel="Restore"
+	pendingLabel="Queuing…"
+>
+	{#snippet fields()}<input type="hidden" name="backupId" value={restoreId} />{/snippet}
+</TypedConfirmDialog>
