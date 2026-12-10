@@ -20,8 +20,8 @@ describe('origin configuration', () => {
 
 	it('returns a clear error for an unsupported production origin', async () => {
 		const response = validateRequestOrigin(
-			new Request('https://wrong.example/settings', { headers: { host: 'wrong.example' } }),
-			new URL('https://wrong.example/settings'),
+			new Request('https://right.example/settings', { headers: { host: 'right.example', origin: 'https://wrong.example' } }),
+			new URL('https://right.example/settings'),
 			{ NODE_ENV: 'production', WORLDWEAVER_ORIGINS: 'https://right.example' }
 		);
 

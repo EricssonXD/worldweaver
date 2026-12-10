@@ -35,7 +35,8 @@ afterAll(async () => {
 
 describe('X-Forwarded-* trust', () => {
 	it('direct HTTP mode ignores a forged X-Forwarded-Host in the origin check', async () => {
-		const forged = await fetch(`${direct}/login`, { headers: { 'X-Forwarded-Host': new URL(DIRECT_ORIGIN).host } });
+		// Same-origin is allowed by Host; a forged X-Forwarded-Host must not make evil.test count as same-origin.
+		const forged = await fetch(`${direct}/login`, { headers: { Origin: 'http://evil.test', 'X-Forwarded-Host': 'evil.test' } });
 		expect(forged.status).toBe(403);
 		const real = await fetch(`${direct}/login`, { headers: { Origin: DIRECT_ORIGIN } });
 		expect(real.status).toBe(200);

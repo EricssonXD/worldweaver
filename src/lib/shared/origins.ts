@@ -47,7 +47,7 @@ export function requestOrigin(request: Request, fallback: URL, env: Env = proces
 
 export function originError(origin: string | null, _configured: string[], request?: Request): Response {
 	const message = origin
-		? `This Worldweaver origin is not supported: ${origin}. Add it to WORLDWEAVER_ORIGINS as a comma-separated URL list, then restart Worldweaver.`
+		? `This Worldweaver origin is not supported: ${origin}. Cross-origin requests must be listed in WORLDWEAVER_ORIGINS as a comma-separated URL list, then restart Worldweaver.`
 		: `Worldweaver could not verify this request origin. Configure WORLDWEAVER_ORIGINS as a comma-separated URL list, then restart Worldweaver.`;
 	const wantsJson = request?.headers.get('accept')?.includes('application/json');
 	const body = wantsJson ? JSON.stringify({ code: 'ORIGIN_UNSUPPORTED', message }) : message;
@@ -68,13 +68,15 @@ export function validateRequestOrigin(request: Request, fallback: URL, env: Env 
 	}
 
 	const originHeader = request.headers.get('origin');
-	let current: string;
+	let own: string | null = null;
 	try {
-		current = originHeader || requestOrigin(request, fallback, env);
+		own = requestOrigin(request, fallback, env);
 	} catch {
-		return originError(originHeader, configured, request);
+		if (!originHeader) return originError(null, configured, request);
 	}
-	const isAllowed = configured.includes(current);
+	const current = originHeader || own!;
+	// Same-origin (Origin equals the address the browser used) needs no allowlist entry.
+	const isAllowed = current === own || configured.includes(current);
 	const contentType = (request.headers.get('content-type') ?? '').split(';', 1)[0].trim().toLowerCase();
 	const isFormMutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method) &&
 		['application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain'].includes(contentType);
