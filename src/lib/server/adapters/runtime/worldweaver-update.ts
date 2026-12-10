@@ -62,9 +62,14 @@ export function makeWorldweaverUpArgs(root: string): string[] {
 	return [...composeArgs(root), 'up', '-d', '--no-deps', 'worldweaver'];
 }
 
+// An interrupted recreate leaves a never-started `<id>_worldweaver` copy that blocks the next `up`.
+const REMOVE_STALE_CREATED =
+	"docker ps -aq --filter label=com.docker.compose.project=worldweaver --filter label=com.docker.compose.service=worldweaver --filter status=created | xargs -r docker rm -f";
+
 /** Detached helper that recreates worldweaver from outside it and records the final status. */
 export function makeWorldweaverUpdateHelperArgs(root: string, image: string): string[] {
-	const script = helperScript(updateStatusPath(root), [composeCommand(makeWorldweaverUpArgs(root))],
+	const up = composeCommand(makeWorldweaverUpArgs(root));
+	const script = helperScript(updateStatusPath(root), [`{ ${REMOVE_STALE_CREATED}; ${up} || { ${REMOVE_STALE_CREATED}; ${up}; }; }`],
 		'{"state":"failed","message":"Worldweaver restart failed."}',
 		'{"state":"complete","message":"Worldweaver updated successfully."}');
 	return helperRunArgs('update', root, image, script);

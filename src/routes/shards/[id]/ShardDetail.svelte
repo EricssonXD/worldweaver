@@ -318,14 +318,11 @@
 
 		void (async () => {
 			try {
-				const [{ Terminal }, { FitAddon }, { Unicode11Addon }, { WebglAddon }, { CanvasAddon }] =
-					await Promise.all([
-						import('@xterm/xterm'),
-						import('@xterm/addon-fit'),
-						import('@xterm/addon-unicode11'),
-						import('@xterm/addon-webgl'),
-						import('@xterm/addon-canvas')
-					]);
+				const [{ Terminal }, { FitAddon }, { Unicode11Addon }] = await Promise.all([
+					import('@xterm/xterm'),
+					import('@xterm/addon-fit'),
+					import('@xterm/addon-unicode11')
+				]);
 				if (disposed) return;
 
 				terminal = new Terminal({
@@ -349,26 +346,22 @@
 			terminal.open(terminalContainer);
 			if (terminalTransport === 'pty') terminal.focus();
 
-			try {
-				if (document.createElement('canvas').getContext('webgl2')) {
+			// Firefox flickers the WebGL canvas while the page scrolls; its DOM renderer is smooth.
+			if (!/firefox/i.test(navigator.userAgent)) {
+				try {
+					const { WebglAddon } = await import('@xterm/addon-webgl');
+					if (disposed || !terminal) return;
 					const webglAddon = new WebglAddon();
 					webglAddon.onContextLoss(() => webglAddon.dispose());
 					terminal.loadAddon(webglAddon);
-				} else {
-					terminal.loadAddon(new CanvasAddon());
+				} catch {
+					// Keep xterm's DOM renderer when WebGL is unavailable.
 				}
-			} catch {
-				// Keep xterm's DOM renderer when accelerated rendering is unavailable.
 			}
 
-			const fit = () => fitAddon.fit();
-			fit();
-			resizeObserver = new ResizeObserver(() => {
-				fit();
-				if (terminalTransport === 'pty') {
-					terminalSocket?.emit('terminal:resize', { cols: terminal?.cols, rows: terminal?.rows });
-				}
-			});
+			fitAddon.fit();
+			// onResize below already forwards real col/row changes to the PTY.
+			resizeObserver = new ResizeObserver(() => fitAddon.fit());
 			resizeObserver.observe(terminalContainer);
 			if (terminalTransport === 'pty') {
 				terminal.onData((input) => terminalSocket?.emit('terminal:input', { data: input }));

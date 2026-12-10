@@ -157,6 +157,9 @@ this flow. The development gateway also forwards terminal WebSocket upgrades.
 
 ## Release operations
 
+Run `scripts/release.sh [patch|minor|major|X.Y.Z]` from a clean, pushed `main` to
+check, tag, and publish a release (the workflow below then publishes the image).
+
 Publish releases with `vMAJOR.MINOR.PATCH` tags, for example `v0.1.0`. The
 release workflow builds `Dockerfile`, publishes the version tag and `latest` to
 GHCR, attests image provenance, and uploads `compose.yaml`, `compose.https.yaml`,

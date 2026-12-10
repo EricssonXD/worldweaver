@@ -85,6 +85,8 @@ describe('Worldweaver updater', () => {
 			expect(args).toContain('worldweaver:test');
 			const script = args.at(-1)!;
 			expect(script).toContain("'up' '-d' '--no-deps' 'worldweaver'");
+			// Stale `created` copies are cleared before the first try and before the retry.
+			expect(script.match(/status=created \| xargs -r docker rm -f/g)).toHaveLength(2);
 			expect(script).toContain(join(root, 'state/worldweaver-update.json'));
 			expect(script).toContain('"state":"complete"');
 		} finally {

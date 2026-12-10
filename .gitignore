@@ -28,4 +28,4 @@ reference
 .pi-subagents
 .worktrees
 .context
-.memory
+.memory.worktrees/
