@@ -10,6 +10,8 @@
 	import * as Field from '$lib/components/ui/field';
 	import * as Select from '$lib/components/ui/select';
 	import { Separator } from '$lib/components/ui/separator';
+	import { Switch } from '$lib/components/ui/switch';
+	import SettingsRow from '$lib/components/settings-row.svelte';
 	import { untrack } from 'svelte';
 	import { Link as LinkIcon, Package, Search as SearchIcon } from '@lucide/svelte';
 	import { DEFAULT_INIT_MEMORY_MB, DEFAULT_MODDED_INIT_MEMORY_MB, DEFAULT_MEMORY_MB, DEFAULT_MODDED_MEMORY_MB, JAVA_VERSION_OPTIONS, MODDED_MINECRAFT_DRIVER_IDS } from '$lib/shared/constants';
@@ -188,21 +190,34 @@
 					</Field.Field>
 				{/if}
 
-				<Field.FieldGroup class="gap-4">
+				<Field.FieldGroup class="grid gap-4 sm:grid-cols-2">
 					<Field.Field><Field.FieldLabel for="displayName">Display name</Field.FieldLabel><Input id="displayName" name="displayName" bind:value={displayName} required placeholder="My Survival World" /></Field.Field>
 					<Field.Field><Field.FieldLabel for="slug">Folder slug</Field.FieldLabel><Input id="slug" name="slug" bind:value={slug} required placeholder="my-survival-world" /><Field.FieldDescription>Lowercase letters, numbers, and hyphens</Field.FieldDescription></Field.Field>
 				</Field.FieldGroup>
 				{#if isModded}<input type="hidden" name="minecraftVersion" value="LATEST" />{/if}
 				<Separator />
-				<Field.FieldGroup class="gap-4">
-					<Field.Field><Field.FieldLabel for="memoryMb">Maximum memory (MB)</Field.FieldLabel><Field.FieldDescription>{defaultMemoryMb / 1024} GB maximum default; adjust as needed.</Field.FieldDescription><Input id="memoryMb" name="memoryMb" type="number" bind:value={memoryMb} min="256" max="65536" /></Field.Field>
-					<Field.Field><Field.FieldLabel for="initMemoryMb">Initial memory (MB)</Field.FieldLabel><Field.FieldDescription>{defaultInitMemoryMb / 1024} GB initial default; must be below maximum.</Field.FieldDescription><Input id="initMemoryMb" name="initMemoryMb" type="number" bind:value={initMemoryMb} min="256" max="65536" /></Field.Field>
-					<Field.Field><Field.FieldLabel for="cpuLimit">CPU cores</Field.FieldLabel><Input id="cpuLimit" name="cpuLimit" type="number" bind:value={cpuLimit} min="1" max="64" /></Field.Field>
-					<Field.Field><Field.FieldLabel for="port">Port (0 = auto)</Field.FieldLabel><Input id="port" name="port" type="number" bind:value={port} min="0" max="65535" /></Field.Field>
-				</Field.FieldGroup>
+				<Field.FieldSet>
+					<Field.FieldLegend variant="label">Resources</Field.FieldLegend>
+					<Field.FieldDescription>Defaults: {defaultMemoryMb / 1024} GB maximum, {defaultInitMemoryMb / 1024} GB initial (must be below maximum).</Field.FieldDescription>
+					<div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+						<Field.Field><Field.FieldLabel for="memoryMb">Max memory (MB)</Field.FieldLabel><Input id="memoryMb" name="memoryMb" type="number" bind:value={memoryMb} min="256" max="65536" class="tabular-nums" /></Field.Field>
+						<Field.Field><Field.FieldLabel for="initMemoryMb">Initial (MB)</Field.FieldLabel><Input id="initMemoryMb" name="initMemoryMb" type="number" bind:value={initMemoryMb} min="256" max="65536" class="tabular-nums" /></Field.Field>
+						<Field.Field><Field.FieldLabel for="cpuLimit">CPU cores</Field.FieldLabel><Input id="cpuLimit" name="cpuLimit" type="number" bind:value={cpuLimit} min="1" max="64" class="tabular-nums" /></Field.Field>
+						<Field.Field><Field.FieldLabel for="port">Port (0 = auto)</Field.FieldLabel><Input id="port" name="port" type="number" bind:value={port} min="0" max="65535" class="tabular-nums" /></Field.Field>
+					</div>
+				</Field.FieldSet>
 				<Separator />
-				<Field.FieldGroup class="gap-4"><label class="flex items-center gap-2"><input type="checkbox" name="onlineMode" bind:checked={onlineMode} /><span class="text-sm">Online mode</span></label><label class="flex items-center gap-2"><input type="checkbox" name="whitelistEnabled" bind:checked={whitelistEnabled} /><span class="text-sm">Enable whitelist</span></label></Field.FieldGroup>
-				<div class="pt-4"><SubmitButton pending={pending.is('create')} pendingLabel="Creating…">Create server</SubmitButton></div>
+				<div class="-my-3 divide-y">
+					<SettingsRow label="Online mode" for="onlineMode" description="Players must sign in with a Minecraft account.">
+						<Switch id="onlineMode" bind:checked={onlineMode} />
+						<!-- The server treats a missing field as on, so off must be posted explicitly. -->
+						<input type="hidden" name="onlineMode" value={onlineMode ? 'on' : 'off'} />
+					</SettingsRow>
+					<SettingsRow label="Whitelist" for="whitelistEnabled" description="Only players on the whitelist can join.">
+						<Switch id="whitelistEnabled" name="whitelistEnabled" bind:checked={whitelistEnabled} />
+					</SettingsRow>
+				</div>
+				<div class="pt-2"><SubmitButton pending={pending.is('create')} pendingLabel="Creating…">Create server</SubmitButton></div>
 			</form>
 		</Card.Content>
 	</Card.Root>
