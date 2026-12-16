@@ -90,11 +90,11 @@ async function executeCreate(
 		}
 	}
 
-	const port = selectFreePort({
+	const port = manifest.runtime.ports.some((p) => p.hostPort <= 0) ? selectFreePort({
 		rangeStart: settings.tcp_port_start,
 		rangeEnd: settings.tcp_port_end,
 		usedPorts
-	});
+	}) : 0;
 
 	// Update manifest with selected port
 	const updatedManifest: ShardManifestV1 = {

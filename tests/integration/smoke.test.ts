@@ -488,8 +488,19 @@ describe('smoke tests', () => {
 		other.runtime.projectName = 'ww-port-conflict-fixture';
 		other.runtime.ports[0].hostPort = 25573;
 		writeFileSync(`${otherRoot}/shard.json`, JSON.stringify(other));
-		expect((await (await changePort('25573')).json())).toMatchObject({ type: 'failure', status: 409 });
-		expect(JSON.parse(readFileSync(`${shardRoot}/shard.json`, 'utf8')).runtime.ports[0].hostPort).toBe(25572);
+		const duplicateCreate = await fetch(`${baseUrl}/shards/new`, {
+			method: 'POST', headers, redirect: 'manual', body: new URLSearchParams({
+				driver: 'minecraft.paper', displayName: 'Duplicate Port', slug: 'duplicate-port',
+				minecraftVersion: '1.21.1', port: '25573'
+			})
+		});
+		expect(duplicateCreate.status).toBe(303);
+		expect(JSON.parse(readFileSync(`${TEST_ROOT}/servers/minecraft/duplicate-port/shard.json`, 'utf8')).runtime.ports[0].hostPort).toBe(25573);
+		const duplicatePort = await changePort('25573');
+		expect(duplicatePort.status).toBe(200);
+		expect((await duplicatePort.json()).type).toBe('success');
+		expect(JSON.parse(readFileSync(`${shardRoot}/shard.json`, 'utf8')).runtime.ports[0].hostPort).toBe(25573);
+		expect(readFileSync(`${shardRoot}/compose.yaml`, 'utf8')).toContain('25573:25565/tcp');
 		rmSync(otherRoot, { recursive: true });
 
 		const memoryUpdate = await fetch(`${baseUrl}/shards/${shardId}?/updateMemory`, {

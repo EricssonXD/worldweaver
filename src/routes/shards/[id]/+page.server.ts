@@ -442,9 +442,6 @@ const shardActions = {
 		if (!manifest) return fail(400, { message: 'Shard manifest not found' });
 		const index = manifest.runtime.ports.findIndex((port) => port.name === 'game');
 		if (index < 0) return fail(400, { message: 'Game port is not configured' });
-		if (scan.valid.some(({ manifest: other }) => other.runtime.ports.some((port, i) =>
-			(other.id !== manifest.id || i !== index) && port.hostPort === result.value
-		))) return fail(409, { message: 'Port is already assigned to a shard' });
 		const latest = getLatestOperation(getDatabaseSync(root), manifest.id);
 		if (latest?.kind === 'START_SHARD' && (latest.status === 'queued' || latest.status === 'running')) {
 			return fail(409, { message: 'Wait for the shard to finish starting before changing its port' });
