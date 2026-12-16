@@ -1,0 +1,38 @@
+{
+  "nextId": 4,
+  "tasks": [
+    {
+      "id": "1",
+      "subject": "Trace and verify the existing update flow",
+      "description": "Inspect version metadata, About UI, update checks and full update execution; identify risks and available end-to-end testing.",
+      "status": "completed",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1797428665258,
+      "updatedAt": 1797429490837
+    },
+    {
+      "id": "2",
+      "subject": "Implement version display and update prompt",
+      "description": "Show current version in About and automatically check for updates with user confirmation before updating.",
+      "status": "completed",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1797428668212,
+      "updatedAt": 1797429493945
+    },
+    {
+      "id": "3",
+      "subject": "Test and review the complete update flow",
+      "description": "Reviewed the flow, tested browser confirmation and production HTTP integration using fake Docker. Real Docker deployment/update remains unverified.",
+      "status": "in_progress",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1797428672215,
+      "updatedAt": 1797429904561
+    }
+  ]
+}
