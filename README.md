@@ -134,7 +134,7 @@ bun install --frozen-lockfile
 bun run dev
 ```
 
-Direct `bun run dev` serves HTTPS at <https://localhost:5173>; Docker development serves HTTPS at <https://localhost:25555> through the same Nginx WebSocket proxy used by production. A self-signed certificate warning is expected; the Docker development certificate is persisted under the configured data root. To test from another LAN interface, set `WORLDWEAVER_DEV_HTTPS_HOST`, `WORLDWEAVER_DEV_ORIGIN`, and `WORLDWEAVER_DEV_ORIGINS` in `.env` before starting. The LAN HTTPS Settings page still requires a production Compose deployment.
+Direct `bun run dev` (or `make dev`) serves HTTPS at <https://localhost:5173>; Docker development serves HTTPS at <https://localhost:25555> through the same Nginx WebSocket proxy used by production. A self-signed certificate warning is expected; the Docker development certificate is persisted under the configured data root. To test from another LAN interface, set `WORLDWEAVER_DEV_HTTPS_HOST`, `WORLDWEAVER_DEV_ORIGIN`, and `WORLDWEAVER_DEV_ORIGINS` in `.env` before starting. The LAN HTTPS Settings page still requires a production Compose deployment.
 
 For a local production image from a source checkout:
 
@@ -157,8 +157,10 @@ this flow. The development gateway also forwards terminal WebSocket upgrades.
 
 ## Release operations
 
-Run `scripts/release.sh [patch|minor|major|X.Y.Z]` from a clean, pushed `main` to
+Run `make release patch` for a patch release, or `scripts/release.sh
+[patch|minor|major|X.Y.Z]` for other versions, from a clean, pushed `main` to
 check, tag, and publish a release (the workflow below then publishes the image).
+These commands publish a GitHub Release; they are not dry runs.
 
 Publish releases with `vMAJOR.MINOR.PATCH` tags, for example `v0.1.0`. The
 release workflow builds `Dockerfile`, publishes the version tag and `latest` to
