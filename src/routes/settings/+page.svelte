@@ -9,6 +9,8 @@
 	import SettingsRow from '$lib/components/settings-row.svelte';
 	import ThemePicker from '$lib/components/theme-picker.svelte';
 	import { untrack } from 'svelte';
+	import { invalidateAll } from '$app/navigation';
+	import { confirmDialog } from '$lib/client/confirm.svelte';
 
 	let { data, form } = $props();
 	let configured = $state(untrack(() => data.curseforgeApiKey.configured));
@@ -18,6 +20,20 @@
 	let httpsApplyState = $state<string>(untrack(() => data.httpsSettingsApply.state));
 	let message = $state('');
 	let updateMessage = $state('');
+	let release = $state<{ latest: string | null; available: boolean; error: boolean } | null>(null);
+	$effect(() => {
+		void data.version;
+		fetch('/settings/update-check').then((response) => response.ok ? response.json() : Promise.reject()).then((value) => { release = value; }).catch(() => { release = { latest: null, available: false, error: true }; });
+	});
+	$effect(() => {
+		if (updateState !== 'updating' && updateState !== 'restarting') return;
+		const timer = setInterval(() => { void invalidateAll().catch(() => {}); }, 3000);
+		return () => clearInterval(timer);
+	});
+	$effect(() => {
+		updateState = data.updateStatus.state;
+		if (updateState === 'complete' || updateState === 'failed') updateMessage = data.updateStatus.message;
+	});
 	let httpsMessage = $state('');
 	const pending = new FormPending();
 
@@ -51,7 +67,11 @@
 		};
 	};
 
-	const submitUpdate = () => {
+	const submitUpdate = async ({ cancel }: { cancel: () => void }) => {
+		if (!(await confirmDialog({ title: 'Update Worldweaver?', description: 'Worldweaver will download the configured image and restart. The web interface will temporarily disconnect.', confirmLabel: 'Update and restart' }))) {
+			cancel();
+			return;
+		}
 		updateMessage = '';
 		return async ({ result, update }: { result: { type: string; data?: unknown }; update: (options: { reset: boolean; invalidateAll: boolean }) => Promise<void> }) => {
 			if (result.type === 'failure') {
@@ -89,6 +109,18 @@
 		</Card.Root>
 	</section>
 
+	<section aria-labelledby="about-heading" class="mb-6">
+		<h2 id="about-heading" class="mb-2 text-sm font-medium text-muted-foreground">About</h2>
+		<Card.Root class="py-1"><Card.Content class="divide-y">
+			<SettingsRow label="Running version" description="The version currently running.">{data.version === 'unknown' ? 'Unknown' : data.version}</SettingsRow>
+			<SettingsRow label="Worldweaver updates" description={release?.available ? `Official release ${release.latest} is available. Updates pull your configured image; pinned or custom images may not receive it.` : release?.error ? 'Could not check for updates for this build.' : release ? 'No newer published image is available.' : 'Checking for updates…'}>
+				<form method="post" action="?/update" use:enhance={pending.enhance('update', submitUpdate, { error: false })}>
+					<SubmitButton size="sm" variant="outline" pending={pending.is('update') || updateState === 'updating' || updateState === 'restarting'} pendingLabel={updateState === 'restarting' ? 'Restarting…' : updateState === 'updating' ? 'Downloading…' : 'Starting update…'}>Update Worldweaver</SubmitButton>
+				</form>
+			</SettingsRow>
+		</Card.Content></Card.Root>
+	</section>
+
 	<section aria-labelledby="general-heading" class="mb-6">
 		<h2 id="general-heading" class="mb-2 text-sm font-medium text-muted-foreground">General</h2>
 		<Card.Root class="py-1">
@@ -97,16 +129,6 @@
 					<form method="post" action="?/save" use:enhance={pending.enhance('save', submit, { error: false })} class="flex items-center gap-2">
 						<Input id="curseforgeApiKey" name="curseforgeApiKey" type="password" autocomplete="new-password" placeholder={configured ? 'New key to replace it' : 'Paste API key'} class="w-56" />
 						<SubmitButton size="sm" variant="outline" pending={pending.is('save')} pendingLabel="Saving…">Save</SubmitButton>
-					</form>
-				</SettingsRow>
-				<SettingsRow label="Worldweaver updates" description="Pull the latest published image and restart Worldweaver without the host shell.">
-					<form method="post" action="?/update" use:enhance={pending.enhance('update', submitUpdate, { error: false })}>
-						<SubmitButton
-							size="sm"
-							variant="outline"
-							pending={pending.is('update') || updateState === 'updating' || updateState === 'restarting'}
-							pendingLabel={updateState === 'restarting' ? 'Restarting…' : updateState === 'updating' ? 'Downloading…' : 'Starting update…'}
-						>Update Worldweaver</SubmitButton>
 					</form>
 				</SettingsRow>
 			</Card.Content>

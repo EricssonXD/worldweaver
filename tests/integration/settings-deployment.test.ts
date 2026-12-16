@@ -46,6 +46,13 @@ afterAll(async () => {
 });
 
 describe('Worldweaver self-update', () => {
+	it('checks safely without starting an update', async () => {
+		const before = dockerLog();
+		const response = await fetch(`${server.baseUrl}/settings/update-check`, { headers: { cookie: `session=${session}`, accept: 'application/json' } });
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ latest: null, available: false, error: true });
+		expect(dockerLog()).toBe(before);
+	});
 	it('recovers a stale updating status on boot and recreates through a detached helper', async () => {
 		expect(status('worldweaver-update.json').state).toBe('failed');
 

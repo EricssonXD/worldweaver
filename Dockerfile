@@ -38,6 +38,8 @@ RUN bun install --frozen-lockfile --production
 COPY --from=build /app/build ./build
 COPY --from=build /app/migrations ./migrations
 
+    ARG WORLDWEAVER_VERSION=unknown
+ENV WORLDWEAVER_VERSION=${WORLDWEAVER_VERSION}
 ENV NODE_ENV=production
 ENV HOME=/tmp
 ENV HOST=0.0.0.0

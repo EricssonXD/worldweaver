@@ -15,6 +15,7 @@ export function load() {
 	const root = resolveRoot();
 	return {
 		curseforgeApiKey: key ? { configured: true, preview: maskKey(key) } : { configured: false, preview: '' },
+		version: process.env.WORLDWEAVER_VERSION ?? 'unknown',
 		updateStatus: readWorldweaverUpdateStatus(root),
 		httpsSettings: readHttpsSettings(root),
 		httpsSettingsApply: readHttpsSettingsApplyStatus(root)
