@@ -9,13 +9,13 @@ describe('Makefile commands', () => {
 		expect(result.stdout).toContain('make release patch');
 	});
 	test('dev starts the existing dev script', () => {
-		const result = spawnSync('make', ['-n', 'dev'], { encoding: 'utf8' });
+		const result = spawnSync('make', ['--no-print-directory', '-n', 'dev'], { encoding: 'utf8' });
 		expect(result.status).toBe(0);
 		expect(result.stdout.trim()).toBe('bun run dev');
 	});
 
 	test('release patch invokes the existing release script once without publishing', () => {
-		const result = spawnSync('make', ['-n', 'release', 'patch'], { encoding: 'utf8' });
+		const result = spawnSync('make', ['--no-print-directory', '-n', 'release', 'patch'], { encoding: 'utf8' });
 		expect(result.status).toBe(0);
 		expect(result.stdout.trim()).toBe('./scripts/release.sh patch\n:');
 	});
