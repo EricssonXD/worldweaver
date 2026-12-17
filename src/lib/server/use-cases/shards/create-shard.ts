@@ -32,6 +32,8 @@ export interface CreateShardFormInput {
 	curseforgeFileId?: string;
 	ftbModpackId?: string;
 	ftbVersionId?: string;
+	/** Modrinth only: CDN URLs of mods the pack omits; resolved by the route, validated by the driver. */
+	missingModUrls?: string[];
 }
 
 /**

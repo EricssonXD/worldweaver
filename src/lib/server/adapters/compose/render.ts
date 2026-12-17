@@ -53,9 +53,11 @@ export function renderCompose(input: RenderComposeInput): string {
 		? `\nsecrets:\n  cf_api_key:\n    file: ${curseforgeSecretPath}\n`
 		: '';
 	const extras = supportsExtraMods(manifest);
+	// compose `environment` overrides env_file, so MODS (extras mount + missing-mod URLs) is built only here.
+	const mods = [...(extras ? [EXTRA_MODS_TARGET] : []), ...(spec.environment.MODS?.split(',').filter(Boolean) ?? [])];
 	const environment = [
 		...(curseforgeSecretPath ? [`      CF_API_KEY_FILE: ${CURSEFORGE_API_KEY_CONTAINER_PATH}`] : []),
-		...(extras ? [`      MODS: ${EXTRA_MODS_TARGET}`] : [])
+		...(extras && mods.length ? [`      MODS: ${mods.join(',')}`] : [])
 	];
 	const serviceEnvironment = environment.length ? `    environment:\n${environment.join('\n')}\n` : '';
 	const serviceSecret = curseforgeSecretPath ? '    secrets:\n      - cf_api_key\n' : '';

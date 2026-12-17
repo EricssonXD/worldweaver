@@ -58,7 +58,7 @@ export async function startServer(root: string, env: Record<string, string> = {}
 	const baseUrl = `http://127.0.0.1:${port}`;
 	const proc = spawn(process.execPath, ['./build/index.js'], {
 		cwd: PROJECT_ROOT,
-		env: { ...process.env, NODE_ENV: 'production', WORLDWEAVER_ROOT: root, WORLDWEAVER_TERMINAL_TRANSPORT: 'legacy', ORIGIN: baseUrl, PORT: String(port), HOST: '127.0.0.1', ...env },
+		env: { ...process.env, NODE_ENV: 'production', WORLDWEAVER_ROOT: root, WORLDWEAVER_TERMINAL_TRANSPORT: 'legacy', WORLDWEAVER_START_READINESS_TIMEOUT_MS: '500', ORIGIN: baseUrl, PORT: String(port), HOST: '127.0.0.1', ...env },
 		stdio: ['ignore', 'ignore', 'pipe']
 	});
 	liveServers.add(proc);

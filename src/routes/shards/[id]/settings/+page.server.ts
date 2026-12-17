@@ -24,7 +24,7 @@ export function load({ params }: { params: { id: string } }) {
 	if (extrasEnabled) {
 		try {
 			extras = listExtraMods(dataDir);
-			copiedExtras = trackedExtraMods(dataDir);
+			copiedExtras = trackedExtraMods(dataDir, manifest);
 			const { minecraft, loader } = installedExtraModPack(dataDir, manifest);
 			pack = { minecraft, loader };
 		} catch (cause) {

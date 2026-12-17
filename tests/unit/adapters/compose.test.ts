@@ -194,6 +194,31 @@ describe('renderCompose', () => {
 	});
 });
 
+describe('renderCompose MODS', () => {
+	const url = 'https://edge.forgecdn.net/files/7296/748/ftb-library-forge-2001.2.12.jar';
+	const paren = 'https://mediafilez.forgecdn.net/files/5000/123/BalloonBox1.20.1(Forge)vs.1.0.3.jar';
+	const modrinth: ShardManifestV1 = {
+		...validManifest, driver: 'minecraft.modrinth',
+		game: { version: '1.21', modpackProjectId: 'p', modpackVersionId: 'v' }
+	};
+	const render = (manifest: ShardManifestV1, MODS?: string) => renderCompose({
+		manifest, spec: { ...validSpec, environment: { ...validSpec.environment, ...(MODS ? { MODS } : {}) } },
+		workspacePath: '/tmp/s', dataPath: '/tmp/s/data', envFilePath: '/tmp/s/.env'
+	});
+
+	it('merges /extras with URLs in the compose environment', () => {
+		expect(render(modrinth, `${url},${paren}`)).toContain(`      MODS: /extras,${url},${paren}\n`);
+	});
+	it('keeps /extras alone when there are no URLs', () => {
+		expect(render(modrinth)).toContain('      MODS: /extras\n');
+	});
+	it('leaves URLs to env_file when the extras mount is unsupported', () => {
+		const yaml = render(validManifest, url);
+		expect(yaml).not.toContain('MODS:');
+		expect(formatEnvFile({ MODS: `${url},${paren}` })).toBe(`MODS=${url},${paren}\n`);
+	});
+});
+
 describe('formatEnvFile', () => {
 	it('renders one KEY=value line per entry', () => {
 		expect(formatEnvFile({ EULA: 'TRUE', CF_SLUG: 'atm8' })).toBe('EULA=TRUE\nCF_SLUG=atm8\n');

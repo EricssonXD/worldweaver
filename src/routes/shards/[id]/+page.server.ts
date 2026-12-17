@@ -12,6 +12,8 @@ import { runProcess, spawnProcess } from '$lib/server/adapters/runtime/process-r
 import { getAppServices } from '$lib/server/composition';
 import { type DerivedRuntimeState } from '$lib/server/core/runtime-state';
 import type { ShardManifestV1 } from '$lib/server/core/shard';
+import type { ServerDriver } from '$lib/server/contracts/server-driver';
+import { startWithClientModRetry, containerOutcomeWaiter, containerLogReader } from '$lib/server/operations/client-mod-retry';
 import { getTerminalTransport, isPtyTerminalEnabled } from '$lib/server/terminal/config';
 import { dispatchTerminalCommand } from '$lib/server/terminal/command';
 import { ensureTerminalSession, releaseTerminalSession, sendTerminalInput } from '$lib/server/terminal/socket';
@@ -188,7 +190,9 @@ const shardActions = {
 			db,
 			operationId,
 			progress,
-			controller
+			controller,
+			// Modrinth packs may ship client-only jars that crash the server; the start loop excludes them.
+			clientModRetry: manifest.driver === 'minecraft.modrinth' ? { shardRoot: entry.shardRoot, driver, manifest } : undefined
 		});
 
 		return { success: true, runtimeState: 'starting' };
@@ -536,7 +540,7 @@ const shardActions = {
 		const inconsistent = await mutationBlocked(entry.manifest);
 		if (inconsistent) return inconsistent;
 
-		assertExtraModsAllowPackUpdate(join(entry.shardRoot, 'data'));
+		assertExtraModsAllowPackUpdate(join(entry.shardRoot, 'data'), entry.manifest);
 		const db = getDatabaseSync(root);
 		const operationId = crypto.randomUUID();
 		createOperation(db, operationId, 'UPDATE_SHARD', entry.manifest.id, shardFamily(entry.manifest.driver), entry.manifest.slug);
@@ -570,7 +574,7 @@ const shardActions = {
 			return fail(400, { message: 'Invalid mod filename' });
 		}
 		const dataDir = join(entry.shardRoot, 'data');
-		const extraNames = new Set([...listExtraMods(dataDir), ...trackedExtraMods(dataDir)].map((name) => name.toLowerCase()));
+		const extraNames = new Set([...listExtraMods(dataDir), ...trackedExtraMods(dataDir, entry.manifest)].map((name) => name.toLowerCase()));
 		if (filenames.some((filename) => extraNames.has(filename.toLowerCase()))) {
 			return fail(409, { message: 'Use the extra mods list to remove this mod' });
 		}
@@ -800,6 +804,7 @@ interface StartRun {
 	operationId: string;
 	progress: import('$lib/server/startup-state').StartupProgress;
 	controller: AbortController;
+	clientModRetry?: { shardRoot: string; driver: ServerDriver; manifest: ShardManifestV1 };
 }
 
 /** Write a line to the shared progress buffer and update the DB stage. */
@@ -846,6 +851,20 @@ async function runStart(task: StartRun): Promise<void> {
 
 		// Phase 2: Start container
 		writeProgress(task.progress, task.db, task.operationId, 'starting', 'Starting Docker container');
+		if (task.clientModRetry) {
+			const { shardRoot, driver, manifest } = task.clientModRetry;
+			await startWithClientModRetry({
+				shardRoot, driver, runtime: task.runtime, signal: task.controller.signal,
+				waitOutcome: containerOutcomeWaiter(task.runtime, manifest, { readLog: containerLogReader(task.runtime, task.containerName), signal: task.controller.signal, timeoutMs: Number(process.env.WORLDWEAVER_START_READINESS_TIMEOUT_MS) || undefined }),
+				readLog: containerLogReader(task.runtime, task.containerName),
+				onStage: (text) => writeProgress(task.progress, task.db, task.operationId, 'excluding-client-mod', text)
+			});
+			completeOperation(task.db, task.operationId, 'succeeded', 'Minecraft server is running');
+			writeAuditEvent(task.db, 'shard.start', task.shardSlug, { shardId: task.shardId });
+			writeProgress(task.progress, task.db, task.operationId, 'running', 'Minecraft server is running');
+			finishStartup(task.shardId, task.progress);
+			return;
+		}
 		await task.runtime.up(task.composeFile, task.projectName, task.controller.signal);
 		writeProgress(task.progress, task.db, task.operationId, 'waiting', 'Waiting for Minecraft container');
 

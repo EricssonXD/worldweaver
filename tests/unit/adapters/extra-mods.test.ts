@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { assertExtraModsAllowPackUpdate, assertExtraModsReady, installedExtraModPack, installExtraMod, listExtraMods, prepareExtraModsMount, removeExtraMod } from '../../../src/lib/server/adapters/filesystem/extra-mods';
+import { assertExtraModsAllowPackUpdate, assertExtraModsReady, installedExtraModPack, installExtraMod, listExtraMods, prepareExtraModsMount, removeExtraMod, trackedExtraMods, assertExtraModPathMutable } from '../../../src/lib/server/adapters/filesystem/extra-mods';
 import { EXTRA_MODS_COPY_MANIFEST, EXTRA_MODS_DIRECTORY } from '../../../src/lib/server/core/extra-mods';
 import type { ShardManifestV1 } from '../../../src/lib/server/core/shard';
 import { ModrinthDriver } from '../../../src/lib/server/drivers/minecraft-modrinth';
@@ -73,7 +73,7 @@ describe('managed extra mods', () => {
 		expect(compose).toContain('MODS: /extras');
 		expect(compose).toContain(`source: "${join(data, EXTRA_MODS_DIRECTORY)}"\n        target: /extras\n        read_only: true`);
 		expect(() => removeExtraMod(data, shard, 'pack.jar')).toThrow('Extra mod not found');
-		expect(() => assertExtraModsAllowPackUpdate(data)).toThrow('Remove extra mods');
+		expect(() => assertExtraModsAllowPackUpdate(data, shard)).toThrow('Remove extra mods');
 		const runtime = join(data, 'mods', 'extra.jar');
 		const tracker = join(data, 'mods', EXTRA_MODS_COPY_MANIFEST);
 		writeFileSync(tracker, JSON.stringify({ files: ['extra.jar'] }));
@@ -90,7 +90,7 @@ describe('managed extra mods', () => {
 		expect(existsSync(runtime)).toBe(false);
 		expect(existsSync(tracker)).toBe(false);
 		expect(existsSync(join(data, 'mods', 'pack.jar.disabled'))).toBe(true);
-		expect(() => assertExtraModsAllowPackUpdate(data)).not.toThrow();
+		expect(() => assertExtraModsAllowPackUpdate(data, shard)).not.toThrow();
 		prepareExtraModsMount(data, shard);
 		generateCompose(root, shard, ModrinthDriver);
 		expect(readFileSync(join(root, 'compose.yaml'), 'utf8')).toBe(compose);
@@ -120,5 +120,40 @@ describe('managed extra mods', () => {
 		expect(installedExtraModPack(data, shard)).toMatchObject({ minecraft: '1.21.1', loader: 'neoforge' });
 		writeFileSync(join(data, '.curseforge-manifest.json'), JSON.stringify({ slug: 'cf-pack', fileId: 123, minecraftVersion: '1.20.1', modLoaderId: 'fabric-0.19.5', files: [] }));
 		expect(installedExtraModPack(data, shard)).toMatchObject({ minecraft: '1.20.1', loader: 'fabric' });
+	});
+	describe('itzg URL-downloaded jars', () => {
+		const urlNames = ['cupboard-1.20.1-2.7.jar', 'BalloonBox1.20.1(Forge)vs.1.0.3.jar'];
+		const urlManifest = (files: string[]) => writeFileSync(join(data, 'mods', EXTRA_MODS_COPY_MANIFEST), JSON.stringify({ '@type': 'x', timestamp: 1, files }));
+		beforeEach(() => {
+			shard.game.missingModUrls = ['https://cdn.modrinth.com/data/a/versions/b/cupboard-1.20.1-2.7.jar', 'https://cdn.modrinth.com/data/c/versions/d/BalloonBox1.20.1%28Forge%29vs.1.0.3.jar?x=1'];
+			installExtraMod(data, shard, 'extra.jar', modJar('extra'));
+			for (const name of urlNames) writeFileSync(join(data, 'mods', name), modJar(name));
+			urlManifest([...urlNames, 'extra.jar']);
+		});
+
+		it('ignores URL jars everywhere while tracking the real extra', () => {
+			expect(trackedExtraMods(data, shard)).toEqual(['extra.jar']);
+			expect(() => assertExtraModsReady(data, shard)).not.toThrow();
+			expect(() => prepareExtraModsMount(data, shard)).not.toThrow();
+			expect(() => assertExtraModPathMutable(data, 'mods/cupboard-1.20.1-2.7.jar', shard)).not.toThrow();
+			expect(() => assertExtraModPathMutable(data, 'mods/extra.jar', shard)).toThrow('Settings');
+			expect(() => installExtraMod(data, shard, 'cupboard-1.20.1-2.7.jar', modJar('other'))).toThrow('uses that filename');
+		});
+
+		it('removeExtraMod preserves URL entries', () => {
+			removeExtraMod(data, shard, 'extra.jar');
+			expect(JSON.parse(readFileSync(join(data, 'mods', EXTRA_MODS_COPY_MANIFEST), 'utf8')).files).toEqual(urlNames);
+		});
+
+		it('still rejects tracked non-URL jars without a source', () => {
+			urlManifest([...urlNames, 'extra.jar', 'legacy.jar']);
+			expect(() => assertExtraModsReady(data, shard)).toThrow('no managed source');
+		});
+
+		it('counts only real extras toward the cap', () => {
+			urlManifest([...urlNames, 'extra.jar', ...Array.from({ length: 31 }, (_, i) => `u${i}.jar`)]);
+			shard.game.missingModUrls = [...(shard.game.missingModUrls as string[]), ...Array.from({ length: 31 }, (_, i) => `https://x.test/u${i}.jar`)];
+			expect(trackedExtraMods(data, shard)).toEqual(['extra.jar']);
+		});
 	});
 });
