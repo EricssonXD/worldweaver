@@ -7,7 +7,7 @@ import { WorldweaverError } from '$lib/server/core/errors';
 import { findClientCrashJars } from '$lib/server/core/client-mod-crash';
 import { readManifest, writeManifest } from '$lib/server/adapters/filesystem/manifest-repo';
 import { generateCompose } from '$lib/server/adapters/compose/write-shard';
-import { clientReferenceRatio } from '$lib/server/adapters/filesystem/client-mod-scan';
+import { clientReferenceRatio, listDeclaredClientOnlyJars } from '$lib/server/adapters/filesystem/client-mod-scan';
 
 export const MAX_CLIENT_MOD_RETRIES = 10;
 
@@ -21,6 +21,8 @@ export interface ClientModRetryDeps {
 	readLog(): Promise<string>;
 	onStage?(text: string): void;
 	signal?: AbortSignal;
+	/** Jars whose own metadata declares them client-only; defaults to reading mods.toml / fabric.mod.json. */
+	declaredClientOnly?(modsDir: string): string[];
 	/** Ranking hint for several candidate jars; defaults to the class-bytes scan. */
 	score?(jarPath: string): number;
 }
@@ -55,19 +57,22 @@ export async function startWithClientModRetry(deps: ClientModRetryDeps): Promise
 				if (ratio > best) { best = ratio; jar = name; }
 			}
 		}
+		// Cheap pre-pass: jars that say they are client-only go in the same restart as the crash culprit.
+		const declared = (deps.declaredClientOnly ?? listDeclaredClientOnlyJars)(modsDir).filter((name) => !excluded.includes(name) && name !== jar);
 		const summary = excluded.length ? ` Excluded client-only mods: ${excluded.join(', ')}.` : '';
 		const last = log.trim().split(/\r?\n/).slice(-3).join(' | ').slice(0, 500);
-		if (!jar) {
+		if (!jar && !declared.length) {
 			throw new WorldweaverError('DOCKER_COMMAND_FAILED', `Minecraft container exited during startup.${summary} Last log: ${last}`);
 		}
 		if (attempt >= MAX_CLIENT_MOD_RETRIES) {
-			throw new WorldweaverError('DOCKER_COMMAND_FAILED', `Server still crashes on client-only mods after ${MAX_CLIENT_MOD_RETRIES} retries.${summary} Last failing mod: ${jar}. Last log: ${last}`);
+			throw new WorldweaverError('DOCKER_COMMAND_FAILED', `Server still crashes on client-only mods after ${MAX_CLIENT_MOD_RETRIES} retries.${summary} Last failing mod: ${jar ?? declared[0]}. Last log: ${last}`);
 		}
+		const now = [...(jar ? [jar] : []), ...declared];
 
-		deps.onStage?.(`Excluding client-only mod ${jar} (attempt ${attempt + 1}/${MAX_CLIENT_MOD_RETRIES})`);
+		deps.onStage?.(`Excluding client-only mod${now.length > 1 ? 's' : ''} ${now.length > 3 ? `${now.slice(0, 3).join(', ')} +${now.length - 3} more` : now.join(', ')} (attempt ${attempt + 1}/${MAX_CLIENT_MOD_RETRIES})`);
 		await runtime.down(composeFile, manifest.runtime.projectName); // fresh container, fresh logs
-		rmSync(join(modsDir, jar), { force: true }); // the exclusion env keeps the installer from restoring it
-		manifest = { ...manifest, game: { ...manifest.game, excludedClientMods: [...excluded, jar] } };
+		for (const name of now) rmSync(join(modsDir, name), { force: true }); // the exclusion env keeps the installer from restoring it
+		manifest = { ...manifest, game: { ...manifest.game, excludedClientMods: [...excluded, ...now] } };
 		writeManifest(shardRoot, manifest);
 		generateCompose(shardRoot, manifest, driver);
 	}

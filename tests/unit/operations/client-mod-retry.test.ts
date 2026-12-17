@@ -122,6 +122,43 @@ describe('excluded client mods vs extra mods', () => {
 	});
 });
 
+describe('metadata pre-pass', () => {
+	it('excludes jars that declare client-only in the same restart as the crash culprit', async () => {
+		setup(['controllable-1.jar', 'declared-a.jar', 'declared-b.jar', 'fine-3.jar']);
+		const runtime = fakeRuntime();
+		const stages: string[] = [];
+		let starts = 0;
+		const manifest = await startWithClientModRetry({
+			shardRoot: ROOT, driver: ModrinthDriver, runtime,
+			waitOutcome: async () => (++starts === 1 ? 'exited' : 'ready'),
+			readLog: async () => crashLog('controllable-1.jar'),
+			declaredClientOnly: () => ['declared-a.jar', 'declared-b.jar'],
+			onStage: (t) => stages.push(t)
+		});
+		expect(starts).toBe(2);
+		expect(manifest.game.excludedClientMods).toEqual(['controllable-1.jar', 'declared-a.jar', 'declared-b.jar']);
+		expect(existsSync(join(MODS, 'declared-a.jar'))).toBe(false);
+		expect(existsSync(join(MODS, 'fine-3.jar'))).toBe(true);
+		expect(stages[0]).toContain('controllable-1.jar');
+		expect(readFileSync(join(ROOT, '.env'), 'utf8')).toContain('declared-b.jar');
+	});
+	it('still retries when only metadata names a jar (no recognised crash), and fails when neither does', async () => {
+		setup(['declared-a.jar']);
+		let starts = 0;
+		const manifest = await startWithClientModRetry({
+			shardRoot: ROOT, driver: ModrinthDriver, runtime: fakeRuntime(),
+			waitOutcome: async () => (++starts === 1 ? 'exited' : 'ready'), readLog: async () => 'something else died',
+			declaredClientOnly: () => ['declared-a.jar']
+		});
+		expect(manifest.game.excludedClientMods).toEqual(['declared-a.jar']);
+		let failed = '';
+		try {
+			await startWithClientModRetry({ shardRoot: ROOT, driver: ModrinthDriver, runtime: fakeRuntime(), waitOutcome: async () => 'exited', readLog: async () => 'something else died', declaredClientOnly: () => [] });
+		} catch (e) { failed = (e as Error).message; }
+		expect(failed).toContain('exited during startup');
+	});
+});
+
 describe('containerOutcomeWaiter', () => {
 	const manifest = { runtime: { containerName: 'c' } } as any;
 	const run = (states: string[], logs: string[]) => {
