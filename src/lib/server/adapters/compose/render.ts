@@ -55,7 +55,9 @@ export function renderCompose(input: RenderComposeInput): string {
 	const extras = supportsExtraMods(manifest);
 	// compose `environment` overrides env_file, so MODS (extras mount + missing-mod URLs) is built only here.
 	const mods = [...(extras ? [EXTRA_MODS_TARGET] : []), ...(spec.environment.MODS?.split(',').filter(Boolean) ?? [])];
+	// Follow the host's timezone so in-game time and log timestamps match the machine.
 	const environment = [
+		`      TZ: ${Intl.DateTimeFormat().resolvedOptions().timeZone}`,
 		...(curseforgeSecretPath ? [`      CF_API_KEY_FILE: ${CURSEFORGE_API_KEY_CONTAINER_PATH}`] : []),
 		...(extras && mods.length ? [`      MODS: ${mods.join(',')}`] : [])
 	];

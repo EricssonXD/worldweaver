@@ -3,18 +3,18 @@
 	import { Button } from '$lib/components/ui/button';
 	import { enhance } from '$app/forms';
 	import { untrack } from 'svelte';
-	import { Activity, AlertTriangle, ArrowUpRight, Cpu, HardDrive, Plus, Server } from '@lucide/svelte';
+	import { Activity, AlertTriangle, ArrowUpRight, Cpu, HardDrive, Plus, Server, Users } from '@lucide/svelte';
 	import ShardStatus from '$lib/components/shard-status.svelte';
 	import SubmitButton from '$lib/components/submit-button.svelte';
 	import { FormPending } from '$lib/client/form-pending.svelte';
 	import { confirmDialog } from '$lib/client/confirm.svelte';
-	import { getCachedStats, cacheStats, clearCachedStats } from '$lib/client/stats-cache';
+	import { getCachedStats, cacheStats, clearCachedStats, type UsageStats } from '$lib/client/stats-cache';
 
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import type { PageData } from './$types';
 	let { data, ownerId, pendingRuntime = false }: { data: Omit<Awaited<PageData['dashboard']>, 'reconcile'> & { reconcile: Awaited<PageData['dashboard']>['reconcile'] | null }; ownerId: number | undefined; pendingRuntime?: boolean } = $props();
 	let { shards = [], reconcile } = $derived(data);
-	let statsByShard = $state<Record<string, NonNullable<(typeof shards)[number]['stats']>>>({});
+	let statsByShard = $state<Record<string, UsageStats>>({});
 	let loadingStats = $state<Record<string, boolean>>({});
 
 	// Re-fetch only when ids/states change, not whenever `data` gets a new object identity (that aborted in-flight requests).
@@ -238,7 +238,7 @@
 							</Card.Header>
 							<Card.Content class="mt-auto">
 								{#if pendingRuntime && !statsByShard[shard.id]}<Skeleton class="h-20 w-full rounded-2xl" />{:else}
-								<div class="grid grid-cols-2 gap-2 rounded-2xl border bg-muted/25 p-3">
+								<div class="grid grid-cols-3 gap-2 rounded-2xl border bg-muted/25 p-3">
 									<div>
 										<div class="flex items-center gap-1.5 text-xs text-muted-foreground"><Cpu class="size-3.5" /> CPU</div>
 										<p class:animate-pulse={loadingStats[shard.id] && !!statsByShard[shard.id]} class="mt-2 text-lg font-semibold tracking-tight tabular-nums motion-reduce:animate-none">{statsByShard[shard.id]?.cpuPercent != null ? `${statsByShard[shard.id].cpuPercent!.toFixed(1)}%` : '—'}</p>
@@ -248,6 +248,11 @@
 										<div class="flex items-center gap-1.5 text-xs text-muted-foreground"><HardDrive class="size-3.5" /> Memory</div>
 										<p class:animate-pulse={loadingStats[shard.id] && !!statsByShard[shard.id]} class="mt-2 text-lg font-semibold tracking-tight tabular-nums motion-reduce:animate-none">{statsByShard[shard.id] ? formatMemory(statsByShard[shard.id].memoryMb) : formatMemory(shard.memoryMb)}</p>
 										<p class="mt-0.5 text-[11px] text-muted-foreground">{statsByShard[shard.id] ? `of ${formatMemory(shard.memoryMb)}` : 'Allocated limit'}</p>
+									</div>
+									<div>
+										<div class="flex items-center gap-1.5 text-xs text-muted-foreground"><Users class="size-3.5" /> Players</div>
+										<p class:animate-pulse={loadingStats[shard.id] && !!statsByShard[shard.id]} class="mt-2 text-lg font-semibold tracking-tight tabular-nums motion-reduce:animate-none">{statsByShard[shard.id]?.players ? statsByShard[shard.id].players!.online : '—'}</p>
+										<p class="mt-0.5 text-[11px] text-muted-foreground">{statsByShard[shard.id]?.players ? `of ${statsByShard[shard.id].players!.max}` : shard.runtimeState === 'running' ? 'Unavailable' : 'Server offline'}</p>
 									</div>
 								</div>
 								{/if}

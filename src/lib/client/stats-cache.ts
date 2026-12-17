@@ -1,4 +1,4 @@
-export type UsageStats = { cpuPercent: number | null; memoryMb: number; memoryPercent: number };
+export type UsageStats = { cpuPercent: number | null; memoryMb: number; memoryPercent: number; players?: { online: number; max: number } | null };
 
 const cache = new Map<string, UsageStats>();
 const keyFor = (owner: number, shard: string) => `worldweaver:stats:${JSON.stringify([owner, shard])}`;
