@@ -2,6 +2,7 @@
 	import { enhance } from '$app/forms';
 	import * as Card from '$lib/components/ui/card';
 	import { Button, buttonVariants } from '$lib/components/ui/button';
+	import * as AlertDialog from '$lib/components/ui/alert-dialog';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
 	import ShardStatus from '$lib/components/shard-status.svelte';
 	import SubmitButton from '$lib/components/submit-button.svelte';
@@ -440,6 +441,8 @@
 	// Failures already print to the terminal; the toast makes them visible when it is scrolled away.
 	const lifecycle = (key: string) => pending.enhance(key, submitAction, { success: actionToasts[key.split(':')[0]] });
 
+	let portConflict = $state<{ id: string; name: string; port: number } | null>(null);
+
 	const submitAction: ActionSubmit = () => {
 		return async ({ result, update }) => {
 			if (result.type === 'success') {
@@ -449,12 +452,25 @@
 				}
 				if (action.terminalReconnect && terminalTransport === 'pty') disconnectPty();
 			} else if (result.type === 'failure') {
+				portConflict = (result.data as { portConflict?: { id: string; name: string; port: number } })?.portConflict ?? null;
 				writeTerminal(`\r\n[ERROR] ${(result.data as { message?: string })?.message ?? 'Action failed'}`);
 			}
 			await update({ reset: false, invalidateAll: false });
 		};
 	};
 </script>
+
+<AlertDialog.Root open={portConflict !== null} onOpenChange={(open) => { if (!open) portConflict = null; }}>
+	<AlertDialog.Content>
+		<AlertDialog.Header>
+			<AlertDialog.Title>Port {portConflict?.port} is in use</AlertDialog.Title>
+			<AlertDialog.Description>
+				The server <a class="font-medium underline" href={`/shards/${portConflict?.id}`}>{portConflict?.name}</a> using the same port is already running. Stop it or change this server's port, then start again.
+			</AlertDialog.Description>
+		</AlertDialog.Header>
+		<AlertDialog.Footer><AlertDialog.Cancel>Close</AlertDialog.Cancel></AlertDialog.Footer>
+	</AlertDialog.Content>
+</AlertDialog.Root>
 
 <div class="mx-auto max-w-6xl p-4 sm:p-6">
 	<ShardNavigation />
@@ -544,8 +560,9 @@
 				<Button href={`/shards/${shard.id}/files`} variant="outline">Files</Button>
 			</div>
 			<!-- Health stats share the header card: three one-value cards took a whole row. -->
-			<dl class="mt-5 grid grid-cols-3 gap-4 border-t pt-4 text-sm" aria-label="Shard health">
+			<dl class="mt-5 grid grid-cols-2 gap-4 border-t pt-4 text-sm sm:grid-cols-4" aria-label="Shard health">
 				<div><dt class="text-xs text-muted-foreground">CPU{#if statsLoading && stats} <span>· Updating…</span>{/if}</dt><dd class:animate-pulse={statsLoading && !!stats} class="font-medium tabular-nums motion-reduce:animate-none">{stats?.cpuPercent != null ? `${stats.cpuPercent.toFixed(1)}%` : 'Unavailable'}</dd></div>
+				<div><dt class="text-xs text-muted-foreground">Players</dt><dd class="font-medium tabular-nums">{stats?.players ? `${stats.players.online} / ${stats.players.max}` : 'Unavailable'}</dd></div>
 				<div><dt class="text-xs text-muted-foreground">Memory</dt><dd class:animate-pulse={statsLoading && !!stats} class="font-medium tabular-nums motion-reduce:animate-none">{stats ? `${stats.memoryMb.toFixed(0)} / ${shard.memoryMb} MB` : `${(shard.memoryMb / 1024).toFixed(1)} GB allocated`}</dd></div>
 				<div><dt class="text-xs text-muted-foreground">Auto-restart</dt><dd class="font-medium">{shard.autoRestart ? 'Enabled' : 'Disabled'}</dd></div>
 			</dl>

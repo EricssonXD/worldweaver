@@ -550,7 +550,7 @@ describe('smoke tests', () => {
 		expect(await runningList.text()).toContain('data-state="running"');
 		const runningPort = await changePort('25574');
 		expect(runningPort.status).toBe(200);
-		expect((await runningPort.json()).data).toContain('restarted');
+		expect((await runningPort.json()).data).not.toContain('restarted'); // saved only; applies on next restart
 		expect(readFileSync(`${shardRoot}/compose.yaml`, 'utf8')).toContain('25574:25565/tcp');
 		expect(JSON.parse(readFileSync(`${shardRoot}/shard.json`, 'utf8')).runtime.ports[0].hostPort).toBe(25574);
 		expect(startedHtml).toContain('action="?/cancel"');

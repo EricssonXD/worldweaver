@@ -27,6 +27,7 @@
 	let autoRestartForm = $state<HTMLFormElement>();
 	let deleteOpen = $state(false);
 	const pending = new FormPending();
+	const restartToast = { success: () => 'Saved. Restart the server to apply', error: false as const };
 	const savedToast = { success: (data?: Record<string, unknown>) => (data?.restarted ? 'Saved and restarted the server' : 'Saved'), error: false as const };
 	const javaLabel = (version: string) => (version === 'auto' ? 'Auto (recommended)' : `Java ${version}`);
 	const versionLabel = (version: { versionNumber: string; loader: string | null; gameVersions: string[] }) => `${version.versionNumber} · ${version.loader ?? 'auto'} · MC ${version.gameVersions?.[0] ?? '?'}`;
@@ -103,14 +104,14 @@
 		<h2 id="runtime-heading" class="mb-2 text-sm font-medium text-muted-foreground">Runtime</h2>
 		<Card.Root class="py-1">
 			<Card.Content class="divide-y">
-				<SettingsRow label="Game server port" for="port" description="Restarts a running shard. Players must connect using the new port.">
-					<form method="post" action={`/shards/${shard.id}?/updatePort`} use:enhance={pending.enhance('port', submitAction, savedToast)} class="flex items-center gap-2">
+				<SettingsRow label="Game server port" for="port" description="Takes effect on the next restart; a running server is not changed. Players must connect using the new port.">
+					<form method="post" action={`/shards/${shard.id}?/updatePort`} use:enhance={pending.enhance('port', submitAction, restartToast)} class="flex items-center gap-2">
 						<Input id="port" name="port" type="number" bind:value={port} min="1" max="65535" required class="w-28 tabular-nums" />
 						{#if port !== shard.port || pending.is('port')}<SubmitButton size="sm" pending={pending.is('port')} pendingLabel="Saving…">Save</SubmitButton>{/if}
 					</form>
 				</SettingsRow>
-				<SettingsRow label="Memory allocation" for="memoryMb" description={`Maximum ${(memoryMb / 1024).toFixed(1)} GB, initial ${(initMemoryMb / 1024).toFixed(1)} GB (below maximum). Restarts a running shard.`}>
-					<form method="post" action={`/shards/${shard.id}?/updateMemory`} use:enhance={pending.enhance('memory', submitAction, savedToast)} class="flex flex-wrap items-center gap-2">
+				<SettingsRow label="Memory allocation" for="memoryMb" description={`Maximum ${(memoryMb / 1024).toFixed(1)} GB, initial ${(initMemoryMb / 1024).toFixed(1)} GB (below maximum). Takes effect on the next restart.`}>
+					<form method="post" action={`/shards/${shard.id}?/updateMemory`} use:enhance={pending.enhance('memory', submitAction, restartToast)} class="flex flex-wrap items-center gap-2">
 						<label class="flex items-center gap-1.5 text-xs text-muted-foreground">Max<Input id="memoryMb" name="memoryMb" type="number" bind:value={memoryMb} min="256" max="65536" required class="w-24 tabular-nums" aria-label="Maximum memory (MB)" /></label>
 						<label class="flex items-center gap-1.5 text-xs text-muted-foreground">Initial<Input id="initMemoryMb" name="initMemoryMb" type="number" bind:value={initMemoryMb} min="256" max="65536" required class="w-24 tabular-nums" aria-label="Initial memory (MB)" /></label>
 						<span class="text-xs text-muted-foreground">MB</span>
@@ -118,8 +119,8 @@
 					</form>
 				</SettingsRow>
 				{#if shard.javaVersion !== null}
-					<SettingsRow label="Java version" for="javaVersion" description="Auto picks the image from the Minecraft version. Override for older modpacks.">
-						<form method="post" action={`/shards/${shard.id}?/updateJavaVersion`} use:enhance={pending.enhance('java', submitAction, savedToast)} class="flex items-center gap-2">
+					<SettingsRow label="Java version" for="javaVersion" description="Auto picks the image from the Minecraft version. Override for older modpacks. Takes effect on the next restart.">
+						<form method="post" action={`/shards/${shard.id}?/updateJavaVersion`} use:enhance={pending.enhance('java', submitAction, restartToast)} class="flex items-center gap-2">
 							<Select.Root type="single" name="javaVersion" items={JAVA_VERSION_OPTIONS.map((version) => ({ value: version, label: javaLabel(version) }))} bind:value={javaVersion}>
 								<Select.Trigger id="javaVersion" class="w-48" aria-label="Java version"><Select.Value /></Select.Trigger>
 								<Select.Content>

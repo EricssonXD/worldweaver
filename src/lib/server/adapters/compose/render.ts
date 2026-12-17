@@ -30,6 +30,8 @@ export function containerMemoryLimitMb(memoryMb: number): number {
 	return memoryMb + Math.max(1024, Math.ceil(memoryMb / 4));
 }
 
+export const hostTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
 export function renderCompose(input: RenderComposeInput): string {
 	validateDeploymentSpec(input.spec);
 
@@ -57,7 +59,7 @@ export function renderCompose(input: RenderComposeInput): string {
 	const mods = [...(extras ? [EXTRA_MODS_TARGET] : []), ...(spec.environment.MODS?.split(',').filter(Boolean) ?? [])];
 	// Follow the host's timezone so in-game time and log timestamps match the machine.
 	const environment = [
-		`      TZ: ${Intl.DateTimeFormat().resolvedOptions().timeZone}`,
+		`      TZ: ${hostTimeZone()}`,
 		...(curseforgeSecretPath ? [`      CF_API_KEY_FILE: ${CURSEFORGE_API_KEY_CONTAINER_PATH}`] : []),
 		...(extras && mods.length ? [`      MODS: ${mods.join(',')}`] : [])
 	];

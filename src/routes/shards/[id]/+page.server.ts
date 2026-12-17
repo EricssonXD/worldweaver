@@ -2,6 +2,7 @@ import { error, fail, redirect } from '@sveltejs/kit';
 import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
 import { resolveRoot } from '$lib/server/adapters/filesystem/root';
 import { scanManifests, readManifest, writeManifest } from '$lib/server/adapters/filesystem/manifest-repo';
+import { hostTimeZone } from '$lib/server/adapters/compose/render';
 import { generateCompose, writeComposeEnvironment } from '$lib/server/adapters/compose/write-shard';
 import { assertExtraModsAllowPackUpdate, assertExtraModsReady, listExtraMods, prepareExtraModsMount, trackedExtraMods } from '$lib/server/adapters/filesystem/extra-mods';
 import { EXTRA_MODS_TARGET, isModFilename, supportsExtraMods } from '$lib/server/core/extra-mods';
@@ -151,6 +152,8 @@ const shardActions = {
 		// Re-read the manifest on every launch so runtime settings are applied.
 		const manifest = readManifest(entry.shardRoot);
 		if (!manifest) return fail(400, { message: 'Shard manifest not found' });
+		const conflict = await findPortConflict(root, manifest);
+		if (conflict) return conflict;
 		const spec = driver.createDeployment(manifest, { rconPassword: crypto.randomUUID() });
 		prepareExtraModsMount(join(entry.shardRoot, 'data'), manifest);
 		if (needsComposeRegeneration(composeFile, spec.image, manifest)) generateCompose(entry.shardRoot, manifest, driver);
@@ -411,25 +414,12 @@ const shardActions = {
 		const composeFile = join(entry.shardRoot, 'compose.yaml');
 		generateCompose(entry.shardRoot, updated, driver);
 
-		let restarted = false;
-		try {
-			const runtime = new DockerCliRuntime();
-			if ((await runtime.inspect(updated.runtime.containerName))?.state === 'running') {
-				await runtime.stop(composeFile, updated.runtime.projectName, 30);
-				prepareExtraModsMount(join(entry.shardRoot, 'data'), updated);
-				await runtime.up(composeFile, updated.runtime.projectName);
-				restarted = true;
-			}
-		} catch (err) {
-			return fail(500, { message: err instanceof Error ? err.message : 'Failed to apply Java version' });
-		}
 
 		writeAuditEvent(getDatabaseSync(root), 'shard.java.updated', updated.slug, {
 			shardId: updated.id,
-			javaVersion: result.value,
-			restarted
+			javaVersion: result.value
 		});
-		return { success: true, javaVersion: result.value, restarted };
+		return { success: true, javaVersion: result.value };
 	},
 
 	updatePort: async ({ params, request }) => {
@@ -452,29 +442,13 @@ const shardActions = {
 		}
 
 		const runtime = new DockerCliRuntime();
-		let running: boolean;
-		try {
-			if ((await runProcess({ executable: 'docker', args: ['info'], timeoutMs: 10_000 })).exitCode !== 0) throw new Error('Docker unavailable');
-			running = (await runtime.inspect(manifest.runtime.containerName))?.state === 'running';
-		} catch {
-			return fail(503, { message: 'Cannot determine shard status; port was not changed' });
-		}
 		const ports = manifest.runtime.ports.map((port, i) => i === index ? { ...port, hostPort: result.value! } : port);
 		const updated: ShardManifestV1 = { ...manifest, runtime: { ...manifest.runtime, ports } };
 		writeManifest(entry.shardRoot, updated);
-		const composeFile = join(entry.shardRoot, 'compose.yaml');
-		try {
-			generateCompose(entry.shardRoot, updated, getAppServices().drivers.get(updated.driver));
-			if (running) {
-				await runtime.stop(composeFile, updated.runtime.projectName, 30);
-				prepareExtraModsMount(join(entry.shardRoot, 'data'), updated);
-				await runtime.up(composeFile, updated.runtime.projectName);
-			}
-		} catch {
-			return fail(500, { message: 'Port was saved, but could not be applied. The shard may be stopped; check Docker, save the port again, and start the shard if needed.' });
-		}
-		writeAuditEvent(getDatabaseSync(root), 'shard.port.updated', updated.slug, { shardId: updated.id, port: result.value, restarted: running });
-		return { success: true, port: result.value, restarted: running };
+		// Saved only: a running container keeps its old ports/limits until the next Restart.
+		generateCompose(entry.shardRoot, updated, getAppServices().drivers.get(updated.driver));
+		writeAuditEvent(getDatabaseSync(root), 'shard.port.updated', updated.slug, { shardId: updated.id, port: result.value });
+		return { success: true, port: result.value };
 	},
 
 	updateMemory: async ({ params, request }) => {
@@ -501,25 +475,13 @@ const shardActions = {
 		const composeFile = join(entry.shardRoot, 'compose.yaml');
 		generateCompose(entry.shardRoot, updated, driver);
 
-		let restarted = false;
-		try {
-			const runtime = new DockerCliRuntime();
-			if ((await runtime.inspect(updated.runtime.containerName))?.state === 'running') {
-				await runtime.stop(composeFile, updated.runtime.projectName, 30);
-				prepareExtraModsMount(join(entry.shardRoot, 'data'), updated);
-				await runtime.up(composeFile, updated.runtime.projectName);
-				restarted = true;
-			}
-		} catch (err) {
-			return fail(500, { message: err instanceof Error ? err.message : 'Failed to apply memory allocation' });
-		}
 
 		writeAuditEvent(getDatabaseSync(root), 'shard.memory.updated', updated.slug, {
 			shardId: updated.id,
 			memoryMb: result.value,
 			initMemoryMb: initResult.value
 		});
-		return { success: true, memoryMb: result.value, initMemoryMb: initResult.value, restarted };
+		return { success: true, memoryMb: result.value, initMemoryMb: initResult.value };
 	},
 
 	update: async ({ params, request }) => {
@@ -936,6 +898,20 @@ async function waitForContainerState(
 		: 'Container did not stop within 30 seconds');
 }
 
+/** A running shard that publishes one of this shard's host ports; starting would fail with "port is already allocated". */
+async function findPortConflict(root: string, manifest: ShardManifestV1) {
+	const mine = new Set(manifest.runtime.ports.map((p) => p.hostPort));
+	const runtime = new DockerCliRuntime();
+	for (const { manifest: other } of scanManifests(root).valid) {
+		if (other.id === manifest.id || !other.runtime.ports.some((p) => mine.has(p.hostPort))) continue;
+		const port = other.runtime.ports.find((p) => mine.has(p.hostPort))!.hostPort;
+		if ((await runtime.inspect(other.runtime.containerName))?.state === 'running') {
+			return fail(409, { message: `${other.displayName} is already running on port ${port}.`, portConflict: { id: other.id, name: other.displayName, port } });
+		}
+	}
+	return null;
+}
+
 function needsComposeRegeneration(composeFile: string, expectedImage: string, manifest: ShardManifestV1): boolean {
 	if (!existsSync(composeFile)) return true;
 	try {
@@ -956,6 +932,7 @@ function needsComposeRegeneration(composeFile: string, expectedImage: string, ma
 			!hasCurrentPaths ||
 			!compose.includes('mem_limit:') ||
 			!hasReliableDns ||
+			!compose.includes(`TZ: ${hostTimeZone()}\n`) ||
 			hasCurseforgeSecret !== needsCurseforgeSecret ||
 			(isPtyTerminalEnabled() ? !stdinEnabled || !rconDisabled : stdinEnabled || !rconEnabled);
 	} catch {
