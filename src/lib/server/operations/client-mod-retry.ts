@@ -8,7 +8,6 @@ import { findClientCrashJars } from '$lib/server/core/client-mod-crash';
 import { readManifest, writeManifest } from '$lib/server/adapters/filesystem/manifest-repo';
 import { generateCompose } from '$lib/server/adapters/compose/write-shard';
 import { clientReferenceRatio } from '$lib/server/adapters/filesystem/client-mod-scan';
-import { probePublishedPort } from '$lib/server/adapters/runtime/readiness';
 
 export const MAX_CLIENT_MOD_RETRIES = 10;
 
@@ -74,24 +73,29 @@ export async function startWithClientModRetry(deps: ClientModRetryDeps): Promise
 	}
 }
 
-/** Default readiness: container gone => 'exited'; TCP port answering, or still running at the deadline => 'ready'. */
+/**
+ * Default readiness, judged from the server log: Minecraft's "Done (" line => 'ready'; a Forge loading failure or a
+ * dead container => 'exited'; still loading at the deadline => 'ready'. The published TCP port is NOT used: Docker's
+ * port proxy accepts connections before Minecraft is up, and Forge leaves the container running after it fails to load.
+ */
 export function containerOutcomeWaiter(
 	runtime: Pick<ContainerRuntime, 'inspect'>,
 	manifest: ShardManifestV1,
-	opts: { timeoutMs?: number; sleep?: (ms: number) => Promise<void>; signal?: AbortSignal } = {}
+	opts: { readLog: () => Promise<string>; timeoutMs?: number; sleep?: (ms: number) => Promise<void>; signal?: AbortSignal }
 ): () => Promise<'ready' | 'exited'> {
 	const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 	return async () => {
 		const deadline = Date.now() + (opts.timeoutMs ?? 600_000);
-		const hostPort = manifest.runtime.ports[0]?.hostPort ?? 0;
 		while (Date.now() < deadline) {
 			if (opts.signal?.aborted) throw new Error('Startup cancelled');
 			const state = (await runtime.inspect(manifest.runtime.containerName))?.state;
 			if (state !== 'running' && state !== 'created') return 'exited';
 			if (state === 'running') {
-				try { await probePublishedPort({ hostPort, timeoutMs: 1500 }); return 'ready'; } catch { /* not accepting yet */ }
+				const log = await opts.readLog().catch(() => '');
+				if (/\]: Done \(\d/.test(log)) return 'ready';
+				if (/LoadingFailedException|Loading errors encountered|Crash report saved/.test(log)) return 'exited';
 			}
-			await sleep(2000);
+			await sleep(3000);
 		}
 		return 'ready';
 	};

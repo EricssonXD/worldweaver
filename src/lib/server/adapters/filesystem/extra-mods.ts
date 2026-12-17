@@ -6,6 +6,7 @@ import type { ShardManifestV1 } from '$lib/server/core/shard';
 import { assertNoSymlinkComponents } from './path-guard';
 import { writeJsonAtomic } from './atomic';
 import { readModJar } from './mod-jar';
+import { readManifest } from './manifest-repo';
 
 const MAX_EXTRAS = 32;
 const LOADER_NAMES = new Map<string, ModLoader>([['fabric-loader', 'fabric'], ['fabric', 'fabric'], ['forge', 'forge'], ['neoforge', 'neoforge'], ['quilt-loader', 'quilt'], ['quilt', 'quilt']]);
@@ -88,24 +89,38 @@ export function listExtraMods(dataDir: string): string[] {
 const normalized = (name: string) => name.toLowerCase().replace(/\.disabled$/, '');
 const copyManifestPath = (dataDir: string) => join(dataDir, 'mods', EXTRA_MODS_COPY_MANIFEST);
 
-function copyManifest(dataDir: string) {
-	const manifest = readModManifest(copyManifestPath(dataDir));
-	const files = manifest?.files ?? [];
+// Jars itzg downloaded for us from game.missingModUrls are listed in its manifest too, but are not extras.
+function urlJarNames(shard: ShardManifestV1 | null): Set<string> {
+	const urls = Array.isArray(shard?.game.missingModUrls) ? shard.game.missingModUrls as unknown[] : [];
+	return new Set(urls.flatMap((url) => {
+		try {
+			return typeof url === 'string' ? [normalized(decodeURIComponent(new URL(url).pathname.split('/').pop() ?? ''))] : [];
+		} catch { return []; }
+	}));
+}
+
+function copyManifest(dataDir: string, shard: ShardManifestV1 | null) {
+	const raw = readModManifest(copyManifestPath(dataDir));
+	const ignored = urlJarNames(shard);
+	const urlFiles = raw?.files.filter((file) => ignored.has(normalized(file))) ?? [];
+	const files = raw?.files.filter((file) => !ignored.has(normalized(file))) ?? [];
+	const manifest = raw && { ...raw, files, urlFiles };
 	if (files.length > MAX_EXTRAS || files.some((file) => !isModFilename(file)) || new Set(files.map(normalized)).size !== files.length) {
 		throw conflict('Copied extra mod ownership could not be verified');
 	}
 	return manifest;
 }
 
-export function trackedExtraMods(dataDir: string): string[] {
-	return copyManifest(dataDir)?.files ?? [];
+export function trackedExtraMods(dataDir: string, shard: ShardManifestV1): string[] {
+	return copyManifest(dataDir, shard)?.files ?? [];
 }
 
-export function assertExtraModPathMutable(dataDir: string, path: string): void {
+// The file manager only has dataDir, so the shard defaults to the sibling shard.json.
+export function assertExtraModPathMutable(dataDir: string, path: string, shard: ShardManifestV1 | null = readManifest(join(dataDir, '..'))): void {
 	if (path !== 'mods' && !path.startsWith('mods/')) return;
 	const name = path.split('/')[1];
 	const staged = listExtraMods(dataDir);
-	const manifest = copyManifest(dataDir);
+	const manifest = copyManifest(dataDir, shard);
 	if ((!name && (staged.length || manifest)) || (name && [...staged, ...(manifest?.files ?? [])].some((file) => normalized(file) === normalized(name)))) {
 		throw conflict('Manage extra mods through Settings → Mods');
 	}
@@ -137,7 +152,7 @@ function verifiedRuntimeCopy(dataDir: string, name: string, tracked: boolean): b
 export function assertExtraModsReady(dataDir: string, shard: ShardManifestV1): void {
 	if (!supportsExtraMods(shard)) return;
 	const staged = new Set(listExtraMods(dataDir));
-	const tracked = new Set(trackedExtraMods(dataDir));
+	const tracked = new Set(trackedExtraMods(dataDir, shard));
 	const files = new Set([...staged, ...tracked]);
 	if (!files.size) return;
 	assertNotPackOwned(shard, installedExtraModPack(dataDir, shard), files);
@@ -152,8 +167,8 @@ export function prepareExtraModsMount(dataDir: string, shard: ShardManifestV1): 
 	if (supportsExtraMods(shard)) directory(join(dataDir, EXTRA_MODS_DIRECTORY), true);
 }
 
-export function assertExtraModsAllowPackUpdate(dataDir: string): void {
-	if (listExtraMods(dataDir).length || trackedExtraMods(dataDir).length) {
+export function assertExtraModsAllowPackUpdate(dataDir: string, shard: ShardManifestV1): void {
+	if (listExtraMods(dataDir).length || trackedExtraMods(dataDir, shard).length) {
 		throw conflict('Remove extra mods and resolve any unverified runtime copies before updating the pack');
 	}
 }
@@ -175,7 +190,7 @@ export function installExtraMod(dataDir: string, shard: ShardManifestV1, filenam
 	const runtimeNames = directory(modsDir) ? readdirSync(modsDir) : [];
 	const disabled = reservedMods(shard);
 	if ([...pack.files, ...disabled].some((name) => typeof name === 'string' && normalized(name) === normalized(`mods/${filename}`)) ||
-		[...extras, ...runtimeNames, ...trackedExtraMods(dataDir)].some((name) => normalized(name) === normalized(filename))) {
+		[...extras, ...runtimeNames, ...trackedExtraMods(dataDir, shard), ...urlJarNames(shard)].some((name) => normalized(name) === normalized(filename))) {
 		throw new WorldweaverError('FILE_ALREADY_EXISTS', 'A pack mod, disabled mod, or extra already uses that filename');
 	}
 	// shortcut: top-level mod descriptors only; add a loader-specific resolver if nested-JAR collisions become common.
@@ -200,13 +215,14 @@ export function installExtraMod(dataDir: string, shard: ShardManifestV1, filenam
 
 export function removeExtraMod(dataDir: string, shard: ShardManifestV1, filename: string): void {
 	if (!isModFilename(filename) || !listExtraMods(dataDir).includes(filename)) throw new WorldweaverError('FILE_NOT_FOUND', 'Extra mod not found');
-	const manifest = copyManifest(dataDir);
+	const manifest = copyManifest(dataDir, shard);
 	const tracked = manifest?.files.includes(filename) ?? false;
 	if (tracked) assertNotPackOwned(shard, installedExtraModPack(dataDir, shard), [filename]);
 	if (verifiedRuntimeCopy(dataDir, filename, tracked)) unlinkSync(join(dataDir, 'mods', filename));
 	if (manifest && tracked) {
-		const files = manifest.files.filter((name) => name !== filename);
-		if (files.length) writeJsonAtomic(copyManifestPath(dataDir), { ...manifest, files }, 0o644);
+		const { urlFiles, ...rest } = manifest;
+		const files = [...manifest.files.filter((name) => name !== filename), ...urlFiles];
+		if (files.length) writeJsonAtomic(copyManifestPath(dataDir), { ...rest, files }, 0o644);
 		else unlinkSync(copyManifestPath(dataDir));
 	}
 	// Keep the source until the tracker cannot delete anything under this name.

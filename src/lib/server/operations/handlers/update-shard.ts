@@ -110,7 +110,7 @@ async function executeUpdate(
 		return;
 	}
 
-	assertExtraModsAllowPackUpdate(join(shardRoot, 'data'));
+	assertExtraModsAllowPackUpdate(join(shardRoot, 'data'), manifest);
 	const projectId = manifest.game.modpackProjectId as string;
 	updateOperationStage(db, op.id, 'validate-version', 'Verifying target version');
 	// The target version is authoritative: its Minecraft version is baked into
@@ -208,7 +208,7 @@ async function executeUpdate(
 			try {
 				await startWithClientModRetry({
 					shardRoot, driver, runtime,
-					waitOutcome: (waitOutcome ?? ((m) => containerOutcomeWaiter(runtime, m, { timeoutMs: readinessTimeoutMs })))(candidateManifest),
+					waitOutcome: (waitOutcome ?? ((m) => containerOutcomeWaiter(runtime, m, { readLog: containerLogReader(runtime, m.runtime.containerName), timeoutMs: readinessTimeoutMs })))(candidateManifest),
 					readLog: containerLogReader(runtime, manifest.runtime.containerName),
 					onStage: (text) => updateOperationStage(db, op.id, 'start', text)
 				});

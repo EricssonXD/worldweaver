@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { MAX_CLIENT_MOD_RETRIES, startWithClientModRetry } from '../../../src/lib/server/operations/client-mod-retry';
+import { MAX_CLIENT_MOD_RETRIES, containerOutcomeWaiter, startWithClientModRetry } from '../../../src/lib/server/operations/client-mod-retry';
 import { readManifest, writeManifest } from '../../../src/lib/server/adapters/filesystem/manifest-repo';
 import { generateCompose } from '../../../src/lib/server/adapters/compose/write-shard';
 import { ModrinthDriver } from '../../../src/lib/server/drivers/minecraft-modrinth';
@@ -119,5 +119,25 @@ describe('excluded client mods vs extra mods', () => {
 		writeFileSync(join(data, '.modrinth-modpack-manifest.json'), JSON.stringify({ versionId: 'ver', files: [], dependencies: { minecraft: '1.20.1', 'fabric-loader': '0.15.0' } }));
 		assertExtraModsReady(data, manifest); // nothing staged: not tripped
 		expect(() => installExtraMod(data, manifest, 'extra.jar', modJar('extra'))).toThrow(/already uses that filename/);
+	});
+});
+
+describe('containerOutcomeWaiter', () => {
+	const manifest = { runtime: { containerName: 'c' } } as any;
+	const run = (states: string[], logs: string[]) => {
+		let polls = 0, reads = 0;
+		const wait = containerOutcomeWaiter({ inspect: async () => ({ state: states[Math.min(polls++, states.length - 1)] }) as any }, manifest, {
+			readLog: async () => logs[Math.min(reads++, logs.length - 1)], sleep: async () => {}, timeoutMs: 60_000
+		});
+		return wait();
+	};
+	it('is ready only once Minecraft prints Done, not when the container merely runs', async () => {
+		expect(await run(['running'], ['installing mods', 'installing mods', '[Server thread/INFO] [minecraft/DedicatedServer]: Done (6.3s)! For help'])).toBe('ready');
+	});
+	it('reports exited when Forge fails to load even though the container keeps running', async () => {
+		expect(await run(['running'], ['loading', 'net.minecraftforge.fml.LoadingFailedException: Loading errors encountered: ['])).toBe('exited');
+	});
+	it('reports exited when the container is gone', async () => {
+		expect(await run(['created', 'exited'], [''])).toBe('exited');
 	});
 });

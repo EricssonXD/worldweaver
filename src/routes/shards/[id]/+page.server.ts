@@ -540,7 +540,7 @@ const shardActions = {
 		const inconsistent = await mutationBlocked(entry.manifest);
 		if (inconsistent) return inconsistent;
 
-		assertExtraModsAllowPackUpdate(join(entry.shardRoot, 'data'));
+		assertExtraModsAllowPackUpdate(join(entry.shardRoot, 'data'), entry.manifest);
 		const db = getDatabaseSync(root);
 		const operationId = crypto.randomUUID();
 		createOperation(db, operationId, 'UPDATE_SHARD', entry.manifest.id, shardFamily(entry.manifest.driver), entry.manifest.slug);
@@ -574,7 +574,7 @@ const shardActions = {
 			return fail(400, { message: 'Invalid mod filename' });
 		}
 		const dataDir = join(entry.shardRoot, 'data');
-		const extraNames = new Set([...listExtraMods(dataDir), ...trackedExtraMods(dataDir)].map((name) => name.toLowerCase()));
+		const extraNames = new Set([...listExtraMods(dataDir), ...trackedExtraMods(dataDir, entry.manifest)].map((name) => name.toLowerCase()));
 		if (filenames.some((filename) => extraNames.has(filename.toLowerCase()))) {
 			return fail(409, { message: 'Use the extra mods list to remove this mod' });
 		}
@@ -855,7 +855,7 @@ async function runStart(task: StartRun): Promise<void> {
 			const { shardRoot, driver, manifest } = task.clientModRetry;
 			await startWithClientModRetry({
 				shardRoot, driver, runtime: task.runtime, signal: task.controller.signal,
-				waitOutcome: containerOutcomeWaiter(task.runtime, manifest, { signal: task.controller.signal, timeoutMs: Number(process.env.WORLDWEAVER_START_READINESS_TIMEOUT_MS) || undefined }),
+				waitOutcome: containerOutcomeWaiter(task.runtime, manifest, { readLog: containerLogReader(task.runtime, task.containerName), signal: task.controller.signal, timeoutMs: Number(process.env.WORLDWEAVER_START_READINESS_TIMEOUT_MS) || undefined }),
 				readLog: containerLogReader(task.runtime, task.containerName),
 				onStage: (text) => writeProgress(task.progress, task.db, task.operationId, 'excluding-client-mod', text)
 			});
