@@ -1,0 +1,108 @@
+import { existsSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import type { ContainerRuntime } from '$lib/server/contracts/container-runtime';
+import type { ServerDriver } from '$lib/server/contracts/server-driver';
+import type { ShardManifestV1 } from '$lib/server/core/shard';
+import { WorldweaverError } from '$lib/server/core/errors';
+import { findClientCrashJars } from '$lib/server/core/client-mod-crash';
+import { readManifest, writeManifest } from '$lib/server/adapters/filesystem/manifest-repo';
+import { generateCompose } from '$lib/server/adapters/compose/write-shard';
+import { clientReferenceRatio } from '$lib/server/adapters/filesystem/client-mod-scan';
+import { probePublishedPort } from '$lib/server/adapters/runtime/readiness';
+
+export const MAX_CLIENT_MOD_RETRIES = 10;
+
+export interface ClientModRetryDeps {
+	shardRoot: string;
+	driver: ServerDriver;
+	runtime: Pick<ContainerRuntime, 'up' | 'down'>;
+	/** Resolves once the container is serving ('ready') or has died ('exited'). */
+	waitOutcome(): Promise<'ready' | 'exited'>;
+	/** Container log of the failed run. */
+	readLog(): Promise<string>;
+	onStage?(text: string): void;
+	signal?: AbortSignal;
+	/** Ranking hint for several candidate jars; defaults to the class-bytes scan. */
+	score?(jarPath: string): number;
+}
+
+/**
+ * Start a Modrinth shard; if the container dies while loading because a client-only jar
+ * was shipped in the pack, exclude that one jar (persisted in the manifest) and start again.
+ * Throws WorldweaverError when the start fails for any other reason or after the retry cap.
+ */
+export async function startWithClientModRetry(deps: ClientModRetryDeps): Promise<ShardManifestV1> {
+	const { shardRoot, driver, runtime } = deps;
+	let manifest = readManifest(shardRoot);
+	if (!manifest) throw new WorldweaverError('SHARD_NOT_FOUND', 'Shard manifest not found');
+	const composeFile = join(shardRoot, 'compose.yaml');
+	const modsDir = join(shardRoot, 'data', 'mods');
+	const score = deps.score ?? clientReferenceRatio;
+
+	for (let attempt = 0; ; attempt++) {
+		await runtime.up(composeFile, manifest.runtime.projectName, deps.signal);
+		if ((await deps.waitOutcome()) === 'ready') return manifest;
+
+		const excluded: string[] = Array.isArray(manifest.game.excludedClientMods) ? manifest.game.excludedClientMods as string[] : [];
+		const log = await deps.readLog();
+		const candidates: string[] = manifest.driver === 'minecraft.modrinth'
+			? findClientCrashJars(log).filter((name) => !excluded.includes(name) && existsSync(join(modsDir, name)))
+			: [];
+		let jar: string | undefined = candidates[0];
+		if (candidates.length > 1) {
+			let best = -1;
+			for (const name of candidates) {
+				const ratio = score(join(modsDir, name));
+				if (ratio > best) { best = ratio; jar = name; }
+			}
+		}
+		const summary = excluded.length ? ` Excluded client-only mods: ${excluded.join(', ')}.` : '';
+		const last = log.trim().split(/\r?\n/).slice(-3).join(' | ').slice(0, 500);
+		if (!jar) {
+			throw new WorldweaverError('DOCKER_COMMAND_FAILED', `Minecraft container exited during startup.${summary} Last log: ${last}`);
+		}
+		if (attempt >= MAX_CLIENT_MOD_RETRIES) {
+			throw new WorldweaverError('DOCKER_COMMAND_FAILED', `Server still crashes on client-only mods after ${MAX_CLIENT_MOD_RETRIES} retries.${summary} Last failing mod: ${jar}. Last log: ${last}`);
+		}
+
+		deps.onStage?.(`Excluding client-only mod ${jar} (attempt ${attempt + 1}/${MAX_CLIENT_MOD_RETRIES})`);
+		await runtime.down(composeFile, manifest.runtime.projectName); // fresh container, fresh logs
+		rmSync(join(modsDir, jar), { force: true }); // the exclusion env keeps the installer from restoring it
+		manifest = { ...manifest, game: { ...manifest.game, excludedClientMods: [...excluded, jar] } };
+		writeManifest(shardRoot, manifest);
+		generateCompose(shardRoot, manifest, driver);
+	}
+}
+
+/** Default readiness: container gone => 'exited'; TCP port answering, or still running at the deadline => 'ready'. */
+export function containerOutcomeWaiter(
+	runtime: Pick<ContainerRuntime, 'inspect'>,
+	manifest: ShardManifestV1,
+	opts: { timeoutMs?: number; sleep?: (ms: number) => Promise<void>; signal?: AbortSignal } = {}
+): () => Promise<'ready' | 'exited'> {
+	const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+	return async () => {
+		const deadline = Date.now() + (opts.timeoutMs ?? 600_000);
+		const hostPort = manifest.runtime.ports[0]?.hostPort ?? 0;
+		while (Date.now() < deadline) {
+			if (opts.signal?.aborted) throw new Error('Startup cancelled');
+			const state = (await runtime.inspect(manifest.runtime.containerName))?.state;
+			if (state !== 'running' && state !== 'created') return 'exited';
+			if (state === 'running') {
+				try { await probePublishedPort({ hostPort, timeoutMs: 1500 }); return 'ready'; } catch { /* not accepting yet */ }
+			}
+			await sleep(2000);
+		}
+		return 'ready';
+	};
+}
+
+export function containerLogReader(runtime: Pick<ContainerRuntime, 'streamLogs'>, containerName: string): () => Promise<string> {
+	return async () => {
+		const reader = runtime.streamLogs(containerName, AbortSignal.timeout(30_000), { tail: '2000', follow: false }).getReader();
+		const decoder = new TextDecoder();
+		let text = '';
+		for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) text += decoder.decode(chunk.value, { stream: true });
+		return text;
+	};
+}

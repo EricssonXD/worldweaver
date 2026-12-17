@@ -15,6 +15,8 @@ import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
 import { WorldweaverError } from '$lib/server/core/errors';
 import { minecraftImage } from '$lib/server/core/policies/validation';
 import type { ShardManifestV1 } from '$lib/server/core/shard';
+import { resolveMissingModUrls } from '$lib/server/adapters/catalogs/modrinth-missing-mods';
+import { startWithClientModRetry, containerOutcomeWaiter, containerLogReader } from '$lib/server/operations/client-mod-retry';
 import { join } from 'node:path';
 import { shardStorageRoot } from '$lib/server/adapters/filesystem/root';
 
@@ -26,12 +28,14 @@ import { shardStorageRoot } from '$lib/server/adapters/filesystem/root';
  * publish → start → verify readiness. The previous manifest is recorded in
  * the operation details so the owner has an explicit rollback point.
  */
+type OutcomeWaiterFactory = (manifest: ShardManifestV1) => () => Promise<'ready' | 'exited'>;
+
 export function createUpdateShardHandler(
 	root: string,
 	registry: DriverRegistry,
 	runtime: ContainerRuntime,
 	catalog: Catalog,
-	options?: { readinessTimeoutMs?: number; mutationLocks?: MutationLockStore }
+	options?: { readinessTimeoutMs?: number; mutationLocks?: MutationLockStore; resolveMissingMods?: (versionId: string) => Promise<string[]>; waitOutcome?: OutcomeWaiterFactory }
 ) {
 	return async (db: Database, op: OperationRecord): Promise<void> => {
 		if (!op.shardSlug || !op.shardType || !op.shardId) {
@@ -51,7 +55,7 @@ export function createUpdateShardHandler(
 		}
 
 		try {
-			await executeUpdate(db, op, root, registry, runtime, catalog, options?.readinessTimeoutMs ?? 600_000);
+			await executeUpdate(db, op, root, registry, runtime, catalog, options?.readinessTimeoutMs ?? 600_000, options?.resolveMissingMods ?? resolveMissingModUrls, options?.waitOutcome);
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
 			completeOperation(db, op.id, 'failed', message, err instanceof WorldweaverError ? err.code : 'INTERNAL_ERROR');
@@ -70,7 +74,9 @@ async function executeUpdate(
 	registry: DriverRegistry,
 	runtime: ContainerRuntime,
 	catalog: Catalog,
-	readinessTimeoutMs: number
+	readinessTimeoutMs: number,
+	resolveMissingMods: (versionId: string) => Promise<string[]>,
+	waitOutcome?: OutcomeWaiterFactory
 ): Promise<void> {
 	const shardRoot = join(shardStorageRoot(root), op.shardType!, op.shardSlug!);
 
@@ -144,6 +150,9 @@ async function executeUpdate(
 
 	// Stage: build candidate config in tmp (never touches live files yet).
 	const driver = registry.get(manifest.driver);
+	// Re-resolved per version: a pack update can add or drop non-redistributable mods.
+	const { missingModUrls: _previous, ...game } = manifest.game;
+	const missingModUrls = await resolveMissingMods(targetVersionId);
 	const candidateManifest: ShardManifestV1 = {
 		...manifest,
 		runtime: {
@@ -151,9 +160,10 @@ async function executeUpdate(
 			image: minecraftImage(targetMinecraftVersion, manifest.runtime.javaVersion, manifest.runtime.image)
 		},
 		game: {
-			...manifest.game,
+			...game,
 			modpackVersionId: targetVersionId,
-			version: targetMinecraftVersion
+			version: targetMinecraftVersion,
+			...(missingModUrls.length > 0 ? { missingModUrls } : {})
 		}
 	};
 
@@ -193,15 +203,29 @@ async function executeUpdate(
 	if (wasRunning) {
 		updateOperationStage(db, op.id, 'start', 'Starting updated server');
 		prepareExtraModsMount(join(shardRoot, 'data'), candidateManifest);
-		await runtime.up(composeFile, manifest.runtime.projectName);
-		const deadline = Date.now() + readinessTimeoutMs; // modpack install can take minutes
-		while (Date.now() < deadline) {
-			if ((await runtime.inspect(manifest.runtime.containerName))?.state === 'running') break;
-			await new Promise((r) => setTimeout(r, 2000));
-		}
-		const state = (await runtime.inspect(manifest.runtime.containerName))?.state;
-		if (state !== 'running') {
-			throw new WorldweaverError('READINESS_TIMEOUT', 'Updated server did not become ready');
+		if (candidateManifest.driver === 'minecraft.modrinth') {
+			// A client-only jar in the new pack version can crash the server while loading; exclude it and retry.
+			try {
+				await startWithClientModRetry({
+					shardRoot, driver, runtime,
+					waitOutcome: (waitOutcome ?? ((m) => containerOutcomeWaiter(runtime, m, { timeoutMs: readinessTimeoutMs })))(candidateManifest),
+					readLog: containerLogReader(runtime, manifest.runtime.containerName),
+					onStage: (text) => updateOperationStage(db, op.id, 'start', text)
+				});
+			} catch (err) {
+				throw new WorldweaverError('READINESS_TIMEOUT', `Updated server did not become ready. ${err instanceof Error ? err.message : String(err)}`);
+			}
+		} else {
+			await runtime.up(composeFile, manifest.runtime.projectName);
+			const deadline = Date.now() + readinessTimeoutMs; // modpack install can take minutes
+			while (Date.now() < deadline) {
+				if ((await runtime.inspect(manifest.runtime.containerName))?.state === 'running') break;
+				await new Promise((r) => setTimeout(r, 2000));
+			}
+			const state = (await runtime.inspect(manifest.runtime.containerName))?.state;
+			if (state !== 'running') {
+				throw new WorldweaverError('READINESS_TIMEOUT', 'Updated server did not become ready');
+			}
 		}
 	}
 

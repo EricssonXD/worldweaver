@@ -1,0 +1,123 @@
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { MAX_CLIENT_MOD_RETRIES, startWithClientModRetry } from '../../../src/lib/server/operations/client-mod-retry';
+import { readManifest, writeManifest } from '../../../src/lib/server/adapters/filesystem/manifest-repo';
+import { generateCompose } from '../../../src/lib/server/adapters/compose/write-shard';
+import { ModrinthDriver } from '../../../src/lib/server/drivers/minecraft-modrinth';
+import { assertExtraModsReady, installExtraMod } from '../../../src/lib/server/adapters/filesystem/extra-mods';
+import { modJar } from '../../helpers/mod-jar';
+
+const ROOT = `/tmp/worldweaver-test-client-retry-${process.pid}`;
+const MODS = join(ROOT, 'data', 'mods');
+
+const crashLog = (jar: string) =>
+	`net.minecraftforge.fml.LoadingFailedException: Loading errors encountered: [\n\tFramework has failed to load correctly\n\t\tjava.lang.NoClassDefFoundError: net/minecraft/client/gui/Toast\n]\n\tat a.B.c(B.java:1) ~[${jar}%231!/:1.0]\n`;
+
+function fakeRuntime() {
+	const calls: string[] = [];
+	return { calls, up: async () => { calls.push('up'); }, down: async () => { calls.push('down'); } };
+}
+
+function setup(jars: string[]) {
+	process.env.WORLDWEAVER_TERMINAL_TRANSPORT = 'legacy';
+	const manifest = ModrinthDriver.createManifest(ModrinthDriver.parseCreateInput({
+		displayName: 'Pack', slug: 'pack', modpackProjectId: 'abc', modpackVersionId: 'ver', minecraftVersion: '1.20.1', port: 25570
+	}), { shardRoot: ROOT });
+	writeManifest(ROOT, manifest);
+	mkdirSync(MODS, { recursive: true });
+	for (const jar of jars) writeFileSync(join(MODS, jar), 'jar');
+	generateCompose(ROOT, manifest, ModrinthDriver);
+	return manifest;
+}
+
+beforeEach(() => rmSync(ROOT, { recursive: true, force: true }));
+afterEach(() => { rmSync(ROOT, { recursive: true, force: true }); delete process.env.WORLDWEAVER_TERMINAL_TRANSPORT; });
+
+describe('startWithClientModRetry', () => {
+	it('excludes one jar per failed start, persists them, and succeeds', async () => {
+		setup(['controllable-1.jar', 'renderjs-2.jar', 'fine-3.jar']);
+		const runtime = fakeRuntime();
+		const logs = [crashLog('controllable-1.jar'), crashLog('renderjs-2.jar')];
+		const stages: string[] = [];
+		let starts = 0;
+		const manifest = await startWithClientModRetry({
+			shardRoot: ROOT, driver: ModrinthDriver, runtime,
+			waitOutcome: async () => (++starts <= 2 ? 'exited' : 'ready'),
+			readLog: async () => logs.shift()!,
+			onStage: (text) => stages.push(text)
+		});
+
+		expect(runtime.calls).toEqual(['up', 'down', 'up', 'down', 'up']);
+		expect(stages).toEqual(['Excluding client-only mod controllable-1.jar (attempt 1/10)', 'Excluding client-only mod renderjs-2.jar (attempt 2/10)']);
+		expect(manifest.game.excludedClientMods).toEqual(['controllable-1.jar', 'renderjs-2.jar']);
+		expect(readManifest(ROOT)!.game.excludedClientMods).toEqual(['controllable-1.jar', 'renderjs-2.jar']);
+		const env = readFileSync(join(ROOT, '.env'), 'utf8');
+		expect(env).toContain('MODRINTH_OVERRIDES_EXCLUSIONS=mods/controllable-1.jar,mods/renderjs-2.jar\n');
+		expect(env).toContain('MODRINTH_EXCLUDE_FILES=controllable-1.jar,renderjs-2.jar\n');
+		expect(existsSync(join(MODS, 'controllable-1.jar'))).toBe(false);
+		expect(existsSync(join(MODS, 'renderjs-2.jar'))).toBe(false);
+		expect(existsSync(join(MODS, 'fine-3.jar'))).toBe(true);
+	});
+
+	it('ranks several candidate jars by client-reference ratio', async () => {
+		setup(['lib-1.jar', 'gui-1.jar']);
+		const log = crashLog('lib-1.jar') + '\tat a.C.d(C.java:2) ~[gui-1.jar%232!/:1.0]\n';
+		let starts = 0;
+		const manifest = await startWithClientModRetry({
+			shardRoot: ROOT, driver: ModrinthDriver, runtime: fakeRuntime(),
+			waitOutcome: async () => (++starts === 1 ? 'exited' : 'ready'),
+			readLog: async () => log,
+			score: (path) => (path.endsWith('gui-1.jar') ? 0.9 : 0.1)
+		});
+		expect(manifest.game.excludedClientMods).toEqual(['gui-1.jar']);
+	});
+
+	it('gives up after the cap with the excluded list and last error', async () => {
+		const jars = Array.from({ length: MAX_CLIENT_MOD_RETRIES + 1 }, (_, i) => `mod-${i}.jar`);
+		setup(jars);
+		let n = 0;
+		const failing = startWithClientModRetry({
+			shardRoot: ROOT, driver: ModrinthDriver, runtime: fakeRuntime(),
+			waitOutcome: async () => 'exited',
+			readLog: async () => crashLog(jars[n++])
+		});
+		await expect(failing).rejects.toThrow(/after 10 retries\. Excluded client-only mods: mod-0\.jar, .*mod-9\.jar\. Last failing mod: mod-10\.jar\. Last log: .*mod-10\.jar/);
+		expect(readManifest(ROOT)!.game.excludedClientMods).toHaveLength(MAX_CLIENT_MOD_RETRIES);
+	});
+
+	it('keeps today\'s failure (plus the excluded list) for an unrecognised exit', async () => {
+		setup(['a-1.jar']);
+		const logs = [crashLog('a-1.jar'), 'java.lang.OutOfMemoryError: Java heap space'];
+		let starts = 0;
+		const failing = startWithClientModRetry({
+			shardRoot: ROOT, driver: ModrinthDriver, runtime: fakeRuntime(),
+			waitOutcome: async () => { starts++; return 'exited'; },
+			readLog: async () => logs.shift()!
+		});
+		await expect(failing).rejects.toThrow(/exited during startup\. Excluded client-only mods: a-1\.jar\. Last log: java\.lang\.OutOfMemoryError/);
+		expect(starts).toBe(2);
+	});
+
+	it('never excludes a jar that is not in mods/ or already excluded', async () => {
+		setup(['a-1.jar']);
+		await expect(startWithClientModRetry({
+			shardRoot: ROOT, driver: ModrinthDriver, runtime: fakeRuntime(),
+			waitOutcome: async () => 'exited',
+			readLog: async () => crashLog('libraries-only-9.jar')
+		})).rejects.toThrow(/exited during startup/);
+		expect(readManifest(ROOT)!.game.excludedClientMods).toBeUndefined();
+	});
+});
+
+describe('excluded client mods vs extra mods', () => {
+	it('an extra mod may not reuse an excluded jar name', () => {
+		const base = setup([]);
+		const manifest = { ...base, game: { ...base.game, excludedClientMods: ['extra.jar'] } };
+		const data = join(ROOT, 'data');
+		mkdirSync(join(data, 'mods'), { recursive: true });
+		writeFileSync(join(data, '.modrinth-modpack-manifest.json'), JSON.stringify({ versionId: 'ver', files: [], dependencies: { minecraft: '1.20.1', 'fabric-loader': '0.15.0' } }));
+		assertExtraModsReady(data, manifest); // nothing staged: not tripped
+		expect(() => installExtraMod(data, manifest, 'extra.jar', modJar('extra'))).toThrow(/already uses that filename/);
+	});
+});

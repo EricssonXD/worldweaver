@@ -6,6 +6,8 @@ import type { ShardDeploymentSpec, ShardSecrets } from '$lib/server/core/deploym
 import { WorldweaverError } from '$lib/server/core/errors';
 import { isPtyTerminalEnabled } from '$lib/server/terminal/config';
 import { minecraftMemoryEnvironment } from './minecraft-shared';
+import { sanitizeMissingModUrls } from '$lib/server/core/missing-mods';
+import { isSafeExcludedJar } from '$lib/server/core/client-mod-crash';
 import {
 	validateSlug,
 	validateDisplayName,
@@ -37,6 +39,8 @@ export interface ModrinthCreateInput {
 	port: number;
 	onlineMode: boolean;
 	whitelistEnabled: boolean;
+	/** Validated CDN URLs of mods the pack cannot redistribute; the container downloads them. */
+	missingModUrls: string[];
 }
 
 const GAME_PORT = 25565;
@@ -105,7 +109,8 @@ function parseModrinthInput(raw: unknown): ModrinthCreateInput {
 		cpuLimit: cpuResult.value!,
 		port: portValue === 0 ? 0 : Number(portValue),
 		onlineMode: data.onlineMode !== false,
-		whitelistEnabled: data.whitelistEnabled === true
+		whitelistEnabled: data.whitelistEnabled === true,
+		missingModUrls: sanitizeMissingModUrls(data.missingModUrls)
 	};
 }
 
@@ -149,7 +154,8 @@ function createModrinthManifest(
 			modpackProjectId: input.modpackProjectId,
 			modpackVersionId: input.modpackVersionId,
 			onlineMode: input.onlineMode,
-			whitelistEnabled: input.whitelistEnabled
+			whitelistEnabled: input.whitelistEnabled,
+			...(input.missingModUrls.length > 0 ? { missingModUrls: input.missingModUrls } : {})
 		}
 	};
 }
@@ -166,6 +172,13 @@ function createModrinthDeployment(
 	// Paths relative to /data whose absence is expected: the UI renames a jar to
 	// "foo.jar.disabled" and lists it here, so the image's missing-file check
 	// skips it instead of re-downloading it on the next start.
+	// Re-validated: the manifest is a file on disk and the value lands in a comma-separated env var.
+	// Client-only jars Worldweaver found crashing the server. Re-validated like missingModUrls: the values land in comma-separated env vars.
+	// The installer re-copies override jars and re-downloads pack-listed jars every start, so both settings are emitted;
+	// each only matches its own kind of file.
+	const excluded = Array.isArray(manifest.game.excludedClientMods) ? [...new Set((manifest.game.excludedClientMods as unknown[]).filter(isSafeExcludedJar))] : [];
+	const missingModUrls = sanitizeMissingModUrls(manifest.game.missingModUrls)
+		.filter((url) => !excluded.some((name) => url.endsWith(`/${name}`)));
 	const disabledMods = Array.isArray(manifest.game.disabledMods)
 		? (manifest.game.disabledMods as string[]).filter((m) => m.trim().length > 0)
 		: [];
@@ -191,7 +204,10 @@ function createModrinthDeployment(
 			FORCE_WORLD_OWNERSHIP: 'FALSE',
 			...(onlineMode ? { ONLINE_MODE: 'TRUE' } : { ONLINE_MODE: 'FALSE' }),
 			...(whitelist ? { ENABLE_WHITELIST: 'true' } : {}),
-			...(disabledMods.length > 0 ? { MODRINTH_IGNORE_MISSING_FILES: disabledMods.join(',') } : {})
+			// render.ts merges this with the extra-mods mount.
+			...(missingModUrls.length > 0 ? { MODS: missingModUrls.join(',') } : {}),
+			...(disabledMods.length > 0 ? { MODRINTH_IGNORE_MISSING_FILES: disabledMods.join(',') } : {}),
+			...(excluded.length > 0 ? { MODRINTH_OVERRIDES_EXCLUSIONS: excluded.map((name) => `mods/${name}`).join(','), MODRINTH_EXCLUDE_FILES: excluded.join(',') } : {})
 		},
 		ports: manifest.runtime.ports,
 		resources: manifest.runtime.resources,

@@ -2,6 +2,7 @@ import { fail, redirect } from '@sveltejs/kit';
 import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
 import { resolveRoot } from '$lib/server/adapters/filesystem/root';
 import { getAppServices } from '$lib/server/composition';
+import { resolveMissingModUrls } from '$lib/server/adapters/catalogs/modrinth-missing-mods';
 import { createShardUseCase } from '$lib/server/use-cases/shards/create-shard';
 import { WorldweaverError } from '$lib/server/core/errors';
 import { DEFAULT_INIT_MEMORY_MB, DEFAULT_MEMORY_MB, DEFAULT_MODDED_INIT_MEMORY_MB, DEFAULT_MODDED_MEMORY_MB, DIRECT_MINECRAFT_DRIVER_IDS, MODDED_MINECRAFT_DRIVER_IDS } from '$lib/shared/constants';
@@ -102,6 +103,8 @@ export const actions = {
 				}
 			}
 
+			const missingModUrls = platform === 'modrinth' && versionId ? await resolveMissingModUrls(versionId) : [];
+
 			const result = createShardUseCase({
 				db,
 				root,
@@ -123,7 +126,8 @@ export const actions = {
 					curseforgeSlug: curseforgeSlug ?? undefined,
 					curseforgeFileId: curseforgeFileId ?? undefined,
 					ftbModpackId: ftbModpackId ?? undefined,
-					ftbVersionId: ftbVersionId ?? undefined
+					ftbVersionId: ftbVersionId ?? undefined,
+					missingModUrls
 				}
 			});
 

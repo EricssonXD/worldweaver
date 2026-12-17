@@ -1,0 +1,16 @@
+[02:54:41] [modloading-worker-0/INFO] [ne.cr.ft.re.or.qu.im.StdSchedulerFactory/]: Using default implementation for ThreadExecutor
+[02:54:41] [modloading-worker-0/ERROR] [ne.mi.fm.ja.FMLModContainer/LOADING]: Failed to create mod instance. ModID: framework, class com.mrcrayfish.framework.FrameworkForge
+java.lang.NoClassDefFoundError: net/minecraft/client/gui/components/toasts/Toast
+	at com.mrcrayfish.controllable.client.settings.InputLibrary.<clinit>(InputLibrary.java:14) ~[controllable-forge-1.20.1-0.21.9.jar%23475!/:1.20.1-0.21.9] {re:classloading}
+	at com.mrcrayfish.controllable.Config$ClientWrapper.<init>(Config.java:31) ~[controllable-forge-1.20.1-0.21.9.jar%23475!/:1.20.1-0.21.9] {re:classloading}
+	at com.mrcrayfish.controllable.Config.<clinit>(Config.java:24) ~[controllable-forge-1.20.1-0.21.9.jar%23475!/:1.20.1-0.21.9] {re:classloading}
+	at java.lang.Class.forName0(Native Method) ~[?:?] {re:mixin}
+	at com.mrcrayfish.framework.platform.ForgeConfigHelper.lambda$getAllFrameworkConfigs$2(ForgeConfigHelper.java:35) ~[framework-forge-1.20.1-0.7.15.jar%23541!/:1.20.1-0.7.15] {re:classloading}
+	at com.mrcrayfish.framework.FrameworkForge.<init>(FrameworkForge.java:50) ~[framework-forge-1.20.1-0.7.15.jar%23541!/:1.20.1-0.7.15] {re:classloading}
+[02:54:58] [main/INFO] [mixin/]: unrelated lines in between
+net.minecraftforge.fml.LoadingFailedException: Loading errors encountered: [
+	Framework (framework) has failed to load correctly
+§7java.lang.NoClassDefFoundError: net/minecraft/client/gui/components/toasts/Toast
+]
+	at net.minecraftforge.fml.ModLoader.waitForTransition(ModLoader.java:246) ~[fmlcore-1.20.1-47.4.0.jar%23734!/:?] {}
+	at net.minecraftforge.fml.ModLoader.lambda$dispatchAndHandleError$20(ModLoader.java:210) ~[fmlcore-1.20.1-47.4.0.jar%23734!/:?] {}

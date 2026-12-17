@@ -101,6 +101,36 @@ describe('ModrinthDriver', () => {
 		expect(spec.environment.MODRINTH_IGNORE_MISSING_FILES).toBeUndefined();
 	});
 
+	it('persists validated missing-mod URLs and deploys them as MODS', () => {
+		const good = 'https://mediafilez.forgecdn.net/files/5000/123/BalloonBox1.20.1(Forge)vs.1.0.3.jar';
+		const input = driver.parseCreateInput({ ...VALID_INPUT, missingModUrls: [good, good, 'https://evil.example.com/x.jar', 'https://edge.forgecdn.net/a/b,c.jar'] });
+		const manifest = driver.createManifest(input, context);
+		expect(manifest.game.missingModUrls).toEqual([good]);
+		expect(driver.createDeployment(manifest, { rconPassword: 's' }).environment.MODS).toBe(good);
+		// A tampered manifest is re-validated at deploy time.
+		(manifest.game as Record<string, unknown>).missingModUrls = ['https://evil.example.com/x.jar'];
+		expect(driver.createDeployment(manifest, { rconPassword: 's' }).environment.MODS).toBeUndefined();
+	});
+
+	it('omits missingModUrls and MODS when there are none', () => {
+		const manifest = driver.createManifest(driver.parseCreateInput(VALID_INPUT), context);
+		expect(manifest.game.missingModUrls).toBeUndefined();
+		expect(driver.createDeployment(manifest, { rconPassword: 's' }).environment.MODS).toBeUndefined();
+	});
+
+	it('emits both installer exclusion settings for excluded client mods and validates them', () => {
+		const manifest = driver.createManifest(driver.parseCreateInput(VALID_INPUT), context);
+		const url = 'https://edge.forgecdn.net/files/1/2/renderjs-1.0.jar';
+		manifest.game.missingModUrls = [url, 'https://edge.forgecdn.net/files/1/2/keep-1.0.jar'];
+		manifest.game.excludedClientMods = ['controllable-forge-1.20.1-0.21.9.jar', 'renderjs-1.0.jar', 'bad,name.jar', 'sp ace.jar', '../x.jar'];
+		const env = driver.createDeployment(manifest, { rconPassword: 's' }).environment;
+		expect(env.MODRINTH_OVERRIDES_EXCLUSIONS).toBe('mods/controllable-forge-1.20.1-0.21.9.jar,mods/renderjs-1.0.jar');
+		expect(env.MODRINTH_EXCLUDE_FILES).toBe('controllable-forge-1.20.1-0.21.9.jar,renderjs-1.0.jar');
+		expect(env.MODS).toBe('https://edge.forgecdn.net/files/1/2/keep-1.0.jar');
+		delete manifest.game.excludedClientMods;
+		expect(driver.createDeployment(manifest, { rconPassword: 's' }).environment.MODRINTH_EXCLUDE_FILES).toBeUndefined();
+	});
+
 	it('graceful stop and backup behave like the other Minecraft variants', async () => {
 		const input = driver.parseCreateInput(VALID_INPUT);
 		const manifest = driver.createManifest(input, context);

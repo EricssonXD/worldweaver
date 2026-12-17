@@ -23,6 +23,8 @@ class FakeRuntime {
 	inspect = async () => (this.state ? { state: this.state } : null);
 	up = async () => { this.upCalls++; };
 	stop = async () => { this.stopCalls++; };
+	down = async () => {};
+	streamLogs = () => new ReadableStream<Uint8Array>({ start: (c) => c.close() });
 	validateCompose = async (path: string) => { this.validateCalls.push(path); };
 }
 
@@ -142,8 +144,9 @@ afterEach(() => {
 	delete process.env.WORLDWEAVER_TERMINAL_TRANSPORT;
 });
 
-function makeHandler(options?: { readinessTimeoutMs?: number }) {
-	return createUpdateShardHandler(ROOT, registry, runtime, catalog as any, options);
+function makeHandler(options?: { readinessTimeoutMs?: number; resolveMissingMods?: (versionId: string) => Promise<string[]> }) {
+	// Hermetic by default: never reach Modrinth from unit tests.
+	return createUpdateShardHandler(ROOT, registry, runtime, catalog as any, { resolveMissingMods: async () => [], waitOutcome: () => async () => (runtime.state === 'running' ? 'ready' : 'exited'), ...options });
 }
 
 function enqueueOp(db: Database, id: string, details: unknown) {
@@ -229,6 +232,20 @@ describe('UPDATE operation', () => {
 		// Shard stopped then started.
 		expect(runtime.stopCalls).toBe(1);
 		expect(runtime.upCalls).toBe(1);
+	});
+
+	it('re-resolves missing-mod URLs for the target version and replaces stale ones', async () => {
+		const url = 'https://edge.forgecdn.net/files/7296/748/ftb-library-forge-2001.2.12.jar';
+		const manifest = readManifest(SHARD_ROOT)!;
+		writeManifest(SHARD_ROOT, { ...manifest, game: { ...manifest.game, missingModUrls: ['https://edge.forgecdn.net/files/1/2/stale.jar'] } });
+		catalog.versions = [{ versionId: 'ver-new', loaders: ['fabric'], gameVersions: ['1.21.1'] }];
+		const asked: string[] = [];
+		await makeHandler({ resolveMissingMods: async (id) => { asked.push(id); return [url]; } })(db, enqueueOp(db, 'op-missing', { targetVersionId: 'ver-new' }));
+
+		expect(getOp(db, 'op-missing').status).toBe('succeeded');
+		expect(asked).toEqual(['ver-new']);
+		expect(readManifest(SHARD_ROOT)!.game.missingModUrls).toEqual([url]);
+		expect(readFileSync(join(SHARD_ROOT, '.env'), 'utf8')).toContain(`MODS=${url}\n`);
 	});
 
 	it('leaves a stopped shard stopped after updating it', async () => {

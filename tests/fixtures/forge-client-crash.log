@@ -1,0 +1,17 @@
+[17:02:11] [main/INFO] [cp.mo.mo.Launcher/MODLAUNCHER]: ModLauncher running: args [--launchTarget, forgeserver]
+[17:02:19] [main/ERROR] [mixin/]: Mixin config xyz.mixins.json does not specify "minVersion" property
+[17:02:41] [main/ERROR] [minecraft/Main]: Failed to start the minecraft server
+net.minecraftforge.fml.LoadingFailedException: Loading errors encountered: [
+	Framework (framework) has failed to load correctly
+		java.lang.NoClassDefFoundError: net/minecraft/client/gui/components/toasts/Toast
+]
+	at net.minecraftforge.fml.ModLoader.waitForTransition(ModLoader.java:260) ~[fmlcore-1.20.1-47.2.0.jar%23196!/:?] {}
+Caused by: java.lang.NoClassDefFoundError: net/minecraft/client/gui/components/toasts/Toast
+	at java.base/java.lang.Class.getDeclaredMethods0(Native Method) ~[?:?] {}
+	at java.base/java.lang.Class.privateGetDeclaredMethods(Class.java:3402) ~[?:?] {}
+	at com.mrcrayfish.controllable.client.settings.InputLibrary.<clinit>(InputLibrary.java:14) ~[controllable-forge-1.20.1-0.21.9.jar%23475!/:1.20.1-0.21.9] {re:classloading}
+	at com.mrcrayfish.framework.Framework.<init>(Framework.java:30) ~[framework-forge-1.20.1-0.7.7.jar%23480!/:0.7.7] {re:classloading}
+	at net.minecraftforge.fml.javafmlmod.FMLJavaModLanguageProvider$FMLModTarget.loadMod(FMLJavaModLanguageProvider.java:50) ~[javafmllanguage-1.20.1-47.2.0.jar%23194!/:?] {}
+Caused by: java.lang.ClassNotFoundException: net.minecraft.client.gui.components.toasts.Toast
+	at cpw.mods.cl.ModuleClassLoader.loadClass(ModuleClassLoader.java:137) ~[securejarhandler-2.1.10.jar:?] {}
+[17:02:41] [main/INFO] [minecraft/Main]: Stopping server

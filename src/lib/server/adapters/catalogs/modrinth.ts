@@ -11,9 +11,10 @@ import type { ModArtifact, ModCatalog } from '$lib/server/contracts/mod-catalog'
 import type { PackCompatibility } from '$lib/server/core/extra-mods';
 import { isDownloadableMod } from './mod-artifact';
 
-const BASE_URL = process.env.WORLDWEAVER_TEST_MODE === '1'
+export const MODRINTH_BASE_URL = process.env.WORLDWEAVER_TEST_MODE === '1'
 	? process.env.WORLDWEAVER_MODRINTH_BASE_URL ?? 'https://api.modrinth.com/v2'
 	: 'https://api.modrinth.com/v2';
+const BASE_URL = MODRINTH_BASE_URL;
 
 interface ModrinthSearchHit {
 	project_id: string;

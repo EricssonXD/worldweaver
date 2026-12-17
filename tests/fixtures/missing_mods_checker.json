@@ -1,0 +1,6 @@
+[
+  {"pattern": "ftb-library-forge-.*\\.jar", "displayName": "FTB Library", "url": "https://edge.forgecdn.net/files/7296/748/ftb-library-forge-2001.2.12.jar"},
+  {"pattern": "ftb-quests-forge-.*\\.jar", "displayName": "FTB Quests", "url": "https://edge.forgecdn.net/files/7299/157/ftb-quests-forge-2001.4.15.jar"},
+  {"pattern": "BalloonBox.*\\.jar", "displayName": "Balloon Box", "url": "https://mediafilez.forgecdn.net/files/5000/123/BalloonBox1.20.1(Forge)vs.1.0.3.jar"},
+  {"pattern": "evil.*\\.jar", "displayName": "Evil", "url": "https://evil.example.com/files/1/2/evil.jar"}
+]

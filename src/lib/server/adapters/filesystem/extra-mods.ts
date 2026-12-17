@@ -111,8 +111,14 @@ export function assertExtraModPathMutable(dataDir: string, path: string): void {
 	}
 }
 
+// Disabled pack mods plus client-only jars Worldweaver excluded after a crash; an extra may not reuse either name.
+function reservedMods(shard: ShardManifestV1): string[] {
+	const excluded = Array.isArray(shard.game.excludedClientMods) ? (shard.game.excludedClientMods as string[]).map((name) => `mods/${name}`) : [];
+	return [...(Array.isArray(shard.game.disabledMods) ? shard.game.disabledMods as string[] : []), ...excluded];
+}
+
 function assertNotPackOwned(shard: ShardManifestV1, pack: { files: string[] }, names: Iterable<string>): void {
-	const disabled = Array.isArray(shard.game.disabledMods) ? shard.game.disabledMods as string[] : [];
+	const disabled = reservedMods(shard);
 	const packNames = new Set([...pack.files, ...disabled].filter((path) => typeof path === 'string').map(normalized));
 	for (const name of names) {
 		if (packNames.has(normalized(`mods/${name}`))) throw conflict('An extra mod filename overlaps a pack-owned mod');
@@ -167,7 +173,7 @@ export function installExtraMod(dataDir: string, shard: ShardManifestV1, filenam
 	const extras = listExtraMods(dataDir);
 	if (extras.length >= MAX_EXTRAS) throw conflict('This shard already has the maximum of 32 extra mods');
 	const runtimeNames = directory(modsDir) ? readdirSync(modsDir) : [];
-	const disabled = Array.isArray(shard.game.disabledMods) ? shard.game.disabledMods as string[] : [];
+	const disabled = reservedMods(shard);
 	if ([...pack.files, ...disabled].some((name) => typeof name === 'string' && normalized(name) === normalized(`mods/${filename}`)) ||
 		[...extras, ...runtimeNames, ...trackedExtraMods(dataDir)].some((name) => normalized(name) === normalized(filename))) {
 		throw new WorldweaverError('FILE_ALREADY_EXISTS', 'A pack mod, disabled mod, or extra already uses that filename');
