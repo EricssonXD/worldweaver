@@ -231,14 +231,13 @@
 	});
 </script>
 
-<svelte:head><title>Choose Modpack · Worldweaver</title></svelte:head>
+<svelte:head><title>Choose modpack · Worldweaver</title></svelte:head>
 
-<div class="mx-auto max-w-5xl p-4 sm:p-6">
+<div class="mx-auto max-w-6xl p-4 sm:p-6">
 	<a href={createPageHref()} class="mb-4 inline-flex items-center gap-1.5 rounded-md text-sm text-muted-foreground transition-colors duration-150 hover:text-foreground"><ArrowLeft class="size-3.5" aria-hidden="true" />Back to new server</a>
 	<div class="mb-6">
-		<p class="text-sm font-medium text-muted-foreground">New server</p>
-		<h1 class="text-3xl font-bold tracking-tight">Choose a modpack</h1>
-		<p class="mt-2 max-w-2xl text-muted-foreground">Search supported modpack sources or paste a project URL. Choose an exact release, then finish configuring your shard.</p>
+		<h1 class="text-2xl font-semibold">Choose a modpack</h1>
+		<p class="text-sm text-muted-foreground">Search supported modpack sources or paste a project URL. Choose an exact release, then finish configuring your shard.</p>
 	</div>
 
 	<Card.Root>
@@ -266,7 +265,7 @@
 		<div class="mt-3 grid gap-3 md:grid-cols-2" aria-live="polite">
 			{#each results as result, index}
 				<article class="flex animate-enter gap-3 rounded-2xl border p-4 transition-colors duration-150 hover:bg-muted/30" style="--i: {index}">
-					<div class="relative flex size-16 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"><Package size={26} />{#if result.iconUrl}<img src={result.iconUrl} alt={`${result.title} icon`} class="absolute inset-0 size-16 rounded-lg object-cover" onerror={(event) => event.currentTarget.remove()} />{/if}</div>
+					<div class="relative flex size-16 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"><Package size={26} />{#if result.iconUrl}<img src={result.iconUrl} alt={`${result.title} icon`} loading="lazy" class="absolute inset-0 size-16 rounded-lg object-cover" onerror={(event) => event.currentTarget.remove()} />{/if}</div>
 					<div class="min-w-0 flex-1"><div class="mb-1 flex flex-wrap items-center gap-2"><h2 class="truncate font-semibold">{result.title}</h2><Badge variant="outline">{result.installSources.map(sourceName).join(' · ')}</Badge></div><p class="text-xs text-muted-foreground">{result.author ?? result.installSources[0]?.projectSlug}</p><p class="mt-2 line-clamp-2 text-sm text-muted-foreground">{result.description || 'No description available.'}</p><p class="mt-2 text-xs text-muted-foreground">{result.versions.slice(0, 4).join(' · ') || 'Versions available after source selection'}</p><div class="mt-3 flex flex-wrap items-center gap-3"><Button size="sm" aria-label={`Choose ${result.title}`} onclick={() => chooseResult(result)}>Choose pack</Button>{#if result.modpackIndexUrl}<a href={result.modpackIndexUrl} target="_blank" rel="noreferrer" class="text-xs text-muted-foreground underline hover:no-underline">View on Modpack Index</a>{/if}</div></div>
 				</article>
 			{/each}

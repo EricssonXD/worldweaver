@@ -90,14 +90,15 @@
 
 <svelte:head><title>New server · Worldweaver</title></svelte:head>
 
-<div class="mx-auto max-w-2xl p-4 sm:p-6">
+<div class="mx-auto max-w-3xl p-4 sm:p-6">
 	<a href="/shards" class="mb-4 inline-flex items-center gap-1.5 rounded-md text-sm text-muted-foreground transition-colors duration-150 hover:text-foreground"><ArrowLeft class="size-3.5" aria-hidden="true" />All servers</a>
 
+	<div class="mb-6">
+		<h1 class="text-2xl font-semibold">Create a Minecraft server</h1>
+		<p class="text-sm text-muted-foreground">Choose a server type, then configure the server.</p>
+	</div>
+
 	<Card.Root>
-		<Card.Header>
-			<Card.Title>Create a Minecraft server</Card.Title>
-			<Card.Description>Choose a server type, then configure the server.</Card.Description>
-		</Card.Header>
 		<Card.Content>
 			{#if form?.message}<div class="mb-4 rounded-md bg-destructive/10 p-3 text-sm text-destructive" role="alert">{form.message}</div>{/if}
 

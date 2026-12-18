@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { LoaderCircle } from '@lucide/svelte';
+	import { ArrowLeft, LoaderCircle } from '@lucide/svelte';
 	import * as Card from '$lib/components/ui/card';
 	import * as RadioGroup from '$lib/components/ui/radio-group';
 	import { Checkbox } from '$lib/components/ui/checkbox';
@@ -269,9 +269,10 @@
 
 <svelte:head><title>Import review · Worldweaver</title></svelte:head>
 
-<div class="mx-auto max-w-4xl p-4 sm:p-6">
+<div class="mx-auto max-w-3xl p-4 sm:p-6">
+	<a href="/imports" class="mb-4 inline-flex items-center gap-1.5 rounded-md text-sm text-muted-foreground transition-colors duration-150 hover:text-foreground"><ArrowLeft class="size-3.5" aria-hidden="true" />Import</a>
 	<header class="mb-6 flex items-start justify-between gap-4">
-		<div><p class="text-sm font-medium text-muted-foreground"><a href="/imports" class="rounded-md transition-colors duration-150 hover:text-foreground">Import</a> / Review</p><h1 class="mt-1 text-2xl font-semibold">Review before creating</h1><p class="mt-1 text-sm text-muted-foreground">Detected values are suggestions only. Nothing is created until the final confirmation.</p></div>
+		<div><h1 class="text-2xl font-semibold">Review before creating</h1><p class="text-sm text-muted-foreground">Detected values are suggestions only. Nothing is created until the final confirmation.</p></div>
 		<Button variant="outline" onclick={cancel} disabled={busy || !canCancel()}>Cancel</Button>
 	</header>
 
@@ -311,7 +312,7 @@
 			</Card.Content>
 		</Card.Root>
 	{:else if session.detectedInventory && ['ready_to_create', 'creating_target', 'target_create_failed', 'ready_to_attach', 'applying'].includes(session.state)}
-		<section class="grid gap-4 lg:grid-cols-[1fr_1.2fr]" aria-label="Import details">
+		<section class="grid gap-4" aria-label="Import details">
 			<Card.Root>
 				<Card.Header><Card.Title>Source inventory</Card.Title><Card.Description>Every detected value remains unverified until you review it.</Card.Description></Card.Header>
 				<Card.Content class="grid gap-3 text-sm">

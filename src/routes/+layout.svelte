@@ -64,10 +64,10 @@
 {/if}
 
 <header class="sticky top-0 z-40 border-b border-border/60 bg-background/75 backdrop-blur-md supports-[backdrop-filter]:bg-background/60 [view-transition-name:header]">
-	<div class="mx-auto flex h-14 max-w-6xl items-center gap-6 px-4 sm:px-6">
-		<a href={bare ? '/login' : '/shards'} class="flex items-center gap-2 rounded-md text-sm font-semibold tracking-tight">
+	<div class="mx-auto flex h-14 max-w-6xl items-center gap-2 px-4 sm:gap-6 sm:px-6">
+		<a href={bare ? '/login' : '/shards'} aria-label="Worldweaver home" class="flex shrink-0 items-center gap-2 rounded-md text-sm font-semibold tracking-tight">
 			<span class="grid size-6 place-items-center rounded-md bg-brand text-xs font-bold text-brand-foreground shadow-sm" aria-hidden="true">W</span>
-			Worldweaver
+			<span class="hidden sm:inline">Worldweaver</span>
 		</a>
 		{#if !bare}
 			<nav aria-label="Main" class="-mx-2 flex items-center gap-1 text-sm">
@@ -77,7 +77,7 @@
 						href={link.href}
 						aria-current={active ? 'page' : undefined}
 						class={cn(
-							'relative rounded-md px-2.5 py-1.5 text-muted-foreground transition-colors duration-150 hover:text-foreground',
+							'relative rounded-md px-2.5 py-1.5 text-muted-foreground transition-colors duration-150 hover:text-foreground active:bg-accent active:text-accent-foreground',
 							active && 'text-foreground after:absolute after:inset-x-2.5 after:-bottom-[calc(0.75rem+1px)] after:h-0.5 after:rounded-full after:bg-primary'
 						)}
 					>
