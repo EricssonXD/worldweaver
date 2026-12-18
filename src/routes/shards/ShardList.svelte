@@ -11,9 +11,15 @@
 	import { getCachedStats, cacheStats, clearCachedStats, type UsageStats } from '$lib/client/stats-cache';
 
 	import { Skeleton } from '$lib/components/ui/skeleton';
+	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
+	import { buttonVariants } from '$lib/components/ui/button';
+	import { ArrowUpDown } from '@lucide/svelte';
+	import { sortByName, sortByRecentlyRunning } from '$lib/shard-sort';
 	import type { PageData } from './$types';
 	let { data, ownerId, pendingRuntime = false }: { data: Omit<Awaited<PageData['dashboard']>, 'reconcile'> & { reconcile: Awaited<PageData['dashboard']>['reconcile'] | null }; ownerId: number | undefined; pendingRuntime?: boolean } = $props();
-	let { shards = [], reconcile } = $derived(data);
+	let { shards: unsorted = [], reconcile } = $derived(data);
+	let sortBy = $state<'recent' | 'name'>('recent');
+	let shards = $derived(sortBy === 'name' ? sortByName(unsorted) : sortByRecentlyRunning(unsorted));
 	let statsByShard = $state<Record<string, UsageStats>>({});
 	let loadingStats = $state<Record<string, boolean>>({});
 
@@ -199,7 +205,18 @@
 				<h2 id="servers-heading" class="text-lg font-semibold">All servers</h2>
 				<p class="mt-1 text-sm text-muted-foreground">Select a server to open its console, files, settings, and backups.</p>
 			</div>
-			<span class="text-sm text-muted-foreground tabular-nums">{shards.length} {shards.length === 1 ? 'server' : 'servers'}</span>
+			<div class="flex items-center gap-3">
+				<span class="text-sm text-muted-foreground tabular-nums">{shards.length} {shards.length === 1 ? 'server' : 'servers'}</span>
+				<DropdownMenu.Root>
+					<DropdownMenu.Trigger class={buttonVariants({ variant: 'outline', size: 'sm' })}><ArrowUpDown data-icon="inline-start" />Sort by: {sortBy === 'name' ? 'Name' : 'Recently running'}</DropdownMenu.Trigger>
+					<DropdownMenu.Content align="end" class="w-48">
+						<DropdownMenu.RadioGroup bind:value={sortBy}>
+							<DropdownMenu.RadioItem value="recent">Recently running</DropdownMenu.RadioItem>
+							<DropdownMenu.RadioItem value="name">Name</DropdownMenu.RadioItem>
+						</DropdownMenu.RadioGroup>
+					</DropdownMenu.Content>
+				</DropdownMenu.Root>
+			</div>
 		</div>
 
 		{#if shards.length === 0}

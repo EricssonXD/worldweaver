@@ -16,6 +16,7 @@ export interface ShardListItem {
 	createdAt: string;
 	port: number;
 	memoryMb: number;
+	lastRunAt: string | null;
 	runtimeState: 'running' | 'stopped' | 'inconsistent';
 	stats: ReturnType<typeof allocatedStats>;
 }
@@ -54,6 +55,11 @@ export async function load({ isDataRequest, locals }) {
 	const db = getDatabaseSync(root);
 	const scan = scanManifests(root);
 
+	// Last start/stop audit event per shard slug approximates "last time it was running".
+	const lastRunBySlug = new Map(
+		(db.query("SELECT target, MAX(created_at) AS at FROM audit_log WHERE action IN ('shard.start', 'shard.stop') GROUP BY target").all() as { target: string; at: string }[]).map((r) => [r.target, r.at])
+	);
+
 	const manifests = scan.valid.map((entry: ManifestScanEntry) => ({
 		id: entry.manifest.id,
 		slug: entry.manifest.slug,
@@ -62,6 +68,7 @@ export async function load({ isDataRequest, locals }) {
 		createdAt: entry.manifest.createdAt,
 		port: entry.manifest.runtime.ports[0]?.hostPort ?? 0,
 		memoryMb: entry.manifest.runtime.resources.memoryMb,
+		lastRunAt: lastRunBySlug.get(entry.manifest.slug) ?? null,
 		cpuLimit: entry.manifest.runtime.resources.cpuLimit
 	}));
 
