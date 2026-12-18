@@ -2,7 +2,6 @@
 	import { toast } from 'svelte-sonner';
 	import SubmitButton from '$lib/components/submit-button.svelte';
 	import { LoaderCircle } from '@lucide/svelte';
-	import { invalidateAll } from '$app/navigation';
 	import { Button, buttonVariants } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Checkbox } from '$lib/components/ui/checkbox';
@@ -14,7 +13,7 @@
 	type Result = { project: string; title: string; description: string; link: string };
 	type Release = { id: string; label: string; filename: string; size: number; stable: boolean };
 	const releaseLabel = (item: Release, latest: string) => `${item.label}${item.id === latest ? ' (latest release)' : ''}${item.stable ? '' : ' · pre-release'}`;
-	let { shardId, extra }: { shardId: string; extra: { files: string[]; pack: { minecraft: string; loader: string } | null; error: string; awaitingCleanup: boolean; curseforge: boolean } } = $props();
+	let { shardId, extra, onRefresh }: { shardId: string; extra: { files: string[]; pack: { minecraft: string; loader: string } | null; error: string; awaitingCleanup: boolean; curseforge: boolean }; onRefresh: () => Promise<void> } = $props();
 	let endpoint = $derived(`/shards/${shardId}/settings/mods`);
 	let open = $state(false);
 	let mode = $state<'upload' | 'online' | 'remove'>('upload');
@@ -95,7 +94,7 @@
 			open = false;
 			status = `${body.filename} ${body.removed ? 'removed.' : 'added. Start the shard to apply the change.'}`;
 			toast.success(status);
-			await invalidateAll();
+			await onRefresh();
 		} catch (cause) { error = cause instanceof Error ? cause.message : 'Could not change extra mods'; }
 		finally { busy = false; applying = false; }
 	}

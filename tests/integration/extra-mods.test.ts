@@ -148,7 +148,7 @@ describe('extra mods via Settings HTTP', () => {
 		expect(expired.status).toBe(303);
 		expect(expired.headers.get('location')).toBe('/login');
 		const refresh = await request('/settings', undefined, { Accept: 'text/html' });
-		expect(await refresh.text()).toContain('Add mod');
+		expect(await refresh.text()).toContain('Modify mods');
 		const noConfirm = await request(endpoint, new URLSearchParams({ mode: 'remove', filename: 'pack.jar' }));
 		expect(noConfirm.status).toBe(400);
 		writeFileSync(dockerState, 'running');
@@ -166,7 +166,11 @@ describe('extra mods via Settings HTTP', () => {
 		expect(await uploaded.json()).toEqual({ filename: 'uploaded.jar', removed: false });
 		expect(readFileSync(join(data, EXTRA_MODS_DIRECTORY, 'uploaded.jar'))).toEqual(modJar('uploaded'));
 		expect(existsSync(join(data, 'mods', 'uploaded.jar'))).toBe(false);
-		expect(await (await request('/settings', undefined, { Accept: 'text/html' })).text()).toContain('Remove uploaded.jar');
+		const settingsHtml = await (await request('/settings', undefined, { Accept: 'text/html' })).text();
+		expect(settingsHtml).not.toContain('uploaded.jar');
+		const installed = await (await request(`${endpoint}?installed`, undefined, { Accept: 'application/json' })).json();
+		expect(installed.extraMods.files).toContain('uploaded.jar');
+		expect(installed.mods.map((mod: { filename: string }) => mod.filename)).not.toContain('uploaded.jar');
 		const action = { 'x-sveltekit-action': 'true' };
 		expect((await request('?/restart', new URLSearchParams(), action)).status).toBe(200);
 		const yaml = readFileSync(join(shard, 'compose.yaml'), 'utf8');

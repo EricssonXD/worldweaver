@@ -11,7 +11,7 @@
 	import { cn } from '$lib/utils';
 
 	type Mod = { filename: string; disabled: boolean };
-	let { shardId, mods, onError }: { shardId: string; mods: Mod[]; onError: (message: string | null) => void } = $props();
+	let { shardId, mods, onError, onRefresh }: { shardId: string; mods: Mod[]; onError: (message: string | null) => void; onRefresh: () => Promise<void> } = $props();
 
 	const pending = new FormPending();
 	// Filenames whose switch differs from the saved state; Apply flips all of them in one request.
@@ -20,13 +20,14 @@
 	const FILTERS = [['all', 'All'], ['enabled', 'Enabled'], ['disabled', 'Disabled']] as const;
 	let filter = $state<(typeof FILTERS)[number][0]>('all');
 
-	const rows = $derived(mods.map((mod) => ({ ...mod, ...splitModFilename(mod.filename), enabled: mod.disabled === staged.has(mod.filename) })));
-	const enabledCount = $derived(rows.filter((row) => row.enabled).length);
+	const rows = $derived(mods.map((mod) => ({ ...mod, ...splitModFilename(mod.filename) })));
+	const isEnabled = (mod: Mod) => mod.disabled === staged.has(mod.filename);
+	const enabledCount = $derived(rows.filter(isEnabled).length);
 	const counts = $derived({ all: rows.length, enabled: enabledCount, disabled: rows.length - enabledCount });
 	const visible = $derived.by(() => {
 		const needle = query.trim().toLowerCase();
 		return rows.filter((row) =>
-			(filter === 'all' || row.enabled === (filter === 'enabled')) &&
+			(filter === 'all' || isEnabled(row) === (filter === 'enabled')) &&
 			(!needle || row.filename.toLowerCase().includes(needle) || row.name.toLowerCase().includes(needle)));
 	});
 
@@ -40,7 +41,8 @@
 		onError(result.type === 'failure' ? ((result.data as { message?: string })?.message ?? 'Could not change mods') : null);
 		// A partial failure still moved some mods; reload and drop staging either way so the list shows the disk state.
 		if (result.type === 'success' || result.type === 'failure') staged.clear();
-		await update({ reset: false, invalidateAll: true });
+		await update({ reset: false, invalidateAll: false });
+		await onRefresh();
 	};
 	const toast = { success: (data?: Record<string, unknown>) => `${data?.changed === 1 ? 'Mod' : `${data?.changed ?? ''} mods`} changed${data?.restarted ? ' and server restarted' : ''}`, error: false as const };
 </script>
@@ -70,20 +72,22 @@
 			</div>
 		</div>
 		{#if visible.length === 0}
-			<p class="px-3 py-10 text-center text-sm text-muted-foreground">
-				{query.trim() ? `No mods match “${query.trim()}”.` : `No ${filter === 'all' ? '' : `${filter} `}mods.`}
+			<p class="px-3 py-8 text-center text-sm">
+				<strong class="block">{query.trim() ? `No mods match “${query.trim()}”.` : `No ${filter} mods.`}</strong>
+				<span class="text-muted-foreground">Try another search or change the filter.</span>
 			</p>
 		{:else}
 			<ul class="divide-y divide-border">
 				{#each visible as row (row.filename)}
+					{@const enabled = isEnabled(row)}
 					{@const id = `mod-${row.filename}`}
 					<li class={cn('flex items-center justify-between gap-3 px-3 py-1.5 transition-colors duration-150', staged.has(row.filename) && 'bg-muted/60')}>
 						<label for={id} class="flex min-w-0 flex-1 cursor-pointer items-baseline gap-2" title={row.filename}>
-							<span class={cn('truncate text-sm font-medium', !row.enabled && 'text-muted-foreground line-through decoration-muted-foreground/50')}>{row.name}</span>
+							<span class={cn('truncate text-sm font-medium', !enabled && 'text-muted-foreground line-through decoration-muted-foreground/50')}>{row.name}</span>
 							<span class="truncate font-mono text-xs text-muted-foreground">{row.version || row.filename}</span>
 						</label>
-						{#if staged.has(row.filename)}<span class="text-xs text-muted-foreground">{row.enabled ? 'Will enable' : 'Will disable'}</span>{/if}
-						<Switch {id} size="sm" checked={row.enabled} disabled={pending.current !== null} onCheckedChange={(checked) => setEnabled(row.filename, row.disabled, checked)} />
+						{#if staged.has(row.filename)}<span class="text-xs text-muted-foreground">{enabled ? 'Will enable' : 'Will disable'}</span>{/if}
+						<Switch {id} size="sm" checked={enabled} disabled={pending.current !== null} onCheckedChange={(checked) => setEnabled(row.filename, row.disabled, checked)} />
 					</li>
 				{/each}
 			</ul>

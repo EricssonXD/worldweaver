@@ -148,9 +148,15 @@ describe('mod toggles', () => {
 		});
 		expect(page.status).toBe(200);
 		const html = await page.text();
-		expect(html).toContain('Mods');
-		expect(html).toContain('foo-1.2.3.jar');
-		expect(html).toContain('bar-4.5.6.jar');
+		expect(html).toContain('Modify mods');
+		expect(html).not.toContain('foo-1.2.3.jar');
+		expect(html).not.toContain('bar-4.5.6.jar');
+		const deferred = await fetch(`${baseUrl}/shards/${shardId}/settings/mods?installed`, { headers: { Cookie: `session=${session}`, Accept: 'application/json' } });
+		expect(deferred.status).toBe(200);
+		expect(await deferred.json()).toMatchObject({ mods: [
+			{ filename: 'bar-4.5.6.jar', disabled: false },
+			{ filename: 'foo-1.2.3.jar', disabled: false }
+		] });
 	});
 
 	it('disables a mod: renames the jar, records it, renders env', async () => {
@@ -172,6 +178,8 @@ describe('mod toggles', () => {
 		expect(existsSync(join(modsDir, 'bar-4.5.6.jar'))).toBe(true);
 
 		expect(readManifest().game.disabledMods).toEqual(['mods/foo-1.2.3.jar']);
+		const deferred = await fetch(`${baseUrl}/shards/${shardId}/settings/mods?installed`, { headers: { Cookie: `session=${session}`, Accept: 'application/json' } });
+		expect((await deferred.json()).mods).toContainEqual({ filename: 'foo-1.2.3.jar', disabled: true });
 		expect(readEnv()).toContain('MODRINTH_IGNORE_MISSING_FILES=mods/foo-1.2.3.jar');
 	});
 
@@ -204,7 +212,7 @@ describe('mod toggles', () => {
 
 		const settings = await fetch(`${baseUrl}/shards/${shardId}/settings`, { headers: { Cookie: `session=${session}` } });
 		const html = await settings.text();
-		expect(html).toContain('foo-1.2.3.jar');
+		expect(html).not.toContain('foo-1.2.3.jar');
 		expect(html).not.toContain('Update modpack');
 
 		const toggle = () => fetch(`${baseUrl}/shards/${shardId}?/toggleMod`, {

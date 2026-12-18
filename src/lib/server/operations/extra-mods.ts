@@ -1,9 +1,11 @@
 import { join } from 'node:path';
+import { readdirSync } from 'node:fs';
+import { readCurseforgeApiKey } from '$lib/server/adapters/filesystem/curseforge-secret';
 import { getAppServices } from '$lib/server/composition';
 import { DockerCliRuntime } from '$lib/server/adapters/runtime/docker-cli';
 import { resolveRoot } from '$lib/server/adapters/filesystem/root';
 import { scanManifests } from '$lib/server/adapters/filesystem/manifest-repo';
-import { installedExtraModPack, installExtraMod, removeExtraMod } from '$lib/server/adapters/filesystem/extra-mods';
+import { installedExtraModPack, installExtraMod, removeExtraMod, listExtraMods, trackedExtraMods } from '$lib/server/adapters/filesystem/extra-mods';
 import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
 import { hasRunningOperation } from '$lib/server/adapters/persistence/operation-store';
 import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
@@ -30,6 +32,53 @@ function idFor(input: unknown, platform: ModPlatform): string {
 	const valid = platform === 'modrinth' ? /^[a-zA-Z0-9]{1,32}$/ : /^[1-9]\d{0,9}$/;
 	if (typeof input !== 'string' || !valid.test(input)) throw new WorldweaverError('VALIDATION_FAILED', 'Invalid project or release ID');
 	return input;
+}
+
+export function installedMods(id: string) {
+	const root = resolveRoot();
+	const entry = scanManifests(root).valid.find((item) => item.manifest.id === id);
+	if (!entry) throw new WorldweaverError('SHARD_NOT_FOUND', 'Shard not found');
+	const manifest = entry.manifest;
+	const dataDir = join(entry.shardRoot, 'data');
+	const enabled = supportsExtraMods(manifest);
+	let files: string[] = [];
+	let copied: string[] = [];
+	let pack: { minecraft: string; loader: string } | null = null;
+	let error = '';
+	if (enabled) {
+		try {
+			files = listExtraMods(dataDir);
+			copied = trackedExtraMods(dataDir, manifest);
+			const { minecraft, loader } = installedExtraModPack(dataDir, manifest);
+			pack = { minecraft, loader };
+		} catch (cause) {
+			error = cause instanceof WorldweaverError && cause.code === 'SHARD_STATE_CONFLICT'
+				? cause.message : 'Could not read managed mod storage';
+		}
+	}
+	const extraNames = new Set([...files, ...copied].map((name) => name.toLowerCase()));
+	const mods: { filename: string; disabled: boolean }[] = [];
+	if (manifest.driver === 'minecraft.modrinth' || manifest.driver === 'minecraft.curseforge') {
+		const disabledPaths = Array.isArray(manifest.game.disabledMods)
+			? (manifest.game.disabledMods as string[]).filter((path) => typeof path === 'string') : [];
+		const seen = new Set<string>();
+		try {
+			for (const file of readdirSync(join(dataDir, 'mods'), { withFileTypes: true })) {
+				const name = file.name;
+				if (!file.isFile() || !name.endsWith('.jar') || extraNames.has(name.toLowerCase())) continue;
+				seen.add(name);
+				mods.push({ filename: name, disabled: false });
+			}
+		} catch {
+			// The mod directory is created when the pack is installed.
+		}
+		for (const path of disabledPaths) {
+			const filename = path.replace(/^mods\//, '');
+			if (!seen.has(filename) && !extraNames.has(filename.toLowerCase())) mods.push({ filename, disabled: true });
+		}
+		mods.sort((a, b) => a.filename.localeCompare(b.filename));
+	}
+	return { mods, extraMods: { enabled, files, pack, error, awaitingCleanup: copied.some((name) => !files.includes(name)), curseforge: enabled && !!readCurseforgeApiKey(root) } };
 }
 
 export async function browseExtraMods(id: string, params: URLSearchParams) {

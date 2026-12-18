@@ -1,6 +1,6 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { browseExtraMods, changeExtraMods } from '$lib/server/operations/extra-mods';
+import { browseExtraMods, changeExtraMods, installedMods } from '$lib/server/operations/extra-mods';
 import { readBoundedBody } from '$lib/server/adapters/runtime/bounded-body';
 import { MAX_EXTRA_MOD_BYTES } from '$lib/server/core/extra-mods';
 import { WorldweaverError } from '$lib/server/core/errors';
@@ -18,7 +18,7 @@ function modError(error: unknown) {
 }
 
 export const GET: RequestHandler = async ({ params, url }) => {
-	try { return json(await browseExtraMods(params.id, url.searchParams)); }
+	try { return json(url.searchParams.has('installed') ? installedMods(params.id) : await browseExtraMods(params.id, url.searchParams), { headers: { 'cache-control': 'no-store' } }); }
 	catch (error) { return modError(error); }
 };
 
