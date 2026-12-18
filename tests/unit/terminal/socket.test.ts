@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 
 const socketPath = join(mkdtempSync(join(tmpdir(), 'worldweaver-docker-')), 'docker.sock');
 process.env.DOCKER_SOCKET_PATH = socketPath;
-const { attachDockerContainer, limitTerminalHistory, parseDockerAttachHeaders, sessionHashFromCookies } = await import('../../../src/lib/server/terminal/socket');
+const { attachDockerContainer, isDockerContainerRunning, limitTerminalHistory, parseDockerAttachHeaders, sessionHashFromCookies } = await import('../../../src/lib/server/terminal/socket');
 
 describe('Docker terminal history', () => {
 	it('keeps the newest output within the history cap', () => {
@@ -103,6 +103,34 @@ describe('Docker attach response', () => {
 			const replacement = await attachDockerContainer('test-container');
 			expect(connections).toBe(2);
 			replacement.destroy();
+		} finally {
+			server.close();
+			rmSync(socketPath, { force: true });
+		}
+	});
+
+	it('detects running, stopped, and missing containers via Docker inspect', async () => {
+		const states: Record<string, { status: number; body: string }> = {
+			'running-box': { status: 200, body: JSON.stringify({ State: { Running: true } }) },
+			'stopped-box': { status: 200, body: JSON.stringify({ State: { Running: false } }) },
+			'missing-box': { status: 404, body: '{"message":"No such container"}' }
+		};
+		const server = createServer((client) => {
+			let head = '';
+			client.on('data', (chunk) => {
+				head += chunk.toString();
+				if (!head.includes('\r\n\r\n')) return;
+				const [, name] = /GET \/containers\/([^/]+)\/json/.exec(head) ?? [];
+				const res = states[name] ?? { status: 404, body: '' };
+				client.end(`HTTP/1.1 ${res.status} OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: ${Buffer.byteLength(res.body)}\r\n\r\n${res.body}`);
+			});
+		});
+		await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+
+		try {
+			expect(await isDockerContainerRunning('running-box')).toBe(true);
+			expect(await isDockerContainerRunning('stopped-box')).toBe(false);
+			expect(await isDockerContainerRunning('missing-box')).toBe(false);
 		} finally {
 			server.close();
 			rmSync(socketPath, { force: true });

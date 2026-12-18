@@ -923,6 +923,7 @@ function needsComposeRegeneration(composeFile: string, expectedImage: string, ma
 		const rconEnabled = /(^|\n)ENABLE_RCON=true(\n|$)/.test(env);
 		const rconDisabled = /(^|\n)ENABLE_RCON=false(\n|$)/.test(env);
 		const stdinEnabled = compose.includes('stdin_open: true') && compose.includes('tty: true');
+		const hasKillCapability = compose.includes('      - KILL\n');
 		const hasReliableDns = compose.includes('dns:\n      - 1.1.1.1\n      - 8.8.8.8');
 		const hasCurseforgeSecret = compose.includes('CF_API_KEY_FILE: /run/secrets/cf_api_key');
 		const needsCurseforgeSecret = manifest.driver === 'minecraft.curseforge' && Boolean(readCurseforgeApiKey());
@@ -931,6 +932,7 @@ function needsComposeRegeneration(composeFile: string, expectedImage: string, ma
 			!compose.includes('WORLDWEAVER_RESTART_POLICY') ||
 			!hasCurrentPaths ||
 			!compose.includes('mem_limit:') ||
+			!hasKillCapability ||
 			!hasReliableDns ||
 			!compose.includes(`TZ: ${hostTimeZone()}\n`) ||
 			hasCurseforgeSecret !== needsCurseforgeSecret ||

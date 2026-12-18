@@ -95,6 +95,7 @@ ${labels}
     cap_add:
       - SETUID
       - SETGID
+      - KILL
     network_mode: bridge
     dns:
       - 1.1.1.1

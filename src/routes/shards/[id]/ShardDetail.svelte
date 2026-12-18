@@ -45,6 +45,7 @@
 	let ptyAttempting = $state(false);
 	let ptyRetryInterval: ReturnType<typeof setInterval> | undefined;
 	let ptyAttemptStartedAt = 0;
+	let lastTerminalError: string | null = null;
 	let logEventSource: EventSource | null = null;
 	let pullEventSource: EventSource | null = null;
 	let statusEventSource: EventSource | null = null;
@@ -155,11 +156,18 @@
 				logConnected = true;
 				terminalAttached = true;
 				ptyAttempting = false;
+				lastTerminalError = null;
 			});
-			socket.on('terminal:history', (history: string) => writeTerminalRaw(history));
+			socket.on('terminal:history', (history: string) => {
+				terminal?.reset();
+				writeTerminalRaw(history);
+			});
 			socket.on('terminal:output', (output: string) => writeTerminalRaw(output));
 			socket.on('terminal:error', (message: string) => {
-				writeTerminal(`\r\n[ERROR] ${message}`);
+				if (message !== lastTerminalError) {
+					lastTerminalError = message;
+					writeTerminal(`\r\n[ERROR] ${message}`);
+				}
 				closePtySocket(socket);
 			});
 			socket.on('terminal:exit', ({ exitCode }: { exitCode: number }) => {

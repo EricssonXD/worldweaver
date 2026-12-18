@@ -143,6 +143,7 @@ describe('renderCompose', () => {
 		expect(yaml).toContain('dns:\n      - 1.1.1.1\n      - 8.8.8.8');
 		expect(yaml).toContain('no-new-privileges:true');
 		expect(yaml).toContain('cap_drop:\n      - ALL');
+		expect(yaml).toContain('cap_add:\n      - SETUID\n      - SETGID\n      - KILL');
 		expect(yaml).toContain('"25565:25565/tcp"');
 	});
 

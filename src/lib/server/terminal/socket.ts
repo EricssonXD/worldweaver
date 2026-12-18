@@ -192,6 +192,34 @@ export function attachDockerContainer(containerName: string, timeoutMs = DOCKER_
 	});
 }
 
+export function isDockerContainerRunning(containerName: string, timeoutMs = DOCKER_ATTACH_TIMEOUT_MS): Promise<boolean> {
+	return new Promise((resolve, reject) => {
+		const request = httpRequest({
+			socketPath: DOCKER_SOCKET_PATH,
+			method: 'GET',
+			path: `/containers/${encodeURIComponent(containerName)}/json`,
+			agent: false
+		}, (response) => {
+			let body = '';
+			response.setEncoding('utf8');
+			response.on('data', (chunk) => { body += chunk; });
+			response.on('end', () => {
+				if (response.statusCode === 404) return resolve(false);
+				if (response.statusCode !== 200) return reject(new Error(`Docker inspect failed (${response.statusCode})`));
+				try {
+					const parsed = JSON.parse(body) as { State?: { Running?: boolean } };
+					resolve(parsed.State?.Running === true);
+				} catch {
+					reject(new Error('Invalid Docker inspect response'));
+				}
+			});
+		});
+		request.setTimeout(timeoutMs, () => request.destroy(new Error('Docker inspect timed out')));
+		request.on('error', reject);
+		request.end();
+	});
+}
+
 function resizeDockerContainer(containerName: string, cols: number, rows: number): void {
 	const request = httpRequest({
 		socketPath: DOCKER_SOCKET_PATH,
@@ -203,6 +231,12 @@ function resizeDockerContainer(containerName: string, cols: number, rows: number
 }
 
 async function createSession(shardId: string, containerName: string, cols: number, rows: number): Promise<TerminalSession> {
+	// Docker's /attach?stream=1 returns 101 UPGRADED even on a stopped container and
+	// holds the socket open forever, which freezes the UI terminal on stale logs.
+	if (!(await isDockerContainerRunning(containerName))) {
+		throw new Error('Container is not running');
+	}
+
 	// Docker attach has no tail option: logs=1 replays the container's entire
 	// retained history on every restart. Preload a bounded tail, then attach only
 	// to live output so the terminal always reaches the newest commands quickly.
@@ -219,6 +253,10 @@ async function createSession(shardId: string, containerName: string, cols: numbe
 	}
 
 	const stream = await attachDockerContainer(containerName);
+	if (!(await isDockerContainerRunning(containerName))) {
+		stream.destroy();
+		throw new Error('Container is not running');
+	}
 	const process: TerminalProcess = {
 		write: (data) => stream.write(data),
 		resize: (width, height) => resizeDockerContainer(containerName, width, height),

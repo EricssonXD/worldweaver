@@ -20,6 +20,8 @@ let docker;
 const sockets = [];
 /** Fake Docker attach streams by container name. ww-A answers the attach slowly. */
 const attaches = new Map<string, { closed: boolean; received: string }>();
+/** Containers currently reported as stopped by the fake Docker inspect endpoint. */
+const stoppedContainers = new Set<string>();
 /** Request lines of Docker resize calls, e.g. `/containers/ww-x/resize?w=80&h=24`. */
 const resizes: string[] = [];
 
@@ -37,7 +39,11 @@ beforeAll(async () => {
 			if (record) return void (record.received += chunk.toString());
 			head += chunk.toString();
 			if (!head.includes('\r\n\r\n')) return;
-			const [, container, kind] = /\/containers\/([^/]+)\/(attach|resize)/.exec(head);
+			const [, container, kind] = /\/containers\/([^/]+)\/(attach|resize|json)/.exec(head);
+			if (kind === 'json') {
+				const body = JSON.stringify({ State: { Running: !stoppedContainers.has(container) } });
+				return void client.end(`HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
+			}
 			if (kind === 'resize') resizes.push(head.split(' ')[1]);
 			if (kind === 'resize') return void client.end('HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n');
 			record = { closed: false, received: '' };
@@ -99,6 +105,24 @@ describe('terminal socket', () => {
 		await waitFor(() => attaches.get(`ww-${A}`).received.includes('say hi'));
 		expect(attaches.get(`ww-${A}`).closed).toBe(false);
 		socket.close();
+	});
+
+	it('refuses to attach to a stopped container instead of hanging on Docker 101', async () => {
+		stoppedContainers.add(`ww-${B}`);
+		const socket = await connect(await login(server.baseUrl));
+		const errors: string[] = [];
+		const attached: string[] = [];
+		socket.on('terminal:error', (msg) => errors.push(msg));
+		socket.on('terminal:attached', ({ shardId }) => attached.push(shardId));
+		try {
+			socket.emit('terminal:attach', { shardId: B, cols: 80, rows: 24 });
+			await waitFor(() => errors.length > 0, 5000);
+			expect(errors).toEqual(['Container is not running']);
+			expect(attached).toEqual([]);
+		} finally {
+			stoppedContainers.delete(`ww-${B}`);
+			socket.close();
+		}
 	});
 
 	it('ignores terminal:resize while an import holds the shard mutation lock', async () => {
