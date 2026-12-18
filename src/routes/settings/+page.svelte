@@ -64,12 +64,35 @@
 	});
 	$effect(() => {
 		void data.version;
+		if (release || updateState === 'updating' || updateState === 'restarting') return;
 		fetch('/settings/update-check').then((response) => response.ok ? response.json() : Promise.reject()).then((value) => { release = value; }).catch(() => { release = { latest: null, available: false, error: true }; });
 	});
 	$effect(() => {
 		if (updateState !== 'updating' && updateState !== 'restarting') return;
-		const timer = setInterval(() => { void invalidateAll().catch(() => {}); }, 3000);
-		return () => clearInterval(timer);
+		let stopped = false;
+		let timer: ReturnType<typeof setTimeout>;
+		const controller = new AbortController();
+		async function poll() {
+			if (!document.hidden) {
+				try {
+					const response = await fetch('/settings/update-status', { signal: controller.signal, headers: { accept: 'application/json' } });
+					if (response.ok) {
+						const status = await response.json();
+						if (stopped) return;
+						updateMessage = status.message;
+						if (status.state === 'complete' || status.state === 'failed') {
+							await invalidateAll().catch(() => {});
+							if (!stopped) updateState = status.state;
+							return;
+						}
+						if (status.state === 'restarting') updateState = status.state;
+					}
+				} catch { /* Retry after a temporary disconnect. */ }
+			}
+			if (!stopped) timer = setTimeout(poll, 3000);
+		}
+		timer = setTimeout(poll, 3000);
+		return () => { stopped = true; clearTimeout(timer); controller.abort(); };
 	});
 	$effect(() => {
 		updateState = data.updateStatus.state;

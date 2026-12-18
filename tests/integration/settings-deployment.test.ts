@@ -46,6 +46,25 @@ afterAll(async () => {
 });
 
 describe('Worldweaver self-update', () => {
+	it('reads update progress without inspecting shards or exposing it anonymously', async () => {
+		const file = join(ROOT, 'state/worldweaver-update.json');
+		const original = readFileSync(file, 'utf8');
+		try {
+			const anonymous = await fetch(`${server.baseUrl}/settings/update-status`, { headers: { accept: 'application/json' } });
+			expect(anonymous.status).toBe(401);
+			for (const state of ['updating', 'restarting', 'complete', 'failed']) {
+				writeFileSync(file, JSON.stringify({ state, message: `${state} message` }));
+				const before = dockerLog();
+				const response = await fetch(`${server.baseUrl}/settings/update-status`, { headers: { cookie: `session=${session}` } });
+				expect(response.status).toBe(200);
+				expect(response.headers.get('cache-control')).toBe('no-store');
+				expect(await response.json()).toMatchObject({ state, message: `${state} message` });
+				expect(dockerLog()).toBe(before);
+			}
+		} finally {
+			writeFileSync(file, original);
+		}
+	});
 	it('checks safely without starting an update', async () => {
 		const before = dockerLog();
 		const response = await fetch(`${server.baseUrl}/settings/update-check`, { headers: { cookie: `session=${session}`, accept: 'application/json' } });
