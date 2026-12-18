@@ -35,6 +35,14 @@
 		if (updateState === 'complete' || updateState === 'failed') updateMessage = data.updateStatus.message;
 	});
 	let httpsMessage = $state('');
+	// Report the browser's zone once per change so "auto" follows the user, not the app container.
+	$effect(() => {
+		const browser = Intl.DateTimeFormat().resolvedOptions().timeZone;
+		if (browser === data.timeZone.detected) return;
+		const body = new FormData();
+		body.set('timeZone', browser);
+		fetch('?/detectTimeZone', { method: 'POST', body, headers: { 'x-sveltekit-action': 'true' } }).then(() => invalidateAll()).catch(() => {});
+	});
 	const pending = new FormPending();
 
 	const submit = () => {
@@ -49,6 +57,22 @@
 				message = configured ? 'CurseForge API key saved.' : 'CurseForge API key cleared.';
 			}
 			await update({ reset: true, invalidateAll: true });
+		};
+	};
+
+	const submitTimeZone = () => {
+		message = '';
+		return async ({ result, update }: { result: { type: string; data?: unknown }; update: (options: { reset: boolean; invalidateAll: boolean }) => Promise<void> }) => {
+			if (result.type === 'failure') message = (result.data as { message?: string })?.message ?? 'Could not save timezone';
+			else if (result.type === 'success') {
+				const applied = (result.data as { timeZoneApplied?: { restarted: string[]; skipped: string[]; failed: { name: string; message: string }[] } }).timeZoneApplied;
+				message = ['Timezone saved.',
+					applied?.restarted.length ? `Restarted: ${applied.restarted.join(', ')}.` : '',
+					applied?.skipped.length ? `Busy, will update on next start: ${applied.skipped.join(', ')}.` : '',
+					applied?.failed.length ? `Failed: ${applied.failed.map((f) => `${f.name} (${f.message})`).join('; ')}.` : ''
+				].filter(Boolean).join(' ');
+			}
+			await update({ reset: false, invalidateAll: true });
 		};
 	};
 
@@ -129,6 +153,13 @@
 					<form method="post" action="?/save" use:enhance={pending.enhance('save', submit, { error: false })} class="flex items-center gap-2">
 						<Input id="curseforgeApiKey" name="curseforgeApiKey" type="password" autocomplete="new-password" placeholder={configured ? 'New key to replace it' : 'Paste API key'} class="w-56" />
 						<SubmitButton size="sm" variant="outline" pending={pending.is('save')} pendingLabel="Saving…">Save</SubmitButton>
+					</form>
+				</SettingsRow>
+				<SettingsRow label="Timezone" for="timeZone" description={`Used by Minecraft servers for in-game time and logs. Currently ${data.timeZone.effective}${data.timeZone.override ? ' (manual)' : ' (auto-detected from your browser)'}. Leave blank for auto. Saving restarts any running servers whose timezone changes.`}>
+					<form method="post" action="?/saveTimeZone" use:enhance={pending.enhance('timezone', submitTimeZone, { error: false })} class="flex items-center gap-2">
+						<Input id="timeZone" name="timeZone" list="timeZoneChoices" value={data.timeZone.override ?? ''} placeholder={data.timeZone.detected ?? data.timeZone.effective} autocomplete="off" spellcheck="false" class="w-56" />
+						<datalist id="timeZoneChoices">{#each data.timeZone.choices as zone (zone)}<option value={zone}></option>{/each}</datalist>
+						<SubmitButton size="sm" variant="outline" pending={pending.is('timezone')} pendingLabel="Saving…">Save</SubmitButton>
 					</form>
 				</SettingsRow>
 			</Card.Content>

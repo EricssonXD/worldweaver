@@ -3,6 +3,11 @@ import { resolveRoot } from '$lib/server/adapters/filesystem/root';
 import { readCurseforgeApiKey, writeCurseforgeApiKey } from '$lib/server/adapters/filesystem/curseforge-secret';
 import { readWorldweaverUpdateStatus, requestWorldweaverUpdate } from '$lib/server/adapters/runtime/worldweaver-update';
 import { readHttpsSettings, readHttpsSettingsApplyStatus, requestHttpsSettingsApply } from '$lib/server/adapters/runtime/https-settings';
+import { effectiveTimeZone, readTimeZoneSettings, writeTimeZoneSettings } from '$lib/server/adapters/filesystem/timezone';
+import { applyTimeZoneToShards } from '$lib/server/use-cases/shards/apply-timezone';
+import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
+import { DockerCliRuntime } from '$lib/server/adapters/runtime/docker-cli';
+import { getAppServices } from '$lib/server/composition';
 import { normalizeHttpsSettings, type HttpsDeploymentSettings } from '$lib/shared/https-settings';
 
 function maskKey(key: string): string {
@@ -17,6 +22,7 @@ export function load() {
 		curseforgeApiKey: key ? { configured: true, preview: maskKey(key) } : { configured: false, preview: '' },
 		version: process.env.WORLDWEAVER_VERSION ?? 'unknown',
 		updateStatus: readWorldweaverUpdateStatus(root),
+		timeZone: { ...readTimeZoneSettings(root), effective: effectiveTimeZone(root), choices: Intl.supportedValuesOf('timeZone') },
 		httpsSettings: readHttpsSettings(root),
 		httpsSettingsApply: readHttpsSettingsApplyStatus(root)
 	};
@@ -29,6 +35,29 @@ export const actions = {
 		if (key.length > 512) return fail(400, { message: 'CurseForge API key is too long' });
 		writeCurseforgeApiKey(resolveRoot(), key || null);
 		return { success: true, configured: Boolean(key), preview: key ? maskKey(key) : '' };
+	},
+	// Blank clears the override and falls back to the detected zone.
+	saveTimeZone: async ({ request }) => {
+		const value = String((await request.formData()).get('timeZone') ?? '').trim();
+		const root = resolveRoot();
+		try {
+			writeTimeZoneSettings(root, { override: value || null });
+		} catch (error) {
+			return fail(400, { message: error instanceof Error ? error.message : 'Invalid timezone' });
+		}
+		const services = getAppServices();
+		const applied = await applyTimeZoneToShards({ root, timeZone: effectiveTimeZone(root), db: getDatabaseSync(root), runtime: new DockerCliRuntime(), driverFor: (name) => services.drivers.get(name) });
+		return { success: true, timeZoneApplied: applied };
+	},
+	// Reported by the browser on page load; the app often runs in a UTC container, so its own zone is a poor default.
+	detectTimeZone: async ({ request }) => {
+		const value = String((await request.formData()).get('timeZone') ?? '').trim();
+		try {
+			writeTimeZoneSettings(resolveRoot(), { detected: value });
+		} catch (error) {
+			return fail(400, { message: error instanceof Error ? error.message : 'Invalid timezone' });
+		}
+		return { success: true };
 	},
 	update: async () => {
 		try {

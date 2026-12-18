@@ -3,6 +3,7 @@ import type { ShardManifestV1 } from '$lib/server/core/shard';
 import type { ShardDeploymentSpec } from '$lib/server/core/deployment';
 import { isPtyTerminalEnabled } from '$lib/server/terminal/config';
 import { CURSEFORGE_API_KEY_CONTAINER_PATH } from '$lib/server/adapters/filesystem/curseforge-secret';
+import { effectiveTimeZone } from '$lib/server/adapters/filesystem/timezone';
 import { WorldweaverError } from '$lib/server/core/errors';
 
 /** Render a Compose env_file; a newline in any value would inject extra container variables. */
@@ -30,7 +31,7 @@ export function containerMemoryLimitMb(memoryMb: number): number {
 	return memoryMb + Math.max(1024, Math.ceil(memoryMb / 4));
 }
 
-export const hostTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+export const hostTimeZone = () => effectiveTimeZone();
 
 export function renderCompose(input: RenderComposeInput): string {
 	validateDeploymentSpec(input.spec);
