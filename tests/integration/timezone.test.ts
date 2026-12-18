@@ -24,7 +24,8 @@ exit 0
 
 const compose = (shardRoot: string) => readFileSync(`${shardRoot}/compose.yaml`, 'utf8');
 const dockerLog = () => readFileSync(LOG, 'utf8');
-const save = (timeZone: string) => postAction(server.baseUrl, session, '/settings?/saveTimeZone', { timeZone });
+const save = (timeZone: string, applyMode?: 'defer' | 'restart') =>
+	postAction(server.baseUrl, session, '/settings?/saveTimeZone', applyMode ? { timeZone, applyMode } : { timeZone });
 
 beforeAll(async () => {
 	rmSync(ROOT, { recursive: true, force: true });
@@ -51,11 +52,28 @@ describe('timezone setting', () => {
 		expect(dockerLog()).not.toContain('compose');
 	});
 
-	it('rewrites every shard and recreates only the running one', async () => {
+	it('defers running shards by default without restarting them, and updates stopped shards', async () => {
 		const res = await save('Asia/Tokyo');
 		expect(res.type).toBe('success');
-		expect(res.data).toContain('tz-running'); // payload lists the restarted shard
+		expect(res.data).toContain('tz-running'); // payload lists the deferred shard
 		expect(JSON.parse(readFileSync(`${ROOT}/timezone.json`, 'utf8')).override).toBe('Asia/Tokyo');
+		expect(compose(stoppedRoot)).toContain('TZ: Asia/Tokyo\n');
+		const log = dockerLog();
+		expect(log).not.toContain(`--project-name ww-${RUNNING}`);
+		expect(log).not.toContain(`--project-name ww-${STOPPED}`);
+
+		// Settings page signals the running shard is pending restart.
+		const page = await fetch(`${server.baseUrl}/settings`, { headers: { Cookie: `session=${session}` } });
+		expect(page.status).toBe(200);
+		const html = await page.text();
+		expect(html).toContain('Pending restart:');
+		expect(html).toContain('tz-running');
+	});
+
+	it('recreates only the running shard when applyMode=restart is confirmed', async () => {
+		const res = await save('Asia/Tokyo', 'restart');
+		expect(res.type).toBe('success');
+		expect(res.data).toContain('tz-running'); // payload lists the restarted shard
 		expect(compose(runningRoot)).toContain('TZ: Asia/Tokyo\n');
 		expect(compose(stoppedRoot)).toContain('TZ: Asia/Tokyo\n');
 		const log = dockerLog();
@@ -65,11 +83,11 @@ describe('timezone setting', () => {
 
 	it('is a no-op when saved again, and blank falls back to the detected zone', async () => {
 		const before = dockerLog();
-		expect((await save('Asia/Tokyo')).type).toBe('success');
+		expect((await save('Asia/Tokyo', 'restart')).type).toBe('success');
 		expect(dockerLog()).toBe(before);
 
 		await postAction(server.baseUrl, session, '/settings?/detectTimeZone', { timeZone: 'Asia/Hong_Kong' });
-		expect((await save('')).type).toBe('success');
+		expect((await save('', 'restart')).type).toBe('success');
 		expect(compose(runningRoot)).toContain('TZ: Asia/Hong_Kong\n');
 		expect(compose(stoppedRoot)).toContain('TZ: Asia/Hong_Kong\n');
 	});

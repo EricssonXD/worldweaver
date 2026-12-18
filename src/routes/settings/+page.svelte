@@ -3,12 +3,16 @@
 	import { FormPending } from '$lib/client/form-pending.svelte';
 	import { enhance } from '$app/forms';
 	import * as Card from '$lib/components/ui/card';
+	import * as Dialog from '$lib/components/ui/dialog';
+	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Switch } from '$lib/components/ui/switch';
 	import { Textarea } from '$lib/components/ui/textarea';
 	import SettingsRow from '$lib/components/settings-row.svelte';
 	import ThemePicker from '$lib/components/theme-picker.svelte';
-	import { untrack } from 'svelte';
+	import { TriangleAlert } from '@lucide/svelte';
+	import { toast } from 'svelte-sonner';
+	import { tick, untrack } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
 	import { confirmDialog } from '$lib/client/confirm.svelte';
 
@@ -19,8 +23,45 @@
 	let httpsSettings = $state(untrack(() => data.httpsSettings));
 	let httpsApplyState = $state<string>(untrack(() => data.httpsSettingsApply.state));
 	let message = $state('');
+	let errorAlert = $state('');
 	let updateMessage = $state('');
+	let timeZoneInput = $state(untrack(() => data.timeZone.override ?? ''));
+	let timeZoneForm = $state<HTMLFormElement>();
+	let timeZoneDialogOpen = $state(false);
+	let timeZoneApplyMode = $state<'defer' | 'restart'>('defer');
+	let bypassTimeZoneDialog = $state(false);
 	let release = $state<{ latest: string | null; available: boolean; error: boolean } | null>(null);
+
+	function isValidClientTimeZone(value: string): boolean {
+		if (!/^[A-Za-z0-9_+-]+(\/[A-Za-z0-9_+-]+)*$/.test(value)) return false;
+		try {
+			new Intl.DateTimeFormat(undefined, { timeZone: value });
+			return true;
+		} catch {
+			return false;
+		}
+	}
+
+	let trimmedTimeZoneInput = $derived(timeZoneInput.trim());
+	let targetTimeZone = $derived(trimmedTimeZoneInput || data.timeZone.detected || data.timeZone.effective);
+	let inputTimeZoneValid = $derived(!trimmedTimeZoneInput || isValidClientTimeZone(trimmedTimeZoneInput));
+	let affectedRunningShards = $derived(
+		inputTimeZoneValid ? data.timeZone.runningShards.filter((s) => s.timeZone !== targetTimeZone) : []
+	);
+	let restartableShards = $derived(affectedRunningShards.filter((s) => !s.busy));
+	let pendingRestartShards = $derived(
+		data.timeZone.runningShards.filter((s) => s.timeZone !== data.timeZone.effective)
+	);
+	let timeZoneDescription = $derived.by(() => {
+		const base = `Used by Minecraft servers for in-game time and logs. Currently ${data.timeZone.effective}${data.timeZone.override ? ' (manual)' : ' (auto-detected from your browser)'}. Leave blank for auto.`;
+		if (!inputTimeZoneValid) return base;
+		if (affectedRunningShards.length > 0) {
+			const names = affectedRunningShards.map((s) => s.name).join(', ');
+			return `${base} Affects running ${affectedRunningShards.length === 1 ? 'server' : 'servers'}: ${names}. Saving lets you apply on next start or restart now.`;
+		}
+		if (data.timeZone.runningShards.length > 0) return `${base} All running servers already use ${targetTimeZone}.`;
+		return `${base} No servers are currently running.`;
+	});
 	$effect(() => {
 		void data.version;
 		fetch('/settings/update-check').then((response) => response.ok ? response.json() : Promise.reject()).then((value) => { release = value; }).catch(() => { release = { latest: null, available: false, error: true }; });
@@ -60,19 +101,66 @@
 		};
 	};
 
-	const submitTimeZone = () => {
+	async function confirmTimeZoneApply(mode: 'defer' | 'restart') {
+		timeZoneApplyMode = mode;
+		bypassTimeZoneDialog = true;
+		timeZoneDialogOpen = false;
+		await tick();
+		timeZoneForm?.requestSubmit();
+	}
+
+	async function openPendingRestartDialog() {
+		timeZoneInput = data.timeZone.override ?? '';
+		await tick();
+		timeZoneDialogOpen = true;
+	}
+
+	const submitTimeZone = ({ cancel }: { cancel: () => void }) => {
+		if (!bypassTimeZoneDialog && inputTimeZoneValid && affectedRunningShards.length > 0) {
+			cancel();
+			timeZoneDialogOpen = true;
+			return;
+		}
+		bypassTimeZoneDialog = false;
 		message = '';
+		errorAlert = '';
 		return async ({ result, update }: { result: { type: string; data?: unknown }; update: (options: { reset: boolean; invalidateAll: boolean }) => Promise<void> }) => {
-			if (result.type === 'failure') message = (result.data as { message?: string })?.message ?? 'Could not save timezone';
-			else if (result.type === 'success') {
-				const applied = (result.data as { timeZoneApplied?: { restarted: string[]; skipped: string[]; failed: { name: string; message: string }[] } }).timeZoneApplied;
-				message = ['Timezone saved.',
-					applied?.restarted.length ? `Restarted: ${applied.restarted.join(', ')}.` : '',
-					applied?.skipped.length ? `Busy, will update on next start: ${applied.skipped.join(', ')}.` : '',
-					applied?.failed.length ? `Failed: ${applied.failed.map((f) => `${f.name} (${f.message})`).join('; ')}.` : ''
-				].filter(Boolean).join(' ');
+			try {
+				if (result.type === 'failure') {
+					const err = (result.data as { message?: string })?.message ?? 'Could not save timezone';
+					errorAlert = err;
+					toast.error(err);
+				} else if (result.type === 'success') {
+					timeZoneInput = timeZoneInput.trim();
+					const payload = result.data as {
+						effectiveTimeZone?: string;
+						timeZoneApplied?: { restarted: string[]; deferred: string[]; skipped: string[]; failed: { name: string; message: string }[] };
+					};
+					const applied = payload.timeZoneApplied;
+					const effective = payload.effectiveTimeZone ?? targetTimeZone;
+					const parts = [
+						`Timezone saved (${effective}).`,
+						applied?.restarted.length ? `Restarted: ${applied.restarted.join(', ')}.` : '',
+						applied?.deferred.length ? `Will apply on next restart: ${applied.deferred.join(', ')}.` : '',
+						applied?.skipped.length ? `Busy, will update on next start: ${applied.skipped.join(', ')}.` : '',
+						applied?.failed.length ? `Failed: ${applied.failed.map((f) => `${f.name} (${f.message})`).join('; ')}.` : ''
+					].filter(Boolean);
+					const summary = parts.join(' ');
+					if (applied?.failed.length) {
+						errorAlert = summary;
+						toast.error(summary);
+					} else if (applied?.skipped.length) {
+						message = summary;
+						toast.warning(summary);
+					} else {
+						message = summary;
+						toast.success(summary);
+					}
+				}
+				await update({ reset: false, invalidateAll: true });
+			} finally {
+				timeZoneApplyMode = 'defer';
 			}
-			await update({ reset: false, invalidateAll: true });
 		};
 	};
 
@@ -118,8 +206,13 @@
 		<p class="text-sm text-muted-foreground">Integrations and deployment options shared by all shards.</p>
 	</div>
 
+	{#if pending.is('timezone') && timeZoneApplyMode === 'restart' && restartableShards.length > 0}
+		<p class="mb-4 rounded-md border border-warning/30 bg-warning/10 p-3 text-sm text-warning" role="status" aria-live="polite">
+			Applying timezone {targetTimeZone} and restarting {restartableShards.map((s) => s.name).join(', ')}… This may take a moment.
+		</p>
+	{/if}
 	{#if message}<p class="mb-4 rounded-md border bg-muted/30 p-3 text-sm" role="status" aria-live="polite">{message}</p>{/if}
-	{#if form?.message}<p class="mb-4 rounded-md bg-destructive/10 p-3 text-sm text-destructive" role="alert">{form.message}</p>{/if}
+	{#if errorAlert || form?.message}<p class="mb-4 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive" role="alert">{errorAlert || form?.message}</p>{/if}
 	{#if updateMessage || updateState === 'complete' || updateState === 'failed'}
 		<p class="mb-4 rounded-md border bg-muted/30 p-3 text-sm" role="status" aria-live="polite">{updateMessage || data.updateStatus.message}</p>
 	{/if}
@@ -155,13 +248,29 @@
 						<SubmitButton size="sm" variant="outline" pending={pending.is('save')} pendingLabel="Saving…">Save</SubmitButton>
 					</form>
 				</SettingsRow>
-				<SettingsRow label="Timezone" for="timeZone" description={`Used by Minecraft servers for in-game time and logs. Currently ${data.timeZone.effective}${data.timeZone.override ? ' (manual)' : ' (auto-detected from your browser)'}. Leave blank for auto. Saving restarts any running servers whose timezone changes.`}>
-					<form method="post" action="?/saveTimeZone" use:enhance={pending.enhance('timezone', submitTimeZone, { error: false })} class="flex items-center gap-2">
-						<Input id="timeZone" name="timeZone" list="timeZoneChoices" value={data.timeZone.override ?? ''} placeholder={data.timeZone.detected ?? data.timeZone.effective} autocomplete="off" spellcheck="false" class="w-56" />
+				<SettingsRow label="Timezone" for="timeZone" description={timeZoneDescription}>
+					<form bind:this={timeZoneForm} method="post" action="?/saveTimeZone" use:enhance={pending.enhance('timezone', submitTimeZone, { error: false })} class="flex items-center gap-2">
+						<input type="hidden" name="applyMode" value={timeZoneApplyMode} />
+						<Input id="timeZone" name="timeZone" list="timeZoneChoices" bind:value={timeZoneInput} placeholder={data.timeZone.detected ?? data.timeZone.effective} autocomplete="off" spellcheck="false" class="w-56" />
 						<datalist id="timeZoneChoices">{#each data.timeZone.choices as zone (zone)}<option value={zone}></option>{/each}</datalist>
-						<SubmitButton size="sm" variant="outline" pending={pending.is('timezone')} pendingLabel="Saving…">Save</SubmitButton>
+						<SubmitButton size="sm" variant="outline" pending={pending.is('timezone')} pendingLabel={timeZoneApplyMode === 'restart' ? 'Restarting…' : 'Saving…'}>Save</SubmitButton>
 					</form>
 				</SettingsRow>
+				{#if pendingRestartShards.length > 0}
+					<div class="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between" role="status" aria-live="polite">
+						<div class="flex items-start gap-2 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-warning sm:flex-1">
+							<TriangleAlert class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+							<p class="min-w-0">
+								<span class="font-medium">Pending restart:</span>
+								{pendingRestartShards.map((s) => `${s.name} (${s.timeZone ?? 'UTC'})`).join(', ')}
+								{pendingRestartShards.length === 1 ? ' is' : ' are'} still running on an older timezone and will switch to {data.timeZone.effective} on next restart.
+							</p>
+						</div>
+						<Button type="button" size="sm" variant="outline" disabled={pending.is('timezone')} onclick={openPendingRestartDialog}>
+							Restart now…
+						</Button>
+					</div>
+				{/if}
 			</Card.Content>
 		</Card.Root>
 	</section>
@@ -195,3 +304,40 @@
 		</Card.Root>
 	</section>
 </div>
+
+<Dialog.Root bind:open={timeZoneDialogOpen}>
+	<Dialog.Content>
+		<Dialog.Header>
+			<Dialog.Title>Apply timezone {targetTimeZone}?</Dialog.Title>
+			<Dialog.Description>
+				A running server only picks up a new timezone when its container is recreated. Restarting disconnects players and takes roughly 1–2 minutes while each server boots.
+			</Dialog.Description>
+		</Dialog.Header>
+		<div class="flex flex-col gap-2">
+			<p class="text-xs font-medium text-muted-foreground">
+				Affected running {affectedRunningShards.length === 1 ? 'server' : 'servers'} ({affectedRunningShards.length})
+			</p>
+			<ul class="flex flex-col gap-1.5 rounded-md border bg-muted/30 p-3 text-sm">
+				{#each affectedRunningShards as shard (shard.id)}
+					<li class="flex items-center justify-between gap-2">
+						<span class="min-w-0 truncate font-medium">{shard.name}</span>
+						<span class="shrink-0 text-xs text-muted-foreground">
+							{#if shard.busy}
+								Busy — will update on next start
+							{:else}
+								{shard.timeZone ?? 'UTC'} → {targetTimeZone}
+							{/if}
+						</span>
+					</li>
+				{/each}
+			</ul>
+		</div>
+		<Dialog.Footer class="flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+			<Button type="button" variant="ghost" onclick={() => { timeZoneDialogOpen = false; }}>Cancel</Button>
+			<Button type="button" variant="outline" onclick={() => void confirmTimeZoneApply('defer')}>Save for next start</Button>
+			<Button type="button" variant="destructive" disabled={restartableShards.length === 0} onclick={() => void confirmTimeZoneApply('restart')}>
+				Save and restart now
+			</Button>
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>
