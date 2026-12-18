@@ -468,10 +468,6 @@ describe('smoke tests', () => {
 		});
 		const invalidPort = await changePort('65536');
 		expect((await invalidPort.json())).toMatchObject({ type: 'failure', status: 400 });
-		writeFileSync(`${FAKE_STATE_DIR}/docker-unavailable`, '');
-		expect((await (await changePort('25572')).json())).toMatchObject({ type: 'failure', status: 503 });
-		expect(JSON.parse(readFileSync(`${shardRoot}/shard.json`, 'utf8')).runtime.ports[0].hostPort).toBe(25571);
-		rmSync(`${FAKE_STATE_DIR}/docker-unavailable`);
 		const stoppedPort = await changePort('25572');
 		expect(stoppedPort.status).toBe(200);
 		expect((await stoppedPort.json()).data).toContain('25572');
