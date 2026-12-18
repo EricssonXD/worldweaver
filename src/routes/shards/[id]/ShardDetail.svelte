@@ -10,6 +10,7 @@
 	import { Input } from '$lib/components/ui/input';
 	import ShardNavigation from '$lib/components/shard-navigation.svelte';
 	import { createStatsPoller } from '$lib/client/stats-poller';
+	import { createVisibleConnection } from '$lib/client/visible-connection';
 	import { getCachedStats, cacheStats, clearCachedStats, type UsageStats } from '$lib/client/stats-cache';
 	import { onMount } from 'svelte';
 	import { ChevronDown } from '@lucide/svelte';
@@ -48,7 +49,6 @@
 	let lastTerminalError: string | null = null;
 	let logEventSource: EventSource | null = null;
 	let pullEventSource: EventSource | null = null;
-	let statusEventSource: EventSource | null = null;
 	const statsPoller = createStatsPoller(() => void refreshStats());
 	let statsRequestInFlight = false;
 	let statsFetched = false;
@@ -386,38 +386,47 @@
 		})();
 
 		if (runtimeState === 'starting') connectPullProgress();
-		document.addEventListener('visibilitychange', syncStatsPolling);
-		statusEventSource = new EventSource(`/shards/${shard.id}/status`);
-		statusEventSource.addEventListener('state', (event) => {
-			if (runtimeState === 'inconsistent') return; // reconciliation is authoritative
-			if (event.data !== 'running' && event.data !== 'stopped') return;
-			if (event.data === 'stopped') {
-				if (runtimeState === 'starting') return;
-				statusWasStopped = true;
-				runtimeState = 'stopped';
-				if (terminalTransport === 'pty') disconnectPty();
-				connectLogs();
-				return;
-			}
-			if (statusWasStopped) {
-				disconnectLogs();
-				if (terminalTransport === 'pty') disconnectPty();
-			}
-			statusWasStopped = false;
-			runtimeState = 'running';
-			if (terminalTransport === 'legacy') connectLogs();
+		const statusConnection = createVisibleConnection(() => {
+			const statusEventSource = new EventSource(`/shards/${shard.id}/status`);
+			statusEventSource.addEventListener('state', (event) => {
+				if (statusEventSource.readyState === EventSource.CLOSED) return;
+				if (runtimeState === 'inconsistent') return; // reconciliation is authoritative
+				if (event.data !== 'running' && event.data !== 'stopped') return;
+				if (event.data === 'stopped') {
+					if (runtimeState === 'starting') return;
+					statusWasStopped = true;
+					runtimeState = 'stopped';
+					if (terminalTransport === 'pty') disconnectPty();
+					connectLogs();
+					return;
+				}
+				if (statusWasStopped) {
+					disconnectLogs();
+					if (terminalTransport === 'pty') disconnectPty();
+				}
+				statusWasStopped = false;
+				runtimeState = 'running';
+				if (terminalTransport === 'legacy') connectLogs();
+			});
+			return statusEventSource;
 		});
-
+		const syncVisibility = () => {
+			statusConnection.setVisible(document.visibilityState === 'visible');
+			syncStatsPolling();
+		};
+		document.addEventListener('visibilitychange', syncVisibility);
+		syncVisibility();
 
 		return () => {
 			disposed = true;
 			resizeObserver?.disconnect();
-			document.removeEventListener('visibilitychange', syncStatsPolling);
+			document.removeEventListener('visibilitychange', syncVisibility);
 			statsPoller.stop();
+			stopPtyRetry();
 			disconnectPty();
 			disconnectLogs();
 			pullEventSource?.close();
-			statusEventSource?.close();
+			statusConnection.stop();
 			terminal?.dispose();
 			terminal = null;
 		};

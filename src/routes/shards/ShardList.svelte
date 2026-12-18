@@ -9,6 +9,7 @@
 	import { FormPending } from '$lib/client/form-pending.svelte';
 	import { confirmDialog } from '$lib/client/confirm.svelte';
 	import { getCachedStats, cacheStats, clearCachedStats, type UsageStats } from '$lib/client/stats-cache';
+	import { createVisibleQueue } from '$lib/client/visible-queue';
 
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
@@ -24,16 +25,17 @@
 	let loadingStats = $state<Record<string, boolean>>({});
 
 	// Re-fetch only when ids/states change, not whenever `data` gets a new object identity (that aborted in-flight requests).
-	let statsKey = $derived(`${ownerId}|${pendingRuntime}|${shards.map((s) => `${s.id}:${s.runtimeState}`).join(',')}`);
+	let statsKey = $derived(`${ownerId}|${pendingRuntime}|${unsorted.map((s) => `${s.id}:${s.runtimeState}`).sort().join(',')}`);
+	let listElement = $state<HTMLDivElement>();
 
 	$effect(() => {
 		void statsKey;
+		void listElement;
 		return untrack(() => loadStats());
 	});
 
 	function loadStats() {
-		const running = shards.filter((shard) => shard.runtimeState === 'running');
-		const controller = new AbortController();
+		const running = new Set(shards.filter((shard) => shard.runtimeState === 'running').map((shard) => shard.id));
 		statsByShard = {};
 		loadingStats = {};
 		if (pendingRuntime) {
@@ -44,27 +46,41 @@
 					loadingStats[shard.id] = true;
 				}
 			}
-			return () => controller.abort();
+			return;
 		}
 		for (const shard of shards) {
-			if (shard.runtimeState !== 'running') clearCachedStats(ownerId, shard.id);
+			if (!running.has(shard.id)) clearCachedStats(ownerId, shard.id);
+			else {
+				loadingStats[shard.id] = true;
+				const cached = getCachedStats(ownerId, shard.id);
+				if (cached) statsByShard[shard.id] = cached;
+			}
 		}
-		for (const shard of running) {
-			const cached = getCachedStats(ownerId, shard.id);
-			if (cached) statsByShard[shard.id] = cached;
-			loadingStats[shard.id] = true;
-			void fetch(`/shards/${encodeURIComponent(shard.id)}/stats`, { cache: 'no-store', signal: controller.signal })
-				.then((response) => response.ok ? response.json() : null)
-				.then((body) => {
-					if (body?.stats && !controller.signal.aborted) {
-						statsByShard[shard.id] = body.stats;
-						cacheStats(ownerId, shard.id, body.stats);
-					}
-				})
-				.catch(() => {})
-				.finally(() => { if (!controller.signal.aborted) loadingStats[shard.id] = false; });
+		if (!running.size) return;
+		const queue = createVisibleQueue(async (id, signal) => {
+			try {
+				const response = await fetch(`/shards/${encodeURIComponent(id)}/stats`, { cache: 'no-store', signal });
+				const body = response.ok ? await response.json() : null;
+				if (body?.stats && !signal.aborted) {
+					statsByShard[id] = body.stats;
+					cacheStats(ownerId, id, body.stats);
+				}
+			} finally {
+				if (!signal.aborted) loadingStats[id] = false;
+			}
+		});
+		const elements = listElement?.querySelectorAll<HTMLElement>('[data-stat-shard]') ?? [];
+		const observer = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver((entries) => {
+			for (const entry of entries) {
+				const id = (entry.target as HTMLElement).dataset.statShard!;
+				if (running.has(id)) queue.setVisible(id, entry.isIntersecting);
+			}
+		}, { rootMargin: '200px' });
+		for (const element of elements) {
+			if (observer) observer.observe(element);
+			else if (running.has(element.dataset.statShard!)) queue.setVisible(element.dataset.statShard!, true);
 		}
-		return () => controller.abort();
+		return () => { observer?.disconnect(); queue.stop(); };
 	}
 
 	let findingCount = $derived(
@@ -100,8 +116,7 @@
 <div class="mx-auto max-w-6xl p-4 sm:p-6" aria-busy={pendingRuntime}>
 	<header class="mb-7 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
 		<div>
-			<p class="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">Control center</p>
-			<h1 class="text-3xl font-semibold tracking-tight">Your servers</h1>
+			<h1 class="text-2xl font-semibold">Your servers</h1>
 			<p class="mt-2 max-w-xl text-sm text-muted-foreground">
 				See what is running, spot issues quickly, and jump straight into management.
 			</p>
@@ -231,9 +246,9 @@
 				</Card.Content>
 			</Card.Root>
 		{:else}
-			<div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+			<div bind:this={listElement} class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
 				{#each shards as shard, index (shard.id)}
-					<a href="/shards/{shard.id}" class="group block h-full animate-enter rounded-4xl focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring" style="--i: {index}">
+					<a data-stat-shard={shard.id} href="/shards/{shard.id}" class="group block h-full animate-enter rounded-4xl focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring" style="--i: {index}">
 						<Card.Root class="h-full transition-[translate,box-shadow] duration-200 ease-out group-hover:-translate-y-0.5 group-hover:shadow-lg group-hover:ring-foreground/15">
 							<Card.Header class="gap-4">
 								<div class="flex items-start gap-3">
@@ -259,7 +274,7 @@
 									<div>
 										<div class="flex items-center gap-1.5 text-xs text-muted-foreground"><Cpu class="size-3.5" /> CPU</div>
 										<p class:animate-pulse={loadingStats[shard.id] && !!statsByShard[shard.id]} class="mt-2 text-lg font-semibold tracking-tight tabular-nums motion-reduce:animate-none">{statsByShard[shard.id]?.cpuPercent != null ? `${statsByShard[shard.id].cpuPercent!.toFixed(1)}%` : '—'}</p>
-										<p class="mt-0.5 text-[11px] text-muted-foreground">{loadingStats[shard.id] && statsByShard[shard.id] ? 'Updating usage…' : statsByShard[shard.id]?.cpuPercent != null ? 'Last available usage' : shard.runtimeState === 'running' ? 'Unavailable' : 'Server offline'}</p>
+										<p class="mt-0.5 text-[11px] text-muted-foreground">{loadingStats[shard.id] ? (statsByShard[shard.id] ? 'Updating usage…' : 'Waiting for usage…') : statsByShard[shard.id]?.cpuPercent != null ? 'Last available usage' : shard.runtimeState === 'running' ? 'Unavailable' : 'Server offline'}</p>
 									</div>
 									<div>
 										<div class="flex items-center gap-1.5 text-xs text-muted-foreground"><HardDrive class="size-3.5" /> Memory</div>
@@ -269,7 +284,7 @@
 									<div>
 										<div class="flex items-center gap-1.5 text-xs text-muted-foreground"><Users class="size-3.5" /> Players</div>
 										<p class:animate-pulse={loadingStats[shard.id] && !!statsByShard[shard.id]} class="mt-2 text-lg font-semibold tracking-tight tabular-nums motion-reduce:animate-none">{statsByShard[shard.id]?.players ? statsByShard[shard.id].players!.online : '—'}</p>
-										<p class="mt-0.5 text-[11px] text-muted-foreground">{statsByShard[shard.id]?.players ? `of ${statsByShard[shard.id].players!.max}` : shard.runtimeState === 'running' ? 'Unavailable' : 'Server offline'}</p>
+										<p class="mt-0.5 text-[11px] text-muted-foreground">{statsByShard[shard.id]?.players ? `of ${statsByShard[shard.id].players!.max}` : loadingStats[shard.id] ? 'Waiting for usage…' : shard.runtimeState === 'running' ? 'Unavailable' : 'Server offline'}</p>
 									</div>
 								</div>
 								{/if}
