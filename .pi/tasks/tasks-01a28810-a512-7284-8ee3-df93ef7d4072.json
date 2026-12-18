@@ -5,34 +5,34 @@
       "id": "1",
       "subject": "Audit routes and establish performance baselines",
       "description": "Identify unnecessary initial requests, background work, slow clicks and design issues.",
-      "status": "in_progress",
+      "status": "completed",
       "metadata": {},
       "blocks": [],
       "blockedBy": [],
       "createdAt": 1797579151936,
-      "updatedAt": 1797579155899
+      "updatedAt": 1797579266042
     },
     {
       "id": "2",
       "subject": "Defer infrequent work and improve interaction feedback",
       "description": "Use Terra for implementation including on-demand mod management and prioritized site-wide improvements.",
-      "status": "in_progress",
+      "status": "completed",
       "metadata": {},
       "blocks": [],
       "blockedBy": [],
       "createdAt": 1797579160573,
-      "updatedAt": 1797579206303
+      "updatedAt": 1797580473886
     },
     {
       "id": "3",
       "subject": "Verify behavior, design and performance",
       "description": "Review edits and verify checks, builds, tests and browser flows.",
-      "status": "pending",
+      "status": "completed",
       "metadata": {},
       "blocks": [],
       "blockedBy": [],
       "createdAt": 1797579168274,
-      "updatedAt": 1797579168274
+      "updatedAt": 1797580479260
     }
   ]
 }
