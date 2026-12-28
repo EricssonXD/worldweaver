@@ -875,7 +875,8 @@ async function waitForContainerState(
 	containerName: string,
 	autoRestart: boolean
 ): Promise<'running' | 'stopped'> {
-	const deadline = Date.now() + 30_000;
+	// Some modpacks leave an idle thread that keeps Java alive for up to 60 s after the world is saved.
+	const deadline = Date.now() + 90_000;
 	// Stop actions are only enabled from running; treat the command as the
 	// transition trigger even if Docker reports stopped before our first poll.
 	let sawRunning = true;
@@ -894,8 +895,8 @@ async function waitForContainerState(
 	}
 
 	throw new Error(autoRestart
-		? 'Container did not restart within 30 seconds'
-		: 'Container did not stop within 30 seconds');
+		? 'Container did not restart within 90 seconds'
+		: 'Container did not stop within 90 seconds');
 }
 
 /** A running shard that publishes one of this shard's host ports; starting would fail with "port is already allocated". */
