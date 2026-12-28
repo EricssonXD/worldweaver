@@ -165,7 +165,9 @@ async function executeUpdate(
 
 		// Stage: build candidate config in tmp (never touches live files yet).
 		// Re-resolved per version: a pack update can add or drop non-redistributable mods.
-		const { missingModUrls: _previous, ...game } = manifest.game;
+		const { missingModUrls: installedUrls, previousMissingModUrls: olderUrls, ...game } = manifest.game;
+		// Kept so jars of earlier versions are not mistaken for user-added extras before the container removes them.
+		const previousMissingModUrls = [...new Set([installedUrls, olderUrls].flatMap((urls) => (Array.isArray(urls) ? urls : [])))];
 		const missingModUrls = pack.platform === 'modrinth' ? await resolveMissingMods(targetVersionId) : [];
 		const candidateManifest: ShardManifestV1 = {
 			...manifest,
@@ -177,7 +179,8 @@ async function executeUpdate(
 				...game,
 				[pack.versionField]: targetVersionId,
 				version: targetMinecraftVersion,
-				...(missingModUrls.length > 0 ? { missingModUrls } : {})
+				...(missingModUrls.length > 0 ? { missingModUrls } : {}),
+				...(previousMissingModUrls.length > 0 ? { previousMissingModUrls } : {})
 			}
 		};
 

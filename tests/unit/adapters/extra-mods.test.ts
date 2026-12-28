@@ -150,6 +150,18 @@ describe('managed extra mods', () => {
 			expect(() => assertExtraModsReady(data, shard)).toThrow('no managed source');
 		});
 
+		it('does not mistake jars of an earlier pack version for extras, unless an extra reuses the name', () => {
+			removeExtraMod(data, shard, 'extra.jar');
+			shard.game.previousMissingModUrls = [...shard.game.missingModUrls as string[], 'https://x.test/extra.jar'];
+			delete shard.game.missingModUrls;
+			expect(() => assertExtraModsAllowPackUpdate(data, shard)).not.toThrow();
+			expect(() => assertExtraModsReady(data, shard)).not.toThrow();
+			installExtraMod(data, shard, 'extra.jar', modJar('extra'));
+			urlManifest([...urlNames, 'extra.jar']);
+			expect(trackedExtraMods(data, shard)).toEqual(['extra.jar']);
+			expect(() => assertExtraModsAllowPackUpdate(data, shard)).toThrow('Remove extra mods');
+		});
+
 		it('counts only real extras toward the cap', () => {
 			urlManifest([...urlNames, 'extra.jar', ...Array.from({ length: 31 }, (_, i) => `u${i}.jar`)]);
 			shard.game.missingModUrls = [...(shard.game.missingModUrls as string[]), ...Array.from({ length: 31 }, (_, i) => `https://x.test/u${i}.jar`)];

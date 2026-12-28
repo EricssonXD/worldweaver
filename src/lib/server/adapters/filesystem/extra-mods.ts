@@ -90,8 +90,8 @@ const normalized = (name: string) => name.toLowerCase().replace(/\.disabled$/, '
 const copyManifestPath = (dataDir: string) => join(dataDir, 'mods', EXTRA_MODS_COPY_MANIFEST);
 
 // Jars itzg downloaded for us from game.missingModUrls are listed in its manifest too, but are not extras.
-function urlJarNames(shard: ShardManifestV1 | null): Set<string> {
-	const urls = Array.isArray(shard?.game.missingModUrls) ? shard.game.missingModUrls as unknown[] : [];
+function urlJarNames(shard: ShardManifestV1 | null, key: 'missingModUrls' | 'previousMissingModUrls' = 'missingModUrls'): Set<string> {
+	const urls = Array.isArray(shard?.game[key]) ? shard.game[key] as unknown[] : [];
 	return new Set(urls.flatMap((url) => {
 		try {
 			return typeof url === 'string' ? [normalized(decodeURIComponent(new URL(url).pathname.split('/').pop() ?? ''))] : [];
@@ -102,6 +102,12 @@ function urlJarNames(shard: ShardManifestV1 | null): Set<string> {
 function copyManifest(dataDir: string, shard: ShardManifestV1 | null) {
 	const raw = readModManifest(copyManifestPath(dataDir));
 	const ignored = urlJarNames(shard);
+	// Jars of earlier pack versions stay listed until the container's next install removes them; a staged extra may reuse the name.
+	const previous = urlJarNames(shard, 'previousMissingModUrls');
+	if (previous.size) {
+		for (const name of listExtraMods(dataDir)) previous.delete(normalized(name));
+		for (const name of previous) ignored.add(name);
+	}
 	const urlFiles = raw?.files.filter((file) => ignored.has(normalized(file))) ?? [];
 	const files = raw?.files.filter((file) => !ignored.has(normalized(file))) ?? [];
 	const manifest = raw && { ...raw, files, urlFiles };

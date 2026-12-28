@@ -250,6 +250,7 @@ describe('UPDATE operation', () => {
 		expect(getOp(db, 'op-missing').status).toBe('succeeded');
 		expect(asked).toEqual(['ver-new']);
 		expect(readManifest(SHARD_ROOT)!.game.missingModUrls).toEqual([url]);
+		expect(readManifest(SHARD_ROOT)!.game.previousMissingModUrls).toEqual(['https://edge.forgecdn.net/files/1/2/stale.jar']);
 		expect(readFileSync(join(SHARD_ROOT, '.env'), 'utf8')).toContain(`MODS=${url}\n`);
 	});
 
