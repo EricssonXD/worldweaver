@@ -14,7 +14,7 @@ import { getAppServices } from '$lib/server/composition';
 import { type DerivedRuntimeState } from '$lib/server/core/runtime-state';
 import type { ShardManifestV1 } from '$lib/server/core/shard';
 import type { ServerDriver } from '$lib/server/contracts/server-driver';
-import { startWithClientModRetry, containerOutcomeWaiter, containerLogReader } from '$lib/server/operations/client-mod-retry';
+import { startWithClientModRetry, containerOutcomeWaiter, containerLogReader, type StartOutcome } from '$lib/server/operations/client-mod-retry';
 import { getTerminalTransport, isPtyTerminalEnabled } from '$lib/server/terminal/config';
 import { dispatchTerminalCommand } from '$lib/server/terminal/command';
 import { ensureTerminalSession, releaseTerminalSession, sendTerminalInput } from '$lib/server/terminal/socket';
@@ -196,6 +196,7 @@ const shardActions = {
 			containerName: entry.manifest.runtime.containerName,
 			projectName: entry.manifest.runtime.projectName,
 			composeFile,
+			manifest,
 			autoRestart: manifest.runtime.autoRestart === true,
 			runtime: new DockerCliRuntime(),
 			db,
@@ -203,7 +204,7 @@ const shardActions = {
 			progress,
 			controller,
 			// Modrinth packs may ship client-only jars that crash the server; the start loop excludes them.
-			clientModRetry: manifest.driver === 'minecraft.modrinth' ? { shardRoot: entry.shardRoot, driver, manifest } : undefined
+			clientModRetry: manifest.driver === 'minecraft.modrinth' ? { shardRoot: entry.shardRoot, driver } : undefined
 		});
 
 		return { success: true, runtimeState: 'starting' };
@@ -774,7 +775,8 @@ interface StartRun {
 	operationId: string;
 	progress: import('$lib/server/startup-state').StartupProgress;
 	controller: AbortController;
-	clientModRetry?: { shardRoot: string; driver: ServerDriver; manifest: ShardManifestV1 };
+	manifest: ShardManifestV1;
+	clientModRetry?: { shardRoot: string; driver: ServerDriver };
 }
 
 /** Write a line to the shared progress buffer and update the DB stage. */
@@ -821,39 +823,28 @@ async function runStart(task: StartRun): Promise<void> {
 
 		// Phase 2: Start container
 		writeProgress(task.progress, task.db, task.operationId, 'starting', 'Starting Docker container');
+		const readLog = containerLogReader(task.runtime, task.containerName);
+		const waitOutcome = containerOutcomeWaiter(task.runtime, task.manifest, { readLog, signal: task.controller.signal, timeoutMs: Number(process.env.WORLDWEAVER_START_READINESS_TIMEOUT_MS) || undefined });
+		let outcome: StartOutcome;
 		if (task.clientModRetry) {
-			const { shardRoot, driver, manifest } = task.clientModRetry;
-			const { outcome } = await startWithClientModRetry({
-				shardRoot, driver, runtime: task.runtime, signal: task.controller.signal,
-				waitOutcome: containerOutcomeWaiter(task.runtime, manifest, { readLog: containerLogReader(task.runtime, task.containerName), signal: task.controller.signal, timeoutMs: Number(process.env.WORLDWEAVER_START_READINESS_TIMEOUT_MS) || undefined }),
-				readLog: containerLogReader(task.runtime, task.containerName),
+			({ outcome } = await startWithClientModRetry({
+				...task.clientModRetry, runtime: task.runtime, signal: task.controller.signal, waitOutcome, readLog,
 				onStage: (text) => writeProgress(task.progress, task.db, task.operationId, 'excluding-client-mod', text)
-			});
-			const message = outcome === 'ready' ? 'Minecraft server is running' : 'Server started; Minecraft is still loading';
-			completeOperation(task.db, task.operationId, 'succeeded', message);
-			writeAuditEvent(task.db, 'shard.start', task.shardSlug, { shardId: task.shardId });
-			writeProgress(task.progress, task.db, task.operationId, 'running', message);
-			finishStartup(task.shardId, task.progress);
-			return;
-		}
-		await task.runtime.up(task.composeFile, task.projectName, task.controller.signal);
-		writeProgress(task.progress, task.db, task.operationId, 'waiting', 'Waiting for Minecraft container');
-
-		const deadline = Date.now() + 120_000;
-		while (Date.now() < deadline) {
-			if (task.controller.signal.aborted) throw new Error('Startup cancelled');
-			const observation = await task.runtime.inspect(task.containerName);
-			if (observation?.state === 'running') {
-				completeOperation(task.db, task.operationId, 'succeeded', 'Minecraft server is running');
-				writeAuditEvent(task.db, 'shard.start', task.shardSlug, { shardId: task.shardId });
-				writeProgress(task.progress, task.db, task.operationId, 'running', 'Minecraft server is running');
-				finishStartup(task.shardId, task.progress);
-				return;
+			}));
+		} else {
+			await task.runtime.up(task.composeFile, task.projectName, task.controller.signal);
+			writeProgress(task.progress, task.db, task.operationId, 'waiting', 'Waiting for Minecraft to finish loading');
+			outcome = await waitOutcome();
+			if (outcome === 'exited') {
+				const last = (await readLog()).trim().split(/\r?\n/).slice(-3).join(' | ').slice(0, 500);
+				throw new Error(`Minecraft failed to start. Last log: ${last}`);
 			}
-			await new Promise(resolve => setTimeout(resolve, 1000));
 		}
-
-		throw new Error('Minecraft container did not become ready within 120 seconds');
+		const message = outcome === 'ready' ? 'Minecraft server is running' : 'Server started; Minecraft is still loading';
+		completeOperation(task.db, task.operationId, 'succeeded', message);
+		writeAuditEvent(task.db, 'shard.start', task.shardSlug, { shardId: task.shardId });
+		writeProgress(task.progress, task.db, task.operationId, 'running', message);
+		finishStartup(task.shardId, task.progress);
 	} catch (err) {
 		if (task.controller.signal.aborted) {
 			try {

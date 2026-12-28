@@ -40,6 +40,7 @@ case "$1" in
       printf '[{"Name":"/%s","State":{"Status":"stopped"},"Config":{"Labels":{}}}]\\n' "$container"
     fi
     ;;
+  logs) echo '[Server thread/INFO]: Done (1.0s)! For help' ;;
   stats) printf '{"CPUPerc":"0.0%","MemUsage":"1MiB / 2MiB","MemPerc":"0.1%"}\\n' ;;
   ps) exit 0 ;;
   compose)

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { MAX_CLIENT_MOD_RETRIES, containerOutcomeWaiter, startWithClientModRetry } from '../../../src/lib/server/operations/client-mod-retry';
+import { MAX_CLIENT_MOD_RETRIES, containerLogReader, containerOutcomeWaiter, startWithClientModRetry } from '../../../src/lib/server/operations/client-mod-retry';
 import { readManifest, writeManifest } from '../../../src/lib/server/adapters/filesystem/manifest-repo';
 import { generateCompose } from '../../../src/lib/server/adapters/compose/write-shard';
 import { ModrinthDriver } from '../../../src/lib/server/drivers/minecraft-modrinth';
@@ -171,6 +171,18 @@ describe('metadata pre-pass', () => {
 			await startWithClientModRetry({ shardRoot: ROOT, driver: ModrinthDriver, runtime: fakeRuntime(), waitOutcome: async () => 'exited', readLog: async () => 'something else died', declaredClientOnly: () => [] });
 		} catch (e) { failed = (e as Error).message; }
 		expect(failed).toContain('exited during startup');
+	});
+});
+
+describe('containerLogReader', () => {
+	it('reads only the current run, so an old "Done" line is not mistaken for this start', async () => {
+		let opts: any;
+		const read = containerLogReader({
+			inspect: async () => ({ state: 'running', startedAt: '2026-12-28T10:00:00.5Z' }) as any,
+			streamLogs: (_name, _signal, o) => { opts = o; return new Response('loading').body!; }
+		}, 'c');
+		expect(await read()).toBe('loading');
+		expect(opts).toMatchObject({ since: '2026-12-28T10:00:00.5Z', follow: false });
 	});
 });
 

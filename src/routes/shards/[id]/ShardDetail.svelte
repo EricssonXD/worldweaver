@@ -580,8 +580,8 @@
 
 	{#if runtimeState === 'starting'}
 		<div class="mb-4 p-3 rounded-md bg-muted text-sm" role="status">
-			<p class="font-medium mb-1">Starting server — pulling Docker images…</p>
-			<progress class="w-full" aria-label="Starting shard, pulling Docker images"></progress>
+			<p class="font-medium mb-1">Starting server — large modpacks can take several minutes to load…</p>
+			<progress class="w-full" aria-label="Starting server"></progress>
 		</div>
 	{/if}
 

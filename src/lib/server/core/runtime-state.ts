@@ -12,6 +12,8 @@ export interface ContainerObservation {
 	state: 'created' | 'running' | 'stopped' | 'exited' | 'paused';
 	status: string;
 	labels: Record<string, string>;
+	/** Docker's start time of the current (or last) run. */
+	startedAt?: string;
 }
 
 export interface CurrentStats {

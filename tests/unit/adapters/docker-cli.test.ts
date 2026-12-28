@@ -100,6 +100,11 @@ describe('Docker CLI argument construction', () => {
 		});
 	});
 
+	it('limits logs to one run and exposes its start time', () => {
+		expect(makeLogsArgs('c', '50', undefined, false, '2026-01-01T00:00:00Z')).toEqual(['logs', '--tail', '50', '--since', '2026-01-01T00:00:00Z', 'c']);
+		expect(parseInspectOutput('[{"Name":"/c","State":{"Status":"running","StartedAt":"2026-01-01T00:00:00Z"}}]')?.startedAt).toBe('2026-01-01T00:00:00Z');
+	});
+
 	describe('makeExecArgs', () => {
 		it('builds docker exec args preserving argv array', () => {
 			const args = makeExecArgs('ww-abc-123', ['rcon-cli', 'say hello']);

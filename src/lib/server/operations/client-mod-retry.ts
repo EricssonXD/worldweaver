@@ -102,7 +102,7 @@ export function containerOutcomeWaiter(
 			if (state !== 'running' && state !== 'created') return 'exited';
 			if (state === 'running') {
 				const log = await opts.readLog().catch(() => '');
-				if (/\]: Done \(\d/.test(log)) return 'ready';
+				if (/\]:? Done \(\d/.test(log)) return 'ready';
 				if (/LoadingFailedException|Loading errors encountered|Crash report saved/.test(log)) return 'exited';
 			}
 			await sleep(3000);
@@ -111,9 +111,11 @@ export function containerOutcomeWaiter(
 	};
 }
 
-export function containerLogReader(runtime: Pick<ContainerRuntime, 'streamLogs'>, containerName: string): () => Promise<string> {
+/** Log of the current run only: a stopped container keeps its old log, whose "Done (" or crash would be misread. */
+export function containerLogReader(runtime: Pick<ContainerRuntime, 'streamLogs' | 'inspect'>, containerName: string): () => Promise<string> {
 	return async () => {
-		const reader = runtime.streamLogs(containerName, AbortSignal.timeout(30_000), { tail: '2000', follow: false }).getReader();
+		const since = (await runtime.inspect(containerName))?.startedAt;
+		const reader = runtime.streamLogs(containerName, AbortSignal.timeout(30_000), { tail: '2000', since, follow: false }).getReader();
 		const decoder = new TextDecoder();
 		let text = '';
 		for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) text += decoder.decode(chunk.value, { stream: true });

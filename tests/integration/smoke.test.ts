@@ -36,6 +36,7 @@ case "$1" in
       printf '[{"Name":"/%s","State":{"Status":"stopped"},"Config":{"Labels":{}}}]\\n' "$container"
     fi
     ;;
+  logs) echo '[Server thread/INFO]: Done (1.0s)! For help' ;;
   stats) printf '%s\\n' '{"CPUPerc":"100.0%","MemUsage":"1MiB / 2MiB","MemPerc":"0.1%"}' ;;
   ps)
     for state in "$state_dir"/ww-*; do
