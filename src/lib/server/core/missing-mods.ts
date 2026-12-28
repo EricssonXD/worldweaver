@@ -13,9 +13,17 @@ export function validMissingModUrl(value: unknown): value is string {
 	} catch { return false; }
 }
 
+// The CDN path is /files/<id / 1000>/<id % 1000>/; some packs split 8-digit ids as 4+4 digits, which returns 403.
+function fixFileIdSplit(url: string): string {
+	return url.replace(/(\/files\/)(\d{4})\/(\d{4})(?=\/)/, (_, prefix, a, b) => {
+		const id = Number(a + b);
+		return `${prefix}${Math.floor(id / 1000)}/${id % 1000}`;
+	});
+}
+
 /** Validated, deduped, capped list from untrusted values. */
 export function sanitizeMissingModUrls(values: unknown): string[] {
-	return Array.isArray(values) ? [...new Set(values.filter(validMissingModUrl))].slice(0, MAX_URLS) : [];
+	return Array.isArray(values) ? [...new Set(values.filter(validMissingModUrl).map(fixFileIdSplit))].slice(0, MAX_URLS) : [];
 }
 
 export function parseMissingModUrls(json: string): string[] {

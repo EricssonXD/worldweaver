@@ -21,6 +21,11 @@ describe('missing mod URL validation', () => {
 		'https://edge.forgecdn.net/a/b.zip', 'https://edge.forgecdn.net/a/b,c.jar', 'https://edge.forgecdn.net/a/b%20c.jar$', 'https://edge.forgecdn.net/a/b.jar?x=1',
 		'https://edge.forgecdn.net/a b/c.jar', 'https://cdn.modrinth.com/a/b.jar'
 	])('rejects %s', (url) => expect(validMissingModUrl(url)).toBe(false));
+	it('repairs 8-digit file ids split as 4+4 and leaves valid paths alone', () => {
+		const at = (path: string) => `https://edge.forgecdn.net/files/${path}/a.jar`;
+		expect(parseMissingModUrls(JSON.stringify(['1014/4367', '1014/4067', '10144/367', '7296/748'].map((path) => ({ url: at(path) })))))
+			.toEqual([at('10144/367'), at('10144/67'), at('7296/748')]);
+	});
 	it('is defensive about malformed input and caps entries', () => {
 		expect(parseMissingModUrls('not json')).toEqual([]);
 		expect(parseMissingModUrls('{"url":"x"}')).toEqual([]);
