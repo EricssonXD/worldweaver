@@ -22,7 +22,8 @@ describe('dev terminal socket', () => {
 		// vite itself (what `bun run dev` runs), so stopping it leaves no child behind.
 		dev = spawn(process.execPath, ['./node_modules/vite/bin/vite.js', 'dev', '--port', String(port), '--strictPort'], {
 			cwd: PROJECT_ROOT,
-			env: { ...process.env, NODE_ENV: 'development', WORLDWEAVER_ROOT: ROOT, WORLDWEAVER_DEV_BEHIND_HTTPS_PROXY: '1', PORT: String(port), WORLDWEAVER_TERMINAL_TRANSPORT: 'pty' },
+			// NO_COLOR: with CI set, Vite colours its output and splits the 'Local:' this waits for.
+			env: { ...process.env, NO_COLOR: '1', NODE_ENV: 'development', WORLDWEAVER_ROOT: ROOT, WORLDWEAVER_DEV_BEHIND_HTTPS_PROXY: '1', PORT: String(port), WORLDWEAVER_TERMINAL_TRANSPORT: 'pty' },
 			stdio: ['ignore', 'pipe', 'pipe']
 		});
 		const output: string[] = [];
