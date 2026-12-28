@@ -18,6 +18,7 @@ interface FtbTarget { name?: string; version?: string; type?: string }
 interface FtbVersion {
 	id: number;
 	name: string;
+	type?: string;
 	released?: number;
 	targets?: FtbTarget[];
 }
@@ -54,6 +55,7 @@ function toSearchResult(pack: FtbPack): CatalogSearchResult {
 }
 
 function toVersion(version: FtbVersion, projectId: string): CatalogVersion {
+	const type = version.type?.toLowerCase();
 	return {
 		platform: 'ftb',
 		projectId,
@@ -62,7 +64,10 @@ function toVersion(version: FtbVersion, projectId: string): CatalogVersion {
 		gameVersions: version.targets?.filter((target) => target.name === 'minecraft').map((target) => target.version).filter(Boolean) as string[] ?? [],
 		loaders: version.targets?.filter((target) => target.type === 'modloader').map((target) => target.name).filter(Boolean) as string[] ?? [],
 		releaseDate: version.released ? new Date(version.released * 1000).toISOString() : '',
-		downloadUrl: ''
+		downloadUrl: '',
+		// An archived version no longer says which channel it came from.
+		stable: type && type !== 'archived' ? type === 'release' : undefined,
+		archived: type === 'archived' || undefined
 	};
 }
 

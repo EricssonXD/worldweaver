@@ -3,7 +3,7 @@ import type { OperationRecord } from '$lib/server/core/operation';
 import type { DriverRegistry } from '$lib/server/drivers/registry';
 import type { ContainerRuntime } from '$lib/server/contracts/container-runtime';
 import type { MutationLockStore } from '$lib/server/contracts/mutation-lock';
-import type { Catalog } from '$lib/server/contracts/catalog';
+import type { Catalog, CatalogPlatform } from '$lib/server/contracts/catalog';
 import { readManifest, writeManifest } from '$lib/server/adapters/filesystem/manifest-repo';
 import { writeTextAtomic } from '$lib/server/adapters/filesystem/atomic';
 import { formatEnvFile, renderCompose } from '$lib/server/adapters/compose/render';
@@ -15,6 +15,7 @@ import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
 import { WorldweaverError } from '$lib/server/core/errors';
 import { minecraftImage } from '$lib/server/core/policies/validation';
 import type { ShardManifestV1 } from '$lib/server/core/shard';
+import { minecraftRelease, pinnedPack } from '$lib/server/core/pinned-pack';
 import { resolveMissingModUrls } from '$lib/server/adapters/catalogs/modrinth-missing-mods';
 import { startWithClientModRetry, containerOutcomeWaiter, containerLogReader } from '$lib/server/operations/client-mod-retry';
 import { join } from 'node:path';
@@ -34,7 +35,7 @@ export function createUpdateShardHandler(
 	root: string,
 	registry: DriverRegistry,
 	runtime: ContainerRuntime,
-	catalog: Catalog,
+	catalogs: Record<CatalogPlatform, Catalog>,
 	options?: { readinessTimeoutMs?: number; mutationLocks?: MutationLockStore; resolveMissingMods?: (versionId: string) => Promise<string[]>; waitOutcome?: OutcomeWaiterFactory }
 ) {
 	return async (db: Database, op: OperationRecord): Promise<void> => {
@@ -55,7 +56,7 @@ export function createUpdateShardHandler(
 		}
 
 		try {
-			await executeUpdate(db, op, root, registry, runtime, catalog, options?.readinessTimeoutMs ?? 600_000, options?.resolveMissingMods ?? resolveMissingModUrls, options?.waitOutcome);
+			await executeUpdate(db, op, root, registry, runtime, catalogs, options?.readinessTimeoutMs ?? 600_000, options?.resolveMissingMods ?? resolveMissingModUrls, options?.waitOutcome);
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
 			completeOperation(db, op.id, 'failed', message, err instanceof WorldweaverError ? err.code : 'INTERNAL_ERROR');
@@ -73,7 +74,7 @@ async function executeUpdate(
 	root: string,
 	registry: DriverRegistry,
 	runtime: ContainerRuntime,
-	catalog: Catalog,
+	catalogs: Record<CatalogPlatform, Catalog>,
 	readinessTimeoutMs: number,
 	resolveMissingMods: (versionId: string) => Promise<string[]>,
 	waitOutcome?: OutcomeWaiterFactory
@@ -87,8 +88,9 @@ async function executeUpdate(
 		completeOperation(db, op.id, 'failed', 'Shard manifest not found');
 		return;
 	}
-	if (manifest.driver !== 'minecraft.modrinth') {
-		completeOperation(db, op.id, 'failed', 'Updates are only supported for Modrinth shards');
+	const pack = pinnedPack(manifest);
+	if (!pack) {
+		completeOperation(db, op.id, 'failed', 'Updates need a modpack shard pinned to an exact version');
 		return;
 	}
 
@@ -100,7 +102,7 @@ async function executeUpdate(
 		details = {};
 	}
 	const targetVersionId = details.targetVersionId;
-	const currentVersionId = manifest.game.modpackVersionId as string;
+	const currentVersionId = pack.versionId;
 	if (typeof targetVersionId !== 'string' || targetVersionId.length === 0) {
 		completeOperation(db, op.id, 'failed', 'No target version in operation details');
 		return;
@@ -111,23 +113,24 @@ async function executeUpdate(
 	}
 
 	assertExtraModsAllowPackUpdate(join(shardRoot, 'data'), manifest);
-	const projectId = manifest.game.modpackProjectId as string;
 	updateOperationStage(db, op.id, 'validate-version', 'Verifying target version');
 	// The target version is authoritative: its Minecraft version is baked into
 	// the modpack version, so it is re-derived here. The mod loader is left to
-	// the image, which installs the loader declared in the target mrpack.
+	// the image, which installs the loader declared in the target pack.
 	let targetMinecraftVersion: string;
 	try {
+		const catalog = catalogs[pack.platform];
+		const projectId = (await catalog.resolveProjectId?.(pack.project)) ?? pack.project;
 		const versions = await catalog.getVersions(projectId);
-		const target = versions.find((v) => v.versionId === targetVersionId);
+		const target = versions.find((v) => v.versionId === targetVersionId && !v.archived);
 		if (!target) {
 			completeOperation(db, op.id, 'failed', 'Target version does not exist for this modpack');
 			return;
 		}
-		targetMinecraftVersion = target.gameVersions[0] ?? 'LATEST';
+		targetMinecraftVersion = minecraftRelease(target.gameVersions) ?? 'LATEST';
 	} catch {
 		// Catalog unreachable — fail closed; the owner can retry.
-		completeOperation(db, op.id, 'failed', 'Could not verify target version with Modrinth — try again later');
+		completeOperation(db, op.id, 'failed', 'Could not verify target version with the modpack catalog — try again later');
 		return;
 	}
 
@@ -152,7 +155,7 @@ async function executeUpdate(
 	const driver = registry.get(manifest.driver);
 	// Re-resolved per version: a pack update can add or drop non-redistributable mods.
 	const { missingModUrls: _previous, ...game } = manifest.game;
-	const missingModUrls = await resolveMissingMods(targetVersionId);
+	const missingModUrls = pack.platform === 'modrinth' ? await resolveMissingMods(targetVersionId) : [];
 	const candidateManifest: ShardManifestV1 = {
 		...manifest,
 		runtime: {
@@ -161,7 +164,7 @@ async function executeUpdate(
 		},
 		game: {
 			...game,
-			modpackVersionId: targetVersionId,
+			[pack.versionField]: targetVersionId,
 			version: targetMinecraftVersion,
 			...(missingModUrls.length > 0 ? { missingModUrls } : {})
 		}
@@ -203,12 +206,13 @@ async function executeUpdate(
 	if (wasRunning) {
 		updateOperationStage(db, op.id, 'start', 'Starting updated server');
 		prepareExtraModsMount(join(shardRoot, 'data'), candidateManifest);
-		if (candidateManifest.driver === 'minecraft.modrinth') {
+		const outcome = (waitOutcome ?? ((m) => containerOutcomeWaiter(runtime, m, { readLog: containerLogReader(runtime, m.runtime.containerName), timeoutMs: readinessTimeoutMs })))(candidateManifest);
+		if (pack.platform === 'modrinth') {
 			// A client-only jar in the new pack version can crash the server while loading; exclude it and retry.
 			try {
 				await startWithClientModRetry({
 					shardRoot, driver, runtime,
-					waitOutcome: (waitOutcome ?? ((m) => containerOutcomeWaiter(runtime, m, { readLog: containerLogReader(runtime, m.runtime.containerName), timeoutMs: readinessTimeoutMs })))(candidateManifest),
+					waitOutcome: outcome,
 					readLog: containerLogReader(runtime, manifest.runtime.containerName),
 					onStage: (text) => updateOperationStage(db, op.id, 'start', text)
 				});
@@ -217,13 +221,7 @@ async function executeUpdate(
 			}
 		} else {
 			await runtime.up(composeFile, manifest.runtime.projectName);
-			const deadline = Date.now() + readinessTimeoutMs; // modpack install can take minutes
-			while (Date.now() < deadline) {
-				if ((await runtime.inspect(manifest.runtime.containerName))?.state === 'running') break;
-				await new Promise((r) => setTimeout(r, 2000));
-			}
-			const state = (await runtime.inspect(manifest.runtime.containerName))?.state;
-			if (state !== 'running') {
+			if ((await outcome()) !== 'ready') {
 				throw new WorldweaverError('READINESS_TIMEOUT', 'Updated server did not become ready');
 			}
 		}

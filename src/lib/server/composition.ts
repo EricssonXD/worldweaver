@@ -72,7 +72,7 @@ export function createAppServices(db: Database, root: string): AppServices {
 	handlers.set('DELETE_SHARD', createDeleteShardHandler(root, runtime, mutationLocks));
 	handlers.set('BACKUP', createBackupShardHandler(root, driverRegistry, runtime, mutationLocks));
 	handlers.set('RESTORE', createRestoreShardHandler(root, runtime, mutationLocks, driverRegistry));
-	handlers.set('UPDATE_SHARD', createUpdateShardHandler(root, driverRegistry, runtime, catalog, { mutationLocks }));
+	handlers.set('UPDATE_SHARD', createUpdateShardHandler(root, driverRegistry, runtime, catalogs, { mutationLocks }));
 	handlers.set('IMPORT_VERIFY', createVerifyImportHandler(root, catalog));
 	handlers.set('IMPORT_APPLY', createImportShardHandler(root, runtime, { locks: mutationLocks }));
 

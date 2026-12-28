@@ -8,6 +8,7 @@ import { createUpdateShardHandler } from '../../../src/lib/server/operations/han
 import { writeManifest, readManifest } from '../../../src/lib/server/adapters/filesystem/manifest-repo';
 import { DriverRegistry } from '../../../src/lib/server/drivers/registry';
 import { ModrinthDriver } from '../../../src/lib/server/drivers/minecraft-modrinth';
+import { CurseForgeDriver, FtbDriver } from '../../../src/lib/server/drivers/minecraft-mod-platform';
 import { renderCompose } from '../../../src/lib/server/adapters/compose/render';
 import { writeTextAtomic } from '../../../src/lib/server/adapters/filesystem/atomic';
 import { isPtyTerminalEnabled } from '../../../src/lib/server/terminal/config';
@@ -135,6 +136,8 @@ beforeEach(() => {
 	catalog = new FakeCatalog();
 	registry = new DriverRegistry();
 	registry.register(ModrinthDriver);
+	registry.register(CurseForgeDriver);
+	registry.register(FtbDriver);
 	process.env.WORLDWEAVER_TERMINAL_TRANSPORT = 'legacy';
 });
 
@@ -146,7 +149,7 @@ afterEach(() => {
 
 function makeHandler(options?: { readinessTimeoutMs?: number; resolveMissingMods?: (versionId: string) => Promise<string[]> }) {
 	// Hermetic by default: never reach Modrinth from unit tests.
-	return createUpdateShardHandler(ROOT, registry, runtime, catalog as any, { resolveMissingMods: async () => [], waitOutcome: () => async () => (runtime.state === 'running' ? 'ready' : 'exited'), ...options });
+	return createUpdateShardHandler(ROOT, registry, runtime, { modrinth: catalog, curseforge: catalog, ftb: catalog } as any, { resolveMissingMods: async () => [], waitOutcome: () => async () => (runtime.state === 'running' ? 'ready' : 'exited'), ...options });
 }
 
 function enqueueOp(db: Database, id: string, details: unknown) {
@@ -259,6 +262,47 @@ describe('UPDATE operation', () => {
 		expect(runtime.stopCalls).toBe(0);
 		expect(runtime.upCalls).toBe(0);
 	});
+
+	for (const pack of [
+		{ driver: 'minecraft.curseforge', game: { curseforgeSlug: 'pack' }, field: 'curseforgeFileId', env: 'CF_FILE_ID=200' },
+		{ driver: 'minecraft.ftb', game: { ftbModpackId: '126' }, field: 'ftbVersionId', env: 'FTB_MODPACK_VERSION_ID=200' }
+	]) {
+		const seed = (pinned: boolean) => {
+			const manifest = readManifest(SHARD_ROOT)!;
+			writeManifest(SHARD_ROOT, { ...manifest, driver: pack.driver, game: { version: '1.20.1', onlineMode: true, whitelistEnabled: false, ...pack.game, ...(pinned ? { [pack.field]: '100' } : {}) } } as any);
+			catalog.versions = [{ versionId: '200', loaders: ['neoforge'], gameVersions: ['1.21.1'] }];
+		};
+		const noMissingMods = { resolveMissingMods: async () => { throw new Error('Modrinth only'); } };
+
+		it(`updates a pinned ${pack.driver} pack`, async () => {
+			seed(true);
+			await makeHandler(noMissingMods)(db, enqueueOp(db, 'op-pack', { targetVersionId: '200' }));
+
+			expect(getOp(db, 'op-pack')).toMatchObject({ status: 'succeeded' });
+			const { game } = readManifest(SHARD_ROOT)!;
+			expect(game).toMatchObject({ [pack.field]: '200', version: '1.21.1' });
+			expect(game.modpackVersionId).toBeUndefined();
+			expect(readFileSync(join(SHARD_ROOT, '.env'), 'utf8')).toContain(pack.env);
+			expect(readdir(join(SHARD_ROOT, 'backups')).some((f) => f.endsWith('.json'))).toBe(true);
+			expect([runtime.stopCalls, runtime.upCalls]).toEqual([1, 1]);
+		});
+
+		it(`fails when an updated ${pack.driver} pack never becomes ready`, async () => {
+			seed(true);
+			runtime.up = async () => { runtime.state = 'exited'; };
+			await makeHandler(noMissingMods)(db, enqueueOp(db, 'op-pack', { targetVersionId: '200' }));
+			expect(getOp(db, 'op-pack')).toMatchObject({ status: 'failed', errorCode: 'READINESS_TIMEOUT' });
+		});
+
+		it(`rejects an unpinned ${pack.driver} pack before touching it`, async () => {
+			seed(false);
+			await makeHandler(noMissingMods)(db, enqueueOp(db, 'op-pack', { targetVersionId: '200' }));
+			const op = getOp(db, 'op-pack');
+			expect(op.status).toBe('failed');
+			expect(op.message).toContain('pinned');
+			expect(runtime.stopCalls).toBe(0);
+		});
+	}
 
 	it('fails when the updated container never becomes ready', async () => {
 		catalog.versions = [{ versionId: 'ver-new', loaders: ['serverpack', 'fabric'], gameVersions: ['1.21.1'] }];

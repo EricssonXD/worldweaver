@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { invalidateAll } from '$app/navigation';
+	import { toast } from 'svelte-sonner';
 	import * as Card from '$lib/components/ui/card';
 	import { Button, buttonVariants } from '$lib/components/ui/button';
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
@@ -56,6 +58,33 @@
 	let pullProgress = $state<string[]>([]);
 	let pullError = $state<string | null>(null);
 	const stopForms: Record<number, HTMLFormElement | undefined> = {};
+
+	let packVersionId = $derived(data.shard.packVersionId);
+	let packUpdate = $state<{ versionId: string; versionNumber: string; minecraftVersion: string | null } | null>(null);
+	let packCheckError = $state<string | null>(null);
+	let updateError = $state<string | null>(null);
+	let updateOp = $state<{ status: string; message: string } | null>((() => data.updateOp)());
+	const isActive = (op: { status: string } | null) => op?.status === 'queued' || op?.status === 'running';
+	let updating = $derived(isActive(updateOp));
+
+	$effect(() => {
+		if (!packVersionId) return;
+		const controller = new AbortController();
+		packUpdate = null;
+		packCheckError = null;
+		void (async () => {
+			try {
+				const response = await fetch(`/shards/${data.shard.id}/pack-update`, { cache: 'no-store', signal: controller.signal });
+				const body = await response.json();
+				if (controller.signal.aborted) return;
+				if (response.ok) packUpdate = body;
+				else packCheckError = body?.message ?? 'Try again later';
+			} catch {
+				if (!controller.signal.aborted) packCheckError = 'Try again later';
+			}
+		})();
+		return () => controller.abort();
+	});
 
 	function writeTerminal(text: string) {
 		if (!terminal || !text) return;
@@ -408,6 +437,17 @@
 				runtimeState = 'running';
 				if (terminalTransport === 'legacy') connectLogs();
 			});
+			statusEventSource.addEventListener('update', (event) => {
+				if (statusEventSource.readyState === EventSource.CLOSED) return;
+				const op = JSON.parse(event.data) as { status: string; message: string } | null;
+				const finished = updating && !isActive(op);
+				updateOp = op?.status === 'succeeded' ? null : op;
+				// Reload only once the update ends: reloading remounts the terminal.
+				if (finished) {
+					if (op?.status === 'succeeded') toast.success('Modpack updated');
+					void invalidateAll();
+				}
+			});
 			return statusEventSource;
 		});
 		const syncVisibility = () => {
@@ -457,6 +497,16 @@
 	};
 	// Failures already print to the terminal; the toast makes them visible when it is scrolled away.
 	const lifecycle = (key: string) => pending.enhance(key, submitAction, { success: actionToasts[key.split(':')[0]] });
+
+	const submitUpdate = pending.enhance('update', () => {
+		updateError = null;
+		return async ({ result, update }) => {
+			// Success redirects back to this page; the status stream reports progress without a reload.
+			if (result.type === 'redirect' && result.location === `/shards/${shard.id}`) updateOp = { status: 'queued', message: '' };
+			else if (result.type === 'failure') updateError = (result.data as { message?: string })?.message ?? 'Update failed';
+			else await update({ reset: false, invalidateAll: false });
+		};
+	});
 
 	let portConflict = $state<{ id: string; name: string; port: number } | null>(null);
 
@@ -583,6 +633,30 @@
 				<div><dt class="text-xs text-muted-foreground">Memory</dt><dd class:animate-pulse={statsLoading && !!stats} class="font-medium tabular-nums motion-reduce:animate-none">{stats ? `${stats.memoryMb.toFixed(0)} / ${shard.memoryMb} MB` : `${(shard.memoryMb / 1024).toFixed(1)} GB allocated`}</dd></div>
 				<div><dt class="text-xs text-muted-foreground">Auto-restart</dt><dd class="font-medium">{shard.autoRestart ? 'Enabled' : 'Disabled'}</dd></div>
 			</dl>
+			{#if updating}
+				<div class="mt-3 rounded-xl border bg-muted/20 p-3 text-sm" role="status">
+					<p class="mb-1 font-medium">Updating modpack: {updateOp?.message || 'Waiting to start'}</p>
+					<progress class="w-full" aria-label="Updating modpack"></progress>
+				</div>
+			{:else}
+				{#if updateError || updateOp}
+					<p class="mt-3 rounded-md bg-destructive/10 p-3 text-sm text-destructive" role="alert">
+						Update failed: {updateError ?? (updateOp?.message || 'The update did not finish')}
+					</p>
+				{/if}
+				{#if packUpdate}
+					<form method="post" action="?/update" use:enhance={submitUpdate} class="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-muted/20 p-3 text-sm">
+						<input type="hidden" name="targetVersionId" value={packUpdate.versionId} />
+						<div class="min-w-0">
+							<p class="font-medium break-words">Modpack update available: {packUpdate.versionNumber}{packUpdate.minecraftVersion ? ` (Minecraft ${packUpdate.minecraftVersion})` : ''}</p>
+							<p class="text-muted-foreground">A backup is made first. A running server is stopped and restarted.</p>
+						</div>
+						<SubmitButton disabled={pending.current !== null || runtimeState === 'starting' || runtimeState === 'inconsistent' || !!inconsistency || isActive(backupOp)} pending={pending.is('update')} pendingLabel="Requesting…">Update modpack</SubmitButton>
+					</form>
+				{:else if packCheckError}
+					<p class="mt-3 text-sm text-muted-foreground">Could not check for modpack updates: {packCheckError}</p>
+				{/if}
+			{/if}
 			{#if backupOp}
 				<p class="mt-3 rounded-xl border bg-muted/20 p-3 text-sm" role="status">
 					{backupOp.kind === 'BACKUP' ? 'Backup' : 'Restore'} {backupOp.status}: {backupOp.message || 'Working'}

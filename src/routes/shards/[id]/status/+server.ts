@@ -3,6 +3,8 @@ import { resolveRoot } from '$lib/server/adapters/filesystem/root';
 import { scanManifests } from '$lib/server/adapters/filesystem/manifest-repo';
 import { DockerCliRuntime } from '$lib/server/adapters/runtime/docker-cli';
 import { sseResponse } from '$lib/server/sse';
+import { getDatabaseSync } from '$lib/server/adapters/persistence/database';
+import { getLatestOperation } from '$lib/server/adapters/persistence/operation-store';
 
 const POLL_MS = 2000;
 
@@ -16,6 +18,7 @@ export async function GET({ params, request }) {
 
 	return sseResponse(request, async (send, signal) => {
 		let lastState: string | null = null;
+		let lastUpdate: string | null = null;
 		while (!signal.aborted) {
 			try {
 				const obs = await runtime.inspect(containerName);
@@ -26,6 +29,16 @@ export async function GET({ params, request }) {
 				}
 			} catch {
 				// Docker unavailable — keep polling
+			}
+			try {
+				const op = getLatestOperation(getDatabaseSync(root), entry.manifest.id);
+				const update = JSON.stringify(op?.kind === 'UPDATE_SHARD' ? { id: op.id, status: op.status, message: op.message } : null);
+				if (update !== lastUpdate) {
+					lastUpdate = update;
+					send(`event: update\ndata: ${update}\n\n`);
+				}
+			} catch {
+				// Database busy — keep polling
 			}
 			// Rejects on disconnect, ending the loop immediately.
 			await sleep(POLL_MS, undefined, { signal });

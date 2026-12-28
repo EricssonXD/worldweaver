@@ -40,6 +40,7 @@ interface CurseForgeFile {
 	modId?: number;
 	fileLength?: number;
 	isAvailable?: boolean;
+	isServerPack?: boolean;
 	hashes?: { algo: number; value: string }[];
 	displayName?: string;
 	fileName?: string;
@@ -81,15 +82,19 @@ function toSearchResult(hit: CurseForgeHit): CatalogSearchResult {
 }
 
 function toVersion(file: CurseForgeFile, projectId: string): CatalogVersion {
+	// CurseForge mixes Minecraft versions, loader names and "Client"/"Server" in one unordered list.
+	const tags = file.gameVersions ?? [];
+	const names = tags.map((tag) => tag.toLowerCase());
 	return {
 		platform: 'curseforge',
 		projectId,
 		versionId: String(file.id),
 		versionNumber: file.displayName || file.fileName || String(file.id),
-		gameVersions: file.gameVersions ?? [],
-		loaders: file.modLoaderType ? [String(file.modLoaderType)] : [],
+		gameVersions: tags.filter((tag) => /^\d/.test(tag)),
+		loaders: Object.entries(LOADERS).filter(([name, id]) => names.includes(name) || file.modLoaderType === id).map(([name]) => name),
 		releaseDate: file.fileDate ?? '',
-		downloadUrl: file.downloadUrl ?? ''
+		downloadUrl: file.downloadUrl ?? '',
+		stable: file.releaseType ? file.releaseType === 1 : undefined
 	};
 }
 
@@ -184,7 +189,16 @@ export class CurseForgeCatalog implements Catalog, ModCatalog {
 			provider: 'CurseForge'
 		});
 		if (!data || !Array.isArray(data.data)) throw new WorldweaverError('CATALOG_RESPONSE_INVALID', 'CurseForge versions response is malformed');
-		return data.data.map((file) => toVersion(file, projectId));
+		return data.data.filter((file) => file.isAvailable !== false && !file.isServerPack).map((file) => toVersion(file, projectId));
+	}
+
+	async resolveProjectId(slug: string): Promise<string> {
+		const params = new URLSearchParams({ gameId: String(MINECRAFT_GAME_ID), classId: String(MODPACK_CLASS_ID), slug });
+		const data = await this.modRequest<CurseForgeSearchResponse>(`search?${params}`);
+		if (!Array.isArray(data?.data)) throw new WorldweaverError('CATALOG_RESPONSE_INVALID', 'CurseForge search response is malformed');
+		const hit = data.data.find((item) => item.slug === slug);
+		if (!hit) throw new WorldweaverError('CATALOG_RESPONSE_INVALID', 'CurseForge modpack was not found');
+		return String(hit.id);
 	}
 
 	async getVersion(versionId: string, projectId?: string): Promise<CatalogVersion> {

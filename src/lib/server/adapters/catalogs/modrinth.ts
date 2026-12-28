@@ -78,7 +78,8 @@ function toCatalogVersion(v: ModrinthVersion): CatalogVersion {
 		releaseDate: v.date_published,
 		downloadUrl: file?.url ?? '',
 		// ponytail: Modrinth exposes sha1/sha512, not sha256 — keep checksum verification deferred.
-		sha256Hash: undefined
+		sha256Hash: undefined,
+		stable: v.version_type ? v.version_type === 'release' : undefined
 	};
 }
 

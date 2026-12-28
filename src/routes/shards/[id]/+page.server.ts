@@ -25,6 +25,7 @@ import { WorldweaverError } from '$lib/server/core/errors';
 import { minecraftImage, validateInitMemoryMb, validateJavaVersion, validateMemoryMb, validatePort } from '$lib/server/core/policies/validation';
 import { readBackupManifest } from '$lib/server/adapters/backup/archive';
 import { shardFamily } from '$lib/server/core/shard';
+import { pinnedPack } from '$lib/server/core/pinned-pack';
 import {
 	claimOperation,
 	activeShardWorkerOperation,
@@ -100,6 +101,11 @@ export async function load({ params, isDataRequest, locals }) {
 			? { kind: latestOperation.kind, status: latestOperation.status, message: latestOperation.message }
 			: null;
 
+	const updateOp =
+		latestOperation?.kind === 'UPDATE_SHARD' && latestOperation.status !== 'succeeded'
+			? { status: latestOperation.status, message: latestOperation.message }
+			: null;
+
 	return {
 		ownerId: locals.ownerId,
 		terminalTransport: getTerminalTransport(),
@@ -114,6 +120,7 @@ export async function load({ params, isDataRequest, locals }) {
 			containerName: entry.manifest.runtime.containerName,
 			projectName: entry.manifest.runtime.projectName,
 			autoRestart: entry.manifest.runtime.autoRestart === true,
+			packVersionId: pinnedPack(entry.manifest)?.versionId ?? null,
 			// Modrinth shards expose the pinned pack IDs so the UI can offer updates.
 			modrinth:
 				entry.manifest.driver === 'minecraft.modrinth'
@@ -127,6 +134,7 @@ export async function load({ params, isDataRequest, locals }) {
 		},
 		runtimeData: isDataRequest ? runtimeData : await runtimeData,
 		backupOp,
+		updateOp,
 		startup: startupInProgress
 			? { status: 'starting', message: latestOperation.message }
 			: latestOperation?.kind === 'START_SHARD' && latestOperation.status === 'failed'
@@ -492,8 +500,8 @@ const shardActions = {
 		const scan = scanManifests(root);
 		const entry = scan.valid.find(e => e.manifest.id === params.id);
 		if (!entry) return fail(404, { message: 'Shard not found' });
-		if (entry.manifest.driver !== 'minecraft.modrinth') {
-			return fail(400, { message: 'Updates are only supported for Modrinth shards' });
+		if (!pinnedPack(entry.manifest)) {
+			return fail(400, { message: 'Updates need a modpack shard pinned to an exact version' });
 		}
 		if (!targetVersionId) {
 			return fail(400, { message: 'Select a target version' });

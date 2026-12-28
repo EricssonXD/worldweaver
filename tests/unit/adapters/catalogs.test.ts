@@ -49,6 +49,28 @@ describe('CurseForgeCatalog', () => {
 		expect(page.results[0]).toMatchObject({ installSources: [{ platform: 'curseforge', projectId: '123', projectSlug: 'pack' }], iconUrl: 'https://cdn/icon.png', author: 'Author' });
 	});
 
+	it('lists only installable client files and separates loaders from Minecraft versions', async () => {
+		writeCurseforgeApiKey(testRoot, 'test-key');
+		mockJson({ data: [
+			{ id: 1, gameVersions: ['Forge', 'Client', '1.20.1'], releaseType: 1, fileDate: '2026-01-01T00:00:00Z' },
+			{ id: 2, gameVersions: ['1.20.1'], modLoaderType: 6, releaseType: 2 },
+			{ id: 3, gameVersions: ['1.20.1'], isServerPack: true },
+			{ id: 4, gameVersions: ['1.20.1'], isAvailable: false }
+		] });
+		const versions = await new CurseForgeCatalog().getVersions('123');
+		expect(versions.map((v) => [v.versionId, v.gameVersions, v.loaders, v.stable])).toEqual([
+			['1', ['1.20.1'], ['forge'], true],
+			['2', ['1.20.1'], ['neoforge'], false]
+		]);
+	});
+
+	it('resolves a slug only on an exact match', async () => {
+		writeCurseforgeApiKey(testRoot, 'test-key');
+		mockJson({ data: [{ id: 9, slug: 'pack-two', name: 'Two' }, { id: 123, slug: 'pack', name: 'Pack' }] });
+		expect(await new CurseForgeCatalog().resolveProjectId('pack')).toBe('123');
+		await expect(new CurseForgeCatalog().resolveProjectId('pac')).rejects.toMatchObject({ code: 'CATALOG_RESPONSE_INVALID' });
+	});
+
 	it('requires an API key', async () => {
 		writeCurseforgeApiKey(testRoot, null);
 		delete process.env.CF_API_KEY;
@@ -74,5 +96,8 @@ describe('FtbCatalog', () => {
 		mockJson({ versions: [{ id: 42, name: '1.0.0', released: 1700000000, targets: [{ name: 'minecraft', version: '1.20.1', type: 'game' }, { name: 'forge', type: 'modloader' }] }] });
 		const versions = await new FtbCatalog().getVersions('127');
 		expect(versions[0]).toMatchObject({ versionId: '42', projectId: '127', gameVersions: ['1.20.1'], loaders: ['forge'] });
+
+		mockJson({ versions: [{ id: 1, name: 'a', type: 'release' }, { id: 2, name: 'b', type: 'beta' }, { id: 3, name: 'c', type: 'archived' }] });
+		expect((await new FtbCatalog().getVersions('127')).map((v) => [v.stable, v.archived])).toEqual([[true, undefined], [false, undefined], [undefined, true]]);
 	});
 });

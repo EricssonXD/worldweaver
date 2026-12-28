@@ -42,6 +42,10 @@ export interface CatalogVersion {
 	releaseDate: string;
 	downloadUrl: string;
 	sha256Hash?: string;
+	/** Absent when the platform does not say. */
+	stable?: boolean;
+	/** Withdrawn by the publisher: still describes an installed pack, never an update target. */
+	archived?: boolean;
 }
 
 export interface Catalog {
@@ -52,4 +56,6 @@ export interface Catalog {
 	getVersions(projectId: string): Promise<CatalogVersion[]>;
 	getVersion(versionId: string, projectId?: string): Promise<CatalogVersion>;
 	getGameVersions(): Promise<string[]>;
+	/** Only for platforms whose manifests store a slug instead of the project ID. */
+	resolveProjectId?(slug: string): Promise<string>;
 }
