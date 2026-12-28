@@ -15,6 +15,8 @@ const PACKS = {
 };
 const UNPINNED = { curseforge: id(4), ftb: id(5) };
 const BROKEN = id(6);
+const CRASHING = id(7);
+const CRASH_STATE = `${BIN}/crashing-state`;
 const shardRoots: Record<string, string> = {};
 let server;
 let upstream;
@@ -33,8 +35,23 @@ beforeAll(async () => {
 	rmSync(BIN, { recursive: true, force: true });
 	buildAndSeed(ROOT);
 	writeCurseforgeApiKey(ROOT, 'test-key');
-	// No containers exist; every other docker command succeeds.
-	writeFakeDocker(BIN, `[ "$1" = inspect ] && { echo '[]'; exit 1; }\nexit 0\n`);
+	// Only CRASHING has a container: version 200 damages its world and exits, any other version runs.
+	const crashRoot = seed(CRASHING, 'crashing-ftb', 'minecraft.ftb', { ftbModpackId: '126', ftbVersionId: '100' });
+	shardRoots.crashing = crashRoot;
+	writeFileSync(join(crashRoot, 'data', 'level.dat'), 'old-world');
+	writeFileSync(join(crashRoot, '.env'), 'OLD=1\n');
+	writeFileSync(join(crashRoot, 'compose.yaml'), 'services: {}\n');
+	// Every other docker command succeeds.
+	writeFakeDocker(BIN, `case "$*" in
+  "inspect ww-${CRASHING}"*)
+    if [ -f ${CRASH_STATE} ]; then printf '[{"Name":"/ww-${CRASHING}","State":{"Status":"%s"},"Config":{"Labels":{}}}]\\n' "$(cat ${CRASH_STATE})"; exit 0; fi ;;
+  compose*ww-${CRASHING}*" up"*)
+    if grep -q FTB_MODPACK_VERSION_ID=200 ${crashRoot}/.env; then echo new-world > ${crashRoot}/data/level.dat; printf exited > ${CRASH_STATE}; else printf running > ${CRASH_STATE}; fi ;;
+  compose*ww-${CRASHING}*" stop"*) printf exited > ${CRASH_STATE} ;;
+  compose*ww-${CRASHING}*" down"*) rm -f ${CRASH_STATE} ;;
+esac
+[ "$1" = inspect ] && { echo '[]'; echo 'Error: No such object: fake' >&2; exit 1; }\nexit 0\n`);
+	writeFileSync(CRASH_STATE, 'running');
 	for (const [name, pack] of Object.entries(PACKS)) shardRoots[name] = seed(pack.id, `pack-${name}`, pack.driver, pack.game);
 	seed(UNPINNED.curseforge, 'unpinned-cf', 'minecraft.curseforge', { curseforgeSlug: 'pack' });
 	seed(UNPINNED.ftb, 'unpinned-ftb', 'minecraft.ftb', { ftbModpackId: '126' });
@@ -75,7 +92,7 @@ afterAll(async () => {
 const check = (shardId: string, headers = { Cookie: `session=${session}` }) => fetch(`${server.baseUrl}/shards/${shardId}/pack-update`, { headers, redirect: 'manual' });
 const updates = (shardId: string) => {
 	const db = openDb(ROOT);
-	try { return db.query("SELECT status, message, details_json FROM operations WHERE shard_id = ? AND kind = 'UPDATE_SHARD'").all(shardId); }
+	try { return db.query("SELECT status, message, error_code, details_json FROM operations WHERE shard_id = ? AND kind = 'UPDATE_SHARD'").all(shardId); }
 	finally { db.close(); }
 };
 
@@ -107,6 +124,17 @@ describe('modpack update check and action', () => {
 			expect(updates(shardId)).toEqual([]);
 		}
 	});
+
+	it('rolls a crashing update back to the previous world, configuration and running server', async () => {
+		const read = () => ['shard.json', '.env', 'compose.yaml', 'data/level.dat'].map((name) => readFileSync(join(shardRoots.crashing, name), 'utf8'));
+		const before = read();
+		expect((await postAction(server.baseUrl, session, `/shards/${CRASHING}?/update`, { targetVersionId: '200' })).status).toBe(303);
+		const op = await waitFor(() => !['queued', 'running'].includes(updates(CRASHING)[0].status) && updates(CRASHING)[0]);
+		expect(op).toMatchObject({ status: 'failed', error_code: 'READINESS_TIMEOUT' });
+		expect(op.message).toContain('The previous version was restored and the server was started again.');
+		expect(read()).toEqual(before);
+		expect(readFileSync(CRASH_STATE, 'utf8')).toBe('running');
+	}, 30000);
 
 	for (const [name, pack] of Object.entries(PACKS)) {
 		it(`finds and queues the ${name} update`, async () => {

@@ -41,7 +41,7 @@ describe('startWithClientModRetry', () => {
 		const logs = [crashLog('controllable-1.jar'), crashLog('renderjs-2.jar')];
 		const stages: string[] = [];
 		let starts = 0;
-		const manifest = await startWithClientModRetry({
+		const { manifest } = await startWithClientModRetry({
 			shardRoot: ROOT, driver: ModrinthDriver, runtime,
 			waitOutcome: async () => (++starts <= 2 ? 'exited' : 'ready'),
 			readLog: async () => logs.shift()!,
@@ -64,7 +64,7 @@ describe('startWithClientModRetry', () => {
 		setup(['lib-1.jar', 'gui-1.jar']);
 		const log = crashLog('lib-1.jar') + '\tat a.C.d(C.java:2) ~[gui-1.jar%232!/:1.0]\n';
 		let starts = 0;
-		const manifest = await startWithClientModRetry({
+		const { manifest } = await startWithClientModRetry({
 			shardRoot: ROOT, driver: ModrinthDriver, runtime: fakeRuntime(),
 			waitOutcome: async () => (++starts === 1 ? 'exited' : 'ready'),
 			readLog: async () => log,
@@ -99,6 +99,21 @@ describe('startWithClientModRetry', () => {
 		expect(starts).toBe(2);
 	});
 
+	it('returns a timeout without retrying or deleting jars', async () => {
+		setup(['a-1.jar']);
+		const runtime = fakeRuntime();
+		const { outcome } = await startWithClientModRetry({
+			shardRoot: ROOT, driver: ModrinthDriver, runtime,
+			waitOutcome: async () => 'timeout',
+			readLog: async () => crashLog('a-1.jar'),
+			declaredClientOnly: () => ['a-1.jar']
+		});
+		expect(outcome).toBe('timeout');
+		expect(runtime.calls).toEqual(['up']);
+		expect(existsSync(join(MODS, 'a-1.jar'))).toBe(true);
+		expect(readManifest(ROOT)!.game.excludedClientMods).toBeUndefined();
+	});
+
 	it('never excludes a jar that is not in mods/ or already excluded', async () => {
 		setup(['a-1.jar']);
 		await expect(startWithClientModRetry({
@@ -128,7 +143,7 @@ describe('metadata pre-pass', () => {
 		const runtime = fakeRuntime();
 		const stages: string[] = [];
 		let starts = 0;
-		const manifest = await startWithClientModRetry({
+		const { manifest } = await startWithClientModRetry({
 			shardRoot: ROOT, driver: ModrinthDriver, runtime,
 			waitOutcome: async () => (++starts === 1 ? 'exited' : 'ready'),
 			readLog: async () => crashLog('controllable-1.jar'),
@@ -145,7 +160,7 @@ describe('metadata pre-pass', () => {
 	it('still retries when only metadata names a jar (no recognised crash), and fails when neither does', async () => {
 		setup(['declared-a.jar']);
 		let starts = 0;
-		const manifest = await startWithClientModRetry({
+		const { manifest } = await startWithClientModRetry({
 			shardRoot: ROOT, driver: ModrinthDriver, runtime: fakeRuntime(),
 			waitOutcome: async () => (++starts === 1 ? 'exited' : 'ready'), readLog: async () => 'something else died',
 			declaredClientOnly: () => ['declared-a.jar']
@@ -173,6 +188,10 @@ describe('containerOutcomeWaiter', () => {
 	});
 	it('reports exited when Forge fails to load even though the container keeps running', async () => {
 		expect(await run(['running'], ['loading', 'net.minecraftforge.fml.LoadingFailedException: Loading errors encountered: ['])).toBe('exited');
+	});
+	it('reports a timeout when Minecraft is still loading at the deadline', async () => {
+		const wait = containerOutcomeWaiter({ inspect: async () => ({ state: 'running' }) as any }, manifest, { readLog: async () => 'loading', timeoutMs: 20, sleep: () => Bun.sleep(5) });
+		expect(await wait()).toBe('timeout');
 	});
 	it('reports exited when the container is gone', async () => {
 		expect(await run(['created', 'exited'], [''])).toBe('exited');

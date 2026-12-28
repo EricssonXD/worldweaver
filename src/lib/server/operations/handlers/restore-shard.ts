@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import type { OperationRecord } from '$lib/server/core/operation';
 import type { ContainerRuntime } from '$lib/server/contracts/container-runtime';
+import type { ShardManifestV1 } from '$lib/server/core/shard';
 import type { MutationLockStore } from '$lib/server/contracts/mutation-lock';
 import { WorldweaverError } from '$lib/server/core/errors';
 import { readManifest } from '$lib/server/adapters/filesystem/manifest-repo';
@@ -55,7 +56,7 @@ export function createRestoreShardHandler(root: string, runtime: RestoreRuntime,
 	};
 }
 
-type RestoreRuntime = ContainerRuntime & { assertStopped(containerName: string): Promise<void> };
+export type RestoreRuntime = ContainerRuntime & { assertStopped(containerName: string): Promise<void> };
 
 async function executeRestore(
 	db: Database,
@@ -96,21 +97,63 @@ async function executeRestore(
 		return;
 	}
 
-	// Stage: preflight — nothing is touched before this passes.
-	updateOperationStage(db, op.id, 'preflight', 'Verifying backup archive');
-	await preflightBackupArchive(archivePath, manifest.id, backupManifest.sha256, shardRoot);
-
 	const dataDir = join(shardRoot, 'data');
+	const previousDir = previousDataDir(shardRoot, op.id);
+	const restoredDir = await extractBackupData(db, op.id, root, shardRoot, manifest, archivePath, backupManifest.sha256);
+	const wasRunning = (await runtime.inspect(manifest.runtime.containerName))?.state === 'running';
+	if (wasRunning) {
+		updateOperationStage(db, op.id, 'stop', 'Stopping server');
+		await runtime.stop(join(shardRoot, 'compose.yaml'), manifest.runtime.projectName, 30);
+	}
+	await runtime.assertStopped(manifest.runtime.containerName);
 
-	// Stage: extract into an isolated temp directory (never into live data/).
-	const opTmp = join(root, 'tmp', op.id);
-	const restoredDir = join(opTmp, 'restored-data');
-	// The pre-restore world lives beside data/, never under tmp/: startup tmp
-	// cleanup deletes tmp/<op-id> once the operation is interrupted or finished.
-	const previousDir = join(shardRoot, `data.pre-restore-${op.id}`);
+	// Stage: atomic swap — data -> data.pre-restore-<op-id>, restored-data -> data.
+	updateOperationStage(db, op.id, 'swap', 'Replacing shard data');
+	swapShardData(dataDir, restoredDir, previousDir);
+
+	// Stage: start and verify readiness.
+	if (wasRunning) {
+		updateOperationStage(db, op.id, 'start', 'Starting server');
+		if (registry && supportsExtraMods(manifest)) generateCompose(shardRoot, manifest, registry.get(manifest.driver));
+		await runtime.up(join(shardRoot, 'compose.yaml'), manifest.runtime.projectName);
+		await waitForRunning(runtime, manifest.runtime.containerName);
+	}
+
+	updateOperationStage(db, op.id, 'completed', 'Restore complete');
+	completeOperation(db, op.id, 'succeeded', 'Shard restored');
+	writeAuditEvent(db, 'shard.restore.succeeded', manifest.slug, {
+		shardId: manifest.id,
+		backupId,
+		safetyBackupPath: previousDir,
+		prunedSafetyBackups: pruneSucceededRestoreCopies(db, shardRoot, op.id)
+	});
+}
+
+/**
+ * Where a swap keeps the replaced data. It lives beside data/, never under tmp/: startup tmp
+ * cleanup deletes tmp/<op-id> once the operation is interrupted or finished.
+ */
+export function previousDataDir(shardRoot: string, opId: string): string {
+	return join(shardRoot, `data.pre-restore-${opId}`);
+}
+
+/** Verify a backup and extract it into an isolated temp directory; live data/ is never touched. */
+export async function extractBackupData(
+	db: Database,
+	opId: string,
+	root: string,
+	shardRoot: string,
+	manifest: ShardManifestV1,
+	archivePath: string,
+	sha256: string
+): Promise<string> {
+	updateOperationStage(db, opId, 'preflight', 'Verifying backup archive');
+	await preflightBackupArchive(archivePath, manifest.id, sha256, shardRoot);
+
+	const restoredDir = join(root, 'tmp', opId, 'restored-data');
 	mkdirSync(restoredDir, { recursive: true, mode: 0o700 });
 
-	updateOperationStage(db, op.id, 'extract', 'Extracting backup');
+	updateOperationStage(db, opId, 'extract', 'Extracting backup');
 	// Preflight already rejected every entry outside `data/`, so extraction
 	// cannot escape the target dir; --strip-components=1 drops the `data/` prefix.
 	const extract = await runProcess({
@@ -132,34 +175,13 @@ async function executeRestore(
 
 	// Validate extra-mod ownership against the current pin before replacing any data.
 	prepareExtraModsMount(restoredDir, manifest);
-	const wasRunning = (await runtime.inspect(manifest.runtime.containerName))?.state === 'running';
-	if (wasRunning) {
-		updateOperationStage(db, op.id, 'stop', 'Stopping server');
-		await runtime.stop(join(shardRoot, 'compose.yaml'), manifest.runtime.projectName, 30);
-	}
-	await runtime.assertStopped(manifest.runtime.containerName);
+	return restoredDir;
+}
 
-	// Stage: atomic swap — data -> data.pre-restore-<op-id>, restored-data -> data.
-	updateOperationStage(db, op.id, 'swap', 'Replacing shard data');
+/** data -> previousDir, restoredDir -> data. A crash in between is undone by recoverInterruptedRestores. */
+export function swapShardData(dataDir: string, restoredDir: string, previousDir: string): void {
 	if (existsSync(dataDir)) renameSync(dataDir, previousDir);
 	renameSync(restoredDir, dataDir);
-
-	// Stage: start and verify readiness.
-	if (wasRunning) {
-		updateOperationStage(db, op.id, 'start', 'Starting server');
-		if (registry && supportsExtraMods(manifest)) generateCompose(shardRoot, manifest, registry.get(manifest.driver));
-		await runtime.up(join(shardRoot, 'compose.yaml'), manifest.runtime.projectName);
-		await waitForRunning(runtime, manifest.runtime.containerName);
-	}
-
-	updateOperationStage(db, op.id, 'completed', 'Restore complete');
-	completeOperation(db, op.id, 'succeeded', 'Shard restored');
-	writeAuditEvent(db, 'shard.restore.succeeded', manifest.slug, {
-		shardId: manifest.id,
-		backupId,
-		safetyBackupPath: previousDir,
-		prunedSafetyBackups: pruneSucceededRestoreCopies(db, shardRoot, op.id)
-	});
 }
 
 /**
@@ -185,17 +207,17 @@ function pruneSucceededRestoreCopies(db: Database, shardRoot: string, currentOpI
 }
 
 /**
- * Startup recovery for a restore that crashed between its two renames: data/ was
+ * Startup recovery for a restore (or a failed update's rollback) that crashed between its two renames: data/ was
  * moved to data.pre-restore-<op-id> but the restored tree never replaced it.
  * Put the pre-restore world back so the shard is not left without data/.
  */
 export function recoverInterruptedRestores(db: Database, root: string): void {
-	const ops = db.query("SELECT id, shard_type AS shardType, shard_slug AS shardSlug FROM operations WHERE kind = 'RESTORE' AND status = 'interrupted' AND shard_type IS NOT NULL AND shard_slug IS NOT NULL")
+	const ops = db.query("SELECT id, shard_type AS shardType, shard_slug AS shardSlug FROM operations WHERE kind IN ('RESTORE', 'UPDATE_SHARD') AND status = 'interrupted' AND shard_type IS NOT NULL AND shard_slug IS NOT NULL")
 		.all() as Array<{ id: string; shardType: string; shardSlug: string }>;
 	for (const op of ops) {
 		const shardRoot = join(shardStorageRoot(root), op.shardType, op.shardSlug);
 		const dataDir = join(shardRoot, 'data');
-		const previousDir = join(shardRoot, `data.pre-restore-${op.id}`);
+		const previousDir = previousDataDir(shardRoot, op.id);
 		if (existsSync(dataDir) || !existsSync(previousDir)) continue;
 		renameSync(previousDir, dataDir);
 		writeAuditEvent(db, 'shard.restore.recovered', op.shardSlug, { operationId: op.id, restoredFrom: previousDir });

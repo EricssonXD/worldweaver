@@ -1,7 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import type { OperationRecord } from '$lib/server/core/operation';
 import type { DriverRegistry } from '$lib/server/drivers/registry';
-import type { ContainerRuntime } from '$lib/server/contracts/container-runtime';
 import type { MutationLockStore } from '$lib/server/contracts/mutation-lock';
 import type { Catalog, CatalogPlatform } from '$lib/server/contracts/catalog';
 import { readManifest, writeManifest } from '$lib/server/adapters/filesystem/manifest-repo';
@@ -9,7 +8,7 @@ import { writeTextAtomic } from '$lib/server/adapters/filesystem/atomic';
 import { formatEnvFile, renderCompose } from '$lib/server/adapters/compose/render';
 import { assertExtraModsAllowPackUpdate, prepareExtraModsMount } from '$lib/server/adapters/filesystem/extra-mods';
 import { validateDeploymentSpec } from '$lib/server/adapters/compose/policy';
-import { createBackupArchive } from '$lib/server/adapters/backup/archive';
+import { createBackupArchive, type CreatedBackup } from '$lib/server/adapters/backup/archive';
 import { updateOperationStage, completeOperation } from '$lib/server/adapters/persistence/operation-store';
 import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
 import { WorldweaverError } from '$lib/server/core/errors';
@@ -17,7 +16,9 @@ import { minecraftImage } from '$lib/server/core/policies/validation';
 import type { ShardManifestV1 } from '$lib/server/core/shard';
 import { minecraftRelease, pinnedPack } from '$lib/server/core/pinned-pack';
 import { resolveMissingModUrls } from '$lib/server/adapters/catalogs/modrinth-missing-mods';
-import { startWithClientModRetry, containerOutcomeWaiter, containerLogReader } from '$lib/server/operations/client-mod-retry';
+import { extractBackupData, previousDataDir, swapShardData, type RestoreRuntime } from '$lib/server/operations/handlers/restore-shard';
+import { startWithClientModRetry, containerOutcomeWaiter, containerLogReader, type StartOutcome } from '$lib/server/operations/client-mod-retry';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { shardStorageRoot } from '$lib/server/adapters/filesystem/root';
 
@@ -26,15 +27,15 @@ import { shardStorageRoot } from '$lib/server/adapters/filesystem/root';
  *
  * Flow: validate target version → mandatory pre-update backup → stop →
  * render candidate config in tmp → validate candidate Compose → atomically
- * publish → start → verify readiness. The previous manifest is recorded in
- * the operation details so the owner has an explicit rollback point.
+ * publish → start → verify readiness. A failure after the stop puts the previous
+ * version back; a server that is only slow to load keeps the new version.
  */
-type OutcomeWaiterFactory = (manifest: ShardManifestV1) => () => Promise<'ready' | 'exited'>;
+type OutcomeWaiterFactory = (manifest: ShardManifestV1) => () => Promise<StartOutcome>;
 
 export function createUpdateShardHandler(
 	root: string,
 	registry: DriverRegistry,
-	runtime: ContainerRuntime,
+	runtime: RestoreRuntime,
 	catalogs: Record<CatalogPlatform, Catalog>,
 	options?: { readinessTimeoutMs?: number; mutationLocks?: MutationLockStore; resolveMissingMods?: (versionId: string) => Promise<string[]>; waitOutcome?: OutcomeWaiterFactory }
 ) {
@@ -73,7 +74,7 @@ async function executeUpdate(
 	op: OperationRecord,
 	root: string,
 	registry: DriverRegistry,
-	runtime: ContainerRuntime,
+	runtime: RestoreRuntime,
 	catalogs: Record<CatalogPlatform, Catalog>,
 	readinessTimeoutMs: number,
 	resolveMissingMods: (versionId: string) => Promise<string[]>,
@@ -134,97 +135,121 @@ async function executeUpdate(
 		return;
 	}
 
+	// Resolved before the stop so an unknown driver fails with nothing touched.
+	const driver = registry.get(manifest.driver);
+
 	// Stage: stop the shard (update requires a stopped container).
 	const composeFile = join(shardRoot, 'compose.yaml');
 	const wasRunning = (await runtime.inspect(manifest.runtime.containerName))?.state === 'running';
-	if (wasRunning) {
-		updateOperationStage(db, op.id, 'stop', 'Stopping server');
-		await runtime.stop(composeFile, manifest.runtime.projectName, 30);
+	const previousFiles = ([['shard.json', 0o640], ['.env', 0o600], ['compose.yaml', 0o640]] as const).map(([name, mode]) => {
+		const path = join(shardRoot, name);
+		return { path, mode, content: existsSync(path) ? readFileSync(path, 'utf8') : null };
+	});
+	let backup: CreatedBackup | undefined;
+	let startAttempted = false;
+	let timedOut = false;
+	try {
+		if (wasRunning) {
+			updateOperationStage(db, op.id, 'stop', 'Stopping server');
+			await runtime.stop(composeFile, manifest.runtime.projectName, 30);
+		}
+
+		// Stage: mandatory pre-update backup (rollback point).
+		updateOperationStage(db, op.id, 'backup', 'Creating pre-update backup');
+		backup = await createBackupArchive({
+			shardRoot,
+			manifest,
+			consistencyMethod: 'stopped',
+			tmpWorkspace: join(root, 'tmp', op.id)
+		});
+
+		// Stage: build candidate config in tmp (never touches live files yet).
+		// Re-resolved per version: a pack update can add or drop non-redistributable mods.
+		const { missingModUrls: _previous, ...game } = manifest.game;
+		const missingModUrls = pack.platform === 'modrinth' ? await resolveMissingMods(targetVersionId) : [];
+		const candidateManifest: ShardManifestV1 = {
+			...manifest,
+			runtime: {
+				...manifest.runtime,
+				image: minecraftImage(targetMinecraftVersion, manifest.runtime.javaVersion, manifest.runtime.image)
+			},
+			game: {
+				...game,
+				[pack.versionField]: targetVersionId,
+				version: targetMinecraftVersion,
+				...(missingModUrls.length > 0 ? { missingModUrls } : {})
+			}
+		};
+
+		updateOperationStage(db, op.id, 'render-candidate', 'Rendering candidate configuration');
+		const rconPassword = crypto.randomUUID();
+		const spec = driver.createDeployment(candidateManifest, { rconPassword });
+		validateDeploymentSpec(spec);
+
+		const candidateCompose = renderCompose({
+			manifest: candidateManifest,
+			spec,
+			workspacePath: shardRoot,
+			dataPath: join(shardRoot, 'data'),
+			envFilePath: join(shardRoot, '.env')
+		});
+		// Format before anything is published so a rejected value leaves the live shard untouched.
+		const envFile = formatEnvFile({
+			...spec.environment,
+			WORLDWEAVER_RESTART_POLICY: candidateManifest.runtime.autoRestart === true ? 'unless-stopped' : 'no'
+		});
+
+		const opTmp = join(root, 'tmp', op.id);
+		const candidateComposePath = join(opTmp, 'compose.yaml');
+		writeTextAtomic(candidateComposePath, candidateCompose);
+
+		// Stage: validate candidate Compose against Docker.
+		updateOperationStage(db, op.id, 'validate-candidate', 'Validating candidate configuration');
+		await runtime.validateCompose(candidateComposePath, manifest.runtime.projectName);
+
+		// Stage: atomically publish configuration.
+		updateOperationStage(db, op.id, 'publish', 'Publishing new configuration');
+		writeManifest(shardRoot, candidateManifest);
+		writeTextAtomic(join(shardRoot, '.env'), envFile, 0o600);
+		writeTextAtomic(composeFile, candidateCompose);
+
+		// Stage: start and verify readiness — only if the shard was running; a stopped shard stays stopped.
+		if (wasRunning) {
+			updateOperationStage(db, op.id, 'start', 'Starting updated server');
+			prepareExtraModsMount(join(shardRoot, 'data'), candidateManifest);
+			const waitForOutcome = (waitOutcome ?? ((m) => containerOutcomeWaiter(runtime, m, { readLog: containerLogReader(runtime, m.runtime.containerName), timeoutMs: readinessTimeoutMs })))(candidateManifest);
+			let outcome: StartOutcome;
+			startAttempted = true;
+			if (pack.platform === 'modrinth') {
+				// A client-only jar in the new pack version can crash the server while loading; exclude it and retry.
+				try {
+					({ outcome } = await startWithClientModRetry({
+						shardRoot, driver, runtime,
+						waitOutcome: waitForOutcome,
+						readLog: containerLogReader(runtime, manifest.runtime.containerName),
+						onStage: (text) => updateOperationStage(db, op.id, 'start', text)
+					}));
+				} catch (err) {
+					throw new WorldweaverError('READINESS_TIMEOUT', `Updated server did not become ready. ${err instanceof Error ? err.message : String(err)}`);
+				}
+			} else {
+				await runtime.up(composeFile, manifest.runtime.projectName);
+				outcome = await waitForOutcome();
+				if (outcome === 'exited') {
+					throw new WorldweaverError('READINESS_TIMEOUT', 'Updated server did not become ready');
+				}
+			}
+			timedOut = outcome === 'timeout';
+		}
+	} catch (err) {
+		const status = await recoverFailedUpdate();
+		const message = (err instanceof Error ? err.message : String(err)).replace(/[.\s]+$/, '');
+		throw new WorldweaverError(err instanceof WorldweaverError ? err.code : 'INTERNAL_ERROR', `${message}. ${status}`);
 	}
 
-	// Stage: mandatory pre-update backup (rollback point).
-	updateOperationStage(db, op.id, 'backup', 'Creating pre-update backup');
-	const backup = await createBackupArchive({
-		shardRoot,
-		manifest,
-		consistencyMethod: 'stopped',
-		tmpWorkspace: join(root, 'tmp', op.id)
-	});
-
-	// Stage: build candidate config in tmp (never touches live files yet).
-	const driver = registry.get(manifest.driver);
-	// Re-resolved per version: a pack update can add or drop non-redistributable mods.
-	const { missingModUrls: _previous, ...game } = manifest.game;
-	const missingModUrls = pack.platform === 'modrinth' ? await resolveMissingMods(targetVersionId) : [];
-	const candidateManifest: ShardManifestV1 = {
-		...manifest,
-		runtime: {
-			...manifest.runtime,
-			image: minecraftImage(targetMinecraftVersion, manifest.runtime.javaVersion, manifest.runtime.image)
-		},
-		game: {
-			...game,
-			[pack.versionField]: targetVersionId,
-			version: targetMinecraftVersion,
-			...(missingModUrls.length > 0 ? { missingModUrls } : {})
-		}
-	};
-
-	updateOperationStage(db, op.id, 'render-candidate', 'Rendering candidate configuration');
-	const rconPassword = crypto.randomUUID();
-	const spec = driver.createDeployment(candidateManifest, { rconPassword });
-	validateDeploymentSpec(spec);
-
-	const candidateCompose = renderCompose({
-		manifest: candidateManifest,
-		spec,
-		workspacePath: shardRoot,
-		dataPath: join(shardRoot, 'data'),
-		envFilePath: join(shardRoot, '.env')
-	});
-	// Format before anything is published so a rejected value leaves the live shard untouched.
-	const envFile = formatEnvFile({
-		...spec.environment,
-		WORLDWEAVER_RESTART_POLICY: candidateManifest.runtime.autoRestart === true ? 'unless-stopped' : 'no'
-	});
-
-	const opTmp = join(root, 'tmp', op.id);
-	const candidateComposePath = join(opTmp, 'compose.yaml');
-	writeTextAtomic(candidateComposePath, candidateCompose);
-
-	// Stage: validate candidate Compose against Docker.
-	updateOperationStage(db, op.id, 'validate-candidate', 'Validating candidate configuration');
-	await runtime.validateCompose(candidateComposePath, manifest.runtime.projectName);
-
-	// Stage: atomically publish configuration.
-	updateOperationStage(db, op.id, 'publish', 'Publishing new configuration');
-	writeManifest(shardRoot, candidateManifest);
-	writeTextAtomic(join(shardRoot, '.env'), envFile, 0o600);
-	writeTextAtomic(composeFile, candidateCompose);
-
-	// Stage: start and verify readiness — only if the shard was running; a stopped shard stays stopped.
-	if (wasRunning) {
-		updateOperationStage(db, op.id, 'start', 'Starting updated server');
-		prepareExtraModsMount(join(shardRoot, 'data'), candidateManifest);
-		const outcome = (waitOutcome ?? ((m) => containerOutcomeWaiter(runtime, m, { readLog: containerLogReader(runtime, m.runtime.containerName), timeoutMs: readinessTimeoutMs })))(candidateManifest);
-		if (pack.platform === 'modrinth') {
-			// A client-only jar in the new pack version can crash the server while loading; exclude it and retry.
-			try {
-				await startWithClientModRetry({
-					shardRoot, driver, runtime,
-					waitOutcome: outcome,
-					readLog: containerLogReader(runtime, manifest.runtime.containerName),
-					onStage: (text) => updateOperationStage(db, op.id, 'start', text)
-				});
-			} catch (err) {
-				throw new WorldweaverError('READINESS_TIMEOUT', `Updated server did not become ready. ${err instanceof Error ? err.message : String(err)}`);
-			}
-		} else {
-			await runtime.up(composeFile, manifest.runtime.projectName);
-			if ((await outcome()) !== 'ready') {
-				throw new WorldweaverError('READINESS_TIMEOUT', 'Updated server did not become ready');
-			}
-		}
+	if (timedOut) {
+		// Not rolled back: a big pack can just be slow, and the running server may already be changing the world.
+		throw new WorldweaverError('READINESS_TIMEOUT', `The new version is installed, but the server had not finished loading in time. It was left running. Pre-update backup: ${backup.backupId}`);
 	}
 
 	updateOperationStage(db, op.id, 'completed', 'Update complete');
@@ -236,4 +261,44 @@ async function executeUpdate(
 		preUpdateBackupId: backup.backupId,
 		previousManifestHash: backup.backupManifest.manifestHash
 	});
+
+	/** Put the previous version back and describe what actually happened. Never throws. */
+	async function recoverFailedUpdate(): Promise<string> {
+		const reason = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/[.\s]+$/, '');
+		const failedDir = previousDataDir(shardRoot, op.id);
+		try {
+			updateOperationStage(db, op.id, 'rollback', 'Update failed; restoring the previous version');
+			// World before configuration: a crash in between must never leave new-version data under the old version.
+			if (startAttempted && backup) {
+				// down() times out at the 30s stop grace period, so a hung server must be stopped first.
+				await runtime.stop(composeFile, manifest!.runtime.projectName, 30);
+				await runtime.down(composeFile, manifest!.runtime.projectName);
+				await runtime.assertStopped(manifest!.runtime.containerName);
+				const restoredDir = await extractBackupData(db, op.id, root, shardRoot, manifest!, backup.archivePath, backup.backupManifest.sha256);
+				swapShardData(join(shardRoot, 'data'), restoredDir, failedDir);
+			}
+			for (const { path, mode, content } of previousFiles) {
+				if (content === null) rmSync(path, { force: true });
+				else writeTextAtomic(path, content, mode);
+			}
+		} catch (error) {
+			return `Restoring the previous version also failed: ${reason(error)}. The server was not restarted.`
+				+ (backup ? ` Pre-update backup: ${backup.backupId}.` : '')
+				+ (existsSync(failedDir) ? ` Data from the failed update: ${failedDir}` : '');
+		}
+		try {
+			rmSync(failedDir, { recursive: true, force: true });
+		} catch (error) {
+			console.warn(`[update] could not remove ${failedDir}:`, reason(error));
+		}
+
+		const restored = startAttempted ? 'The previous version was restored' : 'The previous version was kept';
+		if (!wasRunning) return `${restored}.`;
+		try {
+			await runtime.up(composeFile, manifest!.runtime.projectName);
+			return `${restored} and the server was started again.`;
+		} catch (error) {
+			return `${restored}, but the server could not be started again: ${reason(error)}.`;
+		}
+	}
 }

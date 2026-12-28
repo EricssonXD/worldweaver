@@ -823,15 +823,16 @@ async function runStart(task: StartRun): Promise<void> {
 		writeProgress(task.progress, task.db, task.operationId, 'starting', 'Starting Docker container');
 		if (task.clientModRetry) {
 			const { shardRoot, driver, manifest } = task.clientModRetry;
-			await startWithClientModRetry({
+			const { outcome } = await startWithClientModRetry({
 				shardRoot, driver, runtime: task.runtime, signal: task.controller.signal,
 				waitOutcome: containerOutcomeWaiter(task.runtime, manifest, { readLog: containerLogReader(task.runtime, task.containerName), signal: task.controller.signal, timeoutMs: Number(process.env.WORLDWEAVER_START_READINESS_TIMEOUT_MS) || undefined }),
 				readLog: containerLogReader(task.runtime, task.containerName),
 				onStage: (text) => writeProgress(task.progress, task.db, task.operationId, 'excluding-client-mod', text)
 			});
-			completeOperation(task.db, task.operationId, 'succeeded', 'Minecraft server is running');
+			const message = outcome === 'ready' ? 'Minecraft server is running' : 'Server started; Minecraft is still loading';
+			completeOperation(task.db, task.operationId, 'succeeded', message);
 			writeAuditEvent(task.db, 'shard.start', task.shardSlug, { shardId: task.shardId });
-			writeProgress(task.progress, task.db, task.operationId, 'running', 'Minecraft server is running');
+			writeProgress(task.progress, task.db, task.operationId, 'running', message);
 			finishStartup(task.shardId, task.progress);
 			return;
 		}

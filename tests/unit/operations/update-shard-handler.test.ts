@@ -24,7 +24,9 @@ class FakeRuntime {
 	inspect = async () => (this.state ? { state: this.state } : null);
 	up = async () => { this.upCalls++; };
 	stop = async () => { this.stopCalls++; };
-	down = async () => {};
+	downCalls = 0;
+	down = async () => { this.downCalls++; this.state = null; };
+	assertStopped = async () => { if (this.state === 'running') throw new Error('Container is not stopped'); };
 	streamLogs = () => new ReadableStream<Uint8Array>({ start: (c) => c.close() });
 	validateCompose = async (path: string) => { this.validateCalls.push(path); };
 }
@@ -147,7 +149,7 @@ afterEach(() => {
 	delete process.env.WORLDWEAVER_TERMINAL_TRANSPORT;
 });
 
-function makeHandler(options?: { readinessTimeoutMs?: number; resolveMissingMods?: (versionId: string) => Promise<string[]> }) {
+function makeHandler(options?: { readinessTimeoutMs?: number; resolveMissingMods?: (versionId: string) => Promise<string[]>; waitOutcome?: () => () => Promise<'ready' | 'exited' | 'timeout'> }) {
 	// Hermetic by default: never reach Modrinth from unit tests.
 	return createUpdateShardHandler(ROOT, registry, runtime, { modrinth: catalog, curseforge: catalog, ftb: catalog } as any, { resolveMissingMods: async () => [], waitOutcome: () => async () => (runtime.state === 'running' ? 'ready' : 'exited'), ...options });
 }
@@ -313,6 +315,112 @@ describe('UPDATE operation', () => {
 		const result = getOp(db, 'op-fail');
 		expect(result.status).toBe('failed');
 		expect(result.message).toContain('did not become ready');
+	});
+});
+
+describe('UPDATE recovery', () => {
+	const FILES = ['shard.json', '.env', 'compose.yaml'];
+	const LEVEL = join(SHARD_ROOT, 'data', 'world', 'level.dat');
+	const files = () => FILES.map((name) => readFileSync(join(SHARD_ROOT, name), 'utf8'));
+	const run = async (options?: Parameters<typeof makeHandler>[0], targetVersionId = 'ver-new') => {
+		await makeHandler(options)(db, enqueueOp(db, 'op-recover', { targetVersionId }));
+		return getOp(db, 'op-recover');
+	};
+	/** The new version changes the world and dies; the previous version starts fine. */
+	const crashFirstStart = () => {
+		runtime.up = async () => {
+			if (++runtime.upCalls > 1) { runtime.state = 'running'; return; }
+			writeFileSync(LEVEL, 'new-version-world');
+			writeFileSync(join(SHARD_ROOT, 'data', 'new-file'), 'x');
+			runtime.state = 'exited';
+		};
+	};
+
+	beforeEach(() => {
+		catalog.versions = ['ver-new', '200'].map((versionId) => ({ versionId, loaders: ['fabric'], gameVersions: ['1.21.4'] }));
+	});
+
+	for (const driver of ['minecraft.modrinth', 'minecraft.ftb']) {
+		it(`restores world and configuration when an updated ${driver} server dies`, async () => {
+			const ftb = driver === 'minecraft.ftb';
+			if (ftb) writeManifest(SHARD_ROOT, { ...readManifest(SHARD_ROOT)!, driver, game: { version: '1.20.1', ftbModpackId: '126', ftbVersionId: '100' } } as any);
+			const before = files();
+			crashFirstStart();
+			const op = await run(undefined, ftb ? '200' : 'ver-new');
+
+			expect(op).toMatchObject({ status: 'failed', errorCode: 'READINESS_TIMEOUT' });
+			expect(op.message).toContain('did not become ready');
+			expect(op.message).toContain('The previous version was restored and the server was started again.');
+			expect(files()).toEqual(before);
+			expect(readFileSync(LEVEL, 'utf8')).toBe('world-data');
+			expect(existsSync(join(SHARD_ROOT, 'data', 'new-file'))).toBe(false);
+			expect(existsSync(join(SHARD_ROOT, 'data.pre-restore-op-recover'))).toBe(false);
+			expect([runtime.stopCalls, runtime.downCalls, runtime.upCalls, runtime.state]).toEqual([2, 1, 2, 'running']);
+		});
+	}
+
+	it('keeps the new version running when it is only slow to load', async () => {
+		const op = await run({ waitOutcome: () => async () => 'timeout' });
+		const [backup] = readdir(join(SHARD_ROOT, 'backups')).filter((f) => f.endsWith('.json'));
+		expect(op).toMatchObject({ status: 'failed', errorCode: 'READINESS_TIMEOUT' });
+		expect(op.message).toContain('left running');
+		expect(op.message).toContain(backup.slice(0, -'.json'.length));
+		expect(readManifest(SHARD_ROOT)!.game.modpackVersionId).toBe('ver-new');
+		expect([runtime.downCalls, runtime.upCalls, runtime.state]).toEqual([0, 1, 'running']);
+	});
+
+	for (const wasRunning of [true, false]) {
+		for (const failure of ['backup', 'validation']) {
+			it(`${failure} failure keeps the previous version of a ${wasRunning ? 'running' : 'stopped'} server`, async () => {
+				if (!wasRunning) runtime.state = 'exited';
+				if (failure === 'backup') rmSync(join(SHARD_ROOT, 'data'), { recursive: true });
+				else runtime.validateCompose = async () => { throw new Error('bad compose'); };
+				const before = files();
+				const op = await run();
+
+				expect(op.status).toBe('failed');
+				expect(op.message).toContain(failure === 'backup' ? 'data directory' : 'bad compose');
+				expect(op.message).toEndWith(wasRunning ? 'The previous version was kept and the server was started again.' : 'The previous version was kept.');
+				expect(files()).toEqual(before);
+				expect([runtime.stopCalls, runtime.upCalls, runtime.downCalls]).toEqual(wasRunning ? [1, 1, 0] : [0, 0, 0]);
+			});
+		}
+	}
+
+	it('says so when the previous version cannot be started again', async () => {
+		runtime.validateCompose = async () => { throw new Error('bad compose'); };
+		runtime.up = async () => { throw new Error('port taken'); };
+		expect((await run()).message).toBe('bad compose. The previous version was kept, but the server could not be started again: port taken.');
+	});
+
+	it('leaves the failed data in place and does not restart when the backup cannot be restored', async () => {
+		crashFirstStart();
+		runtime.down = async () => {
+			const backups = join(SHARD_ROOT, 'backups');
+			writeFileSync(join(backups, readdir(backups).find((f) => f.endsWith('.tar.zst'))!), 'corrupt');
+		};
+		const op = await run();
+		expect(op.errorCode).toBe('READINESS_TIMEOUT');
+		expect(op.message).toContain('Restoring the previous version also failed');
+		expect(op.message).toContain('was not restarted');
+		expect(op.message).toContain('Pre-update backup: ');
+		expect(readFileSync(LEVEL, 'utf8')).toBe('new-version-world');
+		expect(runtime.upCalls).toBe(1);
+	});
+
+	it('keeps the moved-aside data when restoring the configuration fails', async () => {
+		crashFirstStart();
+		runtime.down = async () => {
+			runtime.state = null;
+			rmSync(join(SHARD_ROOT, 'compose.yaml'));
+			mkdirSync(join(SHARD_ROOT, 'compose.yaml', 'blocker'), { recursive: true });
+		};
+		const op = await run();
+		const aside = join(SHARD_ROOT, 'data.pre-restore-op-recover');
+		expect(op.message).toContain(aside);
+		expect(readFileSync(join(aside, 'world', 'level.dat'), 'utf8')).toBe('new-version-world');
+		expect(readFileSync(LEVEL, 'utf8')).toBe('world-data');
+		expect(runtime.upCalls).toBe(1);
 	});
 });
 

@@ -641,7 +641,7 @@
 			{:else}
 				{#if updateError || updateOp}
 					<p class="mt-3 rounded-md bg-destructive/10 p-3 text-sm text-destructive" role="alert">
-						Update failed: {updateError ?? (updateOp?.message || 'The update did not finish')}
+						Modpack update did not finish: {updateError ?? (updateOp?.message || 'No reason was recorded')}
 					</p>
 				{/if}
 				{#if packUpdate}

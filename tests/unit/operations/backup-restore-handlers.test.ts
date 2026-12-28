@@ -269,9 +269,9 @@ describe('RESTORE operation', () => {
 		expect(readFileSync(join(SHARD_ROOT, `data.pre-restore-${opId}`, 'world', 'level.dat'), 'utf8')).toBe('pre-restore-world');
 	});
 
-	it('moves the pre-restore world back to data/ on startup after a crash between the renames', () => {
+	it.each(['RESTORE', 'UPDATE_SHARD'] as const)('moves the previous world back to data/ on startup after a %s crash between the renames', (kind) => {
 		const opId = randomUUID();
-		createOperation(db, opId, 'RESTORE', SHARD_ID, 'minecraft', 'test-world');
+		createOperation(db, opId, kind, SHARD_ID, 'minecraft', 'test-world');
 		db.run(`UPDATE operations SET status = 'running' WHERE id = ?`, [opId]);
 		// Crash boundary: data/ renamed aside, restored tree never moved in.
 		renameSync(join(SHARD_ROOT, 'data'), join(SHARD_ROOT, `data.pre-restore-${opId}`));

@@ -11,12 +11,15 @@ import { clientReferenceRatio, listDeclaredClientOnlyJars } from '$lib/server/ad
 
 export const MAX_CLIENT_MOD_RETRIES = 10;
 
+/** 'timeout': the container is still running but had not finished loading at the deadline. */
+export type StartOutcome = 'ready' | 'exited' | 'timeout';
+
 export interface ClientModRetryDeps {
 	shardRoot: string;
 	driver: ServerDriver;
 	runtime: Pick<ContainerRuntime, 'up' | 'down'>;
-	/** Resolves once the container is serving ('ready') or has died ('exited'). */
-	waitOutcome(): Promise<'ready' | 'exited'>;
+	/** Resolves once the container is serving, has died, or is still loading at the deadline. */
+	waitOutcome(): Promise<StartOutcome>;
 	/** Container log of the failed run. */
 	readLog(): Promise<string>;
 	onStage?(text: string): void;
@@ -30,9 +33,10 @@ export interface ClientModRetryDeps {
 /**
  * Start a Modrinth shard; if the container dies while loading because a client-only jar
  * was shipped in the pack, exclude that one jar (persisted in the manifest) and start again.
+ * A slow start ('timeout') is not a crash: it is returned as is, without a retry.
  * Throws WorldweaverError when the start fails for any other reason or after the retry cap.
  */
-export async function startWithClientModRetry(deps: ClientModRetryDeps): Promise<ShardManifestV1> {
+export async function startWithClientModRetry(deps: ClientModRetryDeps): Promise<{ manifest: ShardManifestV1; outcome: 'ready' | 'timeout' }> {
 	const { shardRoot, driver, runtime } = deps;
 	let manifest = readManifest(shardRoot);
 	if (!manifest) throw new WorldweaverError('SHARD_NOT_FOUND', 'Shard manifest not found');
@@ -42,7 +46,8 @@ export async function startWithClientModRetry(deps: ClientModRetryDeps): Promise
 
 	for (let attempt = 0; ; attempt++) {
 		await runtime.up(composeFile, manifest.runtime.projectName, deps.signal);
-		if ((await deps.waitOutcome()) === 'ready') return manifest;
+		const outcome = await deps.waitOutcome();
+		if (outcome !== 'exited') return { manifest, outcome };
 
 		const excluded: string[] = Array.isArray(manifest.game.excludedClientMods) ? manifest.game.excludedClientMods as string[] : [];
 		const log = await deps.readLog();
@@ -80,14 +85,14 @@ export async function startWithClientModRetry(deps: ClientModRetryDeps): Promise
 
 /**
  * Default readiness, judged from the server log: Minecraft's "Done (" line => 'ready'; a Forge loading failure or a
- * dead container => 'exited'; still loading at the deadline => 'ready'. The published TCP port is NOT used: Docker's
+ * dead container => 'exited'; still loading at the deadline => 'timeout'. The published TCP port is NOT used: Docker's
  * port proxy accepts connections before Minecraft is up, and Forge leaves the container running after it fails to load.
  */
 export function containerOutcomeWaiter(
 	runtime: Pick<ContainerRuntime, 'inspect'>,
 	manifest: ShardManifestV1,
 	opts: { readLog: () => Promise<string>; timeoutMs?: number; sleep?: (ms: number) => Promise<void>; signal?: AbortSignal }
-): () => Promise<'ready' | 'exited'> {
+): () => Promise<StartOutcome> {
 	const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 	return async () => {
 		const deadline = Date.now() + (opts.timeoutMs ?? 600_000);
@@ -102,7 +107,7 @@ export function containerOutcomeWaiter(
 			}
 			await sleep(3000);
 		}
-		return 'ready';
+		return 'timeout';
 	};
 }
 
