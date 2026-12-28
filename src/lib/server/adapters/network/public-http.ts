@@ -104,7 +104,8 @@ function requestPinned(url: URL, address: string, options: PublicFetchOptions): 
 		if (signal.aborted) return reject(signal.reason);
 		let res: IncomingMessage | undefined;
 		// Abort with the signal's reason (e.g. TimeoutError) for both the headers and the body stream, like fetch.
-		const onAbort = () => { res?.destroy(signal.reason); req.destroy(signal.reason); };
+		// Reject here too: Bun 1.3 emits no request 'error' on destroy() when the host is an IP literal.
+		const onAbort = () => { res?.destroy(signal.reason); req.destroy(signal.reason); reject(signal.reason); };
 		const req = request(url, { agent: false, lookup, headers: options.headers }, (response) => {
 			res = response;
 			res.once('close', () => signal.removeEventListener('abort', onAbort));

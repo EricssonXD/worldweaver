@@ -78,14 +78,16 @@ describe('browser import upload over plain-HTTP LAN', () => {
 	it('uploads and finalizes with the session cookie when crypto.subtle is unavailable', async () => {
 		const originalFetch = globalThis.fetch;
 		const sent: Headers[] = [];
-		Object.defineProperty(globalThis.crypto, 'subtle', { value: undefined, configurable: true });
+		// Replace the whole global: Bun 1.3 does not allow redefining crypto.subtle.
+		const originalCrypto = globalThis.crypto;
+		Object.defineProperty(globalThis, 'crypto', { value: {}, configurable: true, writable: true });
 		let result;
 		try {
 			globalThis.fetch = lanFetch(server.baseUrl, sent);
 			result = await uploadImportArchive(new File([archive], 'world.zip'), { chunkSize: Math.ceil(archive.length / 3) });
 		} finally {
 			globalThis.fetch = originalFetch;
-			delete globalThis.crypto.subtle;
+			globalThis.crypto = originalCrypto;
 		}
 		expect(sent.length).toBeGreaterThanOrEqual(5);
 		expect(sent.some((headers) => headers.has('authorization') || headers.has('upload-checksum'))).toBe(false);

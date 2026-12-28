@@ -2,10 +2,11 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { uploadImportArchive } from '../../../src/lib/client/import-upload';
 
 const originalFetch = globalThis.fetch;
+const originalCrypto = globalThis.crypto;
 
 afterEach(() => {
 	globalThis.fetch = originalFetch;
-	delete (globalThis.crypto as { subtle?: unknown }).subtle;
+	globalThis.crypto = originalCrypto;
 });
 
 function fakeServer(requests: RequestInit[]) {
@@ -39,7 +40,8 @@ describe('uploadImportArchive', () => {
 	});
 
 	it('omits the chunk checksum when crypto.subtle is unavailable (plain-HTTP LAN page)', async () => {
-		Object.defineProperty(globalThis.crypto, 'subtle', { value: undefined, configurable: true });
+		// Replace the whole global: Bun 1.3 does not allow redefining crypto.subtle.
+		Object.defineProperty(globalThis, 'crypto', { value: {}, configurable: true, writable: true });
 		const requests: RequestInit[] = [];
 		fakeServer(requests);
 		const result = await uploadImportArchive(new File(['abc'], 'world.zip'), { chunkSize: 2 });
