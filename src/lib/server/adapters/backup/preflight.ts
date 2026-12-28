@@ -5,11 +5,11 @@ import { WorldweaverError } from '$lib/server/core/errors';
 
 // v0.1 safety limits for restored archives.
 export const PREFLIGHT_LIMITS = {
-	maxFiles: 10_000,
+	maxFiles: 100_000, // large modpacks exceed 10,000
 	maxTotalBytes: 50 * 1024 ** 3, // 50 GiB
 	maxFileBytes: 8 * 1024 ** 3, // 8 GiB
-	// `tar -tv` listing cap: ~1.6 KiB per allowed file, so archives within maxFiles fit.
-	maxListingBytes: 16 * 1024 ** 2
+	// `tar -tv` listing cap: ~335 bytes per allowed file; a longer listing is rejected, never cut short.
+	maxListingBytes: 32 * 1024 ** 2
 } as const;
 
 export interface PreflightResult {

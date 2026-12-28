@@ -54,7 +54,7 @@ describe('preflightBackupArchive', () => {
 	it('counts every entry of an archive whose listing exceeds 1 MiB', async () => {
 		const dir = join(ROOT, 'data', 'x'.repeat(200));
 		mkdirSync(dir, { recursive: true });
-		const files = 5000;
+		const files = 10_001; // also past the old file limit, which large modpacks exceed
 		for (let i = 0; i < files; i++) writeFileSync(join(dir, `${'f'.repeat(40)}-${i}`), 'ab');
 		tar(['-cf', join(ROOT, 'big.tar'), 'data'], ROOT);
 		expect(Bun.spawnSync(['tar', '-tvf', join(ROOT, 'big.tar')]).stdout.length).toBeGreaterThan(1024 * 1024);
