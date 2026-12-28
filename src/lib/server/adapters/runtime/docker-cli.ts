@@ -280,7 +280,7 @@ export class DockerCliRuntime implements ContainerRuntime {
 		const result = await runProcess({
 			executable: this.dockerExecutable,
 			args,
-			timeoutMs: 30_000
+			timeoutMs: 330_000 // must outlast stop_grace_period (policy max 300 s): a crashed Forge ignores the stop signal
 		});
 
 		if (result.exitCode !== 0) {
