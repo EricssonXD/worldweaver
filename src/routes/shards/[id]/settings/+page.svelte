@@ -131,13 +131,13 @@
 		const backup = 'A backup is made first. A running server is stopped and restarted.';
 		if (targetVersion.installed && !(await confirmDialog({
 			title: `Reinstall ${targetVersion.versionNumber}?`,
-			description: `The pack's mods are downloaded again and its config files return to the pack's defaults, so your edits to them are lost. Worlds, disabled mods and mods you added are kept. ${backup} A stopped server reinstalls on its next start.`,
+			description: `The pack's mods are downloaded again and its config files return to the pack's defaults, so your edits to them are lost. Worlds and mods you added are kept. ${shard.driver === 'minecraft.ftb' ? 'Pack mods you disabled by renaming their files are turned back on.' : 'Disabled mods stay disabled.'} ${backup} A stopped server reinstalls on its next start.`,
 			confirmLabel: 'Reinstall',
 			destructive: true
 		}))) return cancel();
 		if (!targetVersion.installed && !targetVersion.newer && !(await confirmDialog({
 			title: `Install ${targetVersion.versionNumber}?`,
-			description: `This may be older than the installed version. An older pack or Minecraft version can damage a world saved by a newer one. ${backup}`,
+			description: `This may be older than the installed version. An older pack or Minecraft version can damage a world saved by a newer one. Your edits to the pack's config files may be reset. ${backup}`,
 			confirmLabel: 'Install',
 			destructive: true
 		}))) return cancel();
@@ -215,7 +215,7 @@
 			<h2 id="mods-heading" class="-mb-2 text-sm font-medium text-muted-foreground">Modpack</h2>
 			<Card.Root class="py-1">
 				<Card.Content class="divide-y">
-					<SettingsRow label="Pack version" for="packVersion" description={packPinned ? 'Update, reinstall or go back to an older version. A backup is made first.' : 'Choosing a version needs a server pinned to an exact pack version.'}>
+					<SettingsRow label="Pack version" for="packVersion" description={packPinned ? 'Update, reinstall or go back to an older version. This may reset your config file edits. A backup is made first.' : 'Choosing a version needs a server pinned to an exact pack version.'}>
 						{#if versionsLoading}
 							<span role="status" class="sr-only">Loading versions…</span><Skeleton class="h-8 w-48" />
 						{:else if versionsError}

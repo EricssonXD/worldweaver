@@ -654,7 +654,7 @@
 					<div class="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-muted/20 p-3 text-sm">
 						<div class="min-w-0">
 							<p class="font-medium break-words">Modpack update available: {packUpdate.versionNumber}{packUpdate.minecraftVersion ? ` (Minecraft ${packUpdate.minecraftVersion})` : ''}</p>
-							<p class="text-muted-foreground">A backup is made first. A running server is stopped and restarted.</p>
+							<p class="text-muted-foreground">A backup is made first. A running server is stopped and restarted. Your edits to the pack's config files may be reset.</p>
 						</div>
 						<div class="flex flex-wrap items-center gap-2">
 							<form method="post" action="?/dismissUpdate" use:enhance={submitDismiss}>
