@@ -284,6 +284,7 @@ const shardActions = {
 
 		let resultingState: 'running' | 'stopped' = 'stopped';
 		try {
+			const stopping = { startedAt: (await runtime.inspect(entry.manifest.runtime.containerName))?.startedAt, since: new Date().toISOString() };
 			if (level === 1) {
 				const cmd = driver.gracefulStopCommand(entry.manifest);
 				if (!cmd) {
@@ -294,14 +295,16 @@ const shardActions = {
 					resultingState = await waitForContainerState(
 						runtime,
 						entry.manifest.runtime.containerName,
-						entry.manifest.runtime.autoRestart === true
+						entry.manifest.runtime.autoRestart === true,
+						stopping
 					);
 				} else {
 					await runtime.execute(entry.manifest.runtime.containerName, ['rcon-cli', ...cmd.split(' ')]);
 					resultingState = await waitForContainerState(
 						runtime,
 						entry.manifest.runtime.containerName,
-						entry.manifest.runtime.autoRestart === true
+						entry.manifest.runtime.autoRestart === true,
+						stopping
 					);
 				}
 			} else if (level === 2) {
@@ -314,7 +317,8 @@ const shardActions = {
 				resultingState = await waitForContainerState(
 					runtime,
 					entry.manifest.runtime.containerName,
-					entry.manifest.runtime.autoRestart === true
+					entry.manifest.runtime.autoRestart === true,
+					stopping
 				);
 			} else {
 				await runtime.stop(composeFile, entry.manifest.runtime.projectName, 30);
@@ -873,20 +877,31 @@ async function runStart(task: StartRun): Promise<void> {
 async function waitForContainerState(
 	runtime: DockerCliRuntime,
 	containerName: string,
-	autoRestart: boolean
+	autoRestart: boolean,
+	stopping: { startedAt?: string; since: string }
 ): Promise<'running' | 'stopped'> {
-	// Some modpacks leave an idle thread that keeps Java alive for up to 60 s after the world is saved.
 	const deadline = Date.now() + 90_000;
 	// Stop actions are only enabled from running; treat the command as the
 	// transition trigger even if Docker reports stopped before our first poll.
 	let sawRunning = true;
 	let sawStopped = false;
+	const readLog = containerLogReader(runtime, containerName, stopping.since);
+	let savedAt: number | undefined;
+	let signalled = false;
 
 	while (Date.now() < deadline) {
 		const observation = await runtime.inspect(containerName);
 		if (observation?.state === 'running') {
-			if (autoRestart && sawStopped) return 'running';
+			// A new start time means it already restarted between two polls.
+			if (autoRestart && (sawStopped || observation.startedAt !== stopping.startedAt)) return 'running';
 			sawRunning = true;
+			// Some modpacks leave a thread that keeps Java alive long after the world is saved; SIGTERM ends Java cleanly.
+			if (savedAt === undefined) {
+				if (/Stopping server[\s\S]*All dimensions are saved/.test(await readLog().catch(() => ''))) savedAt = Date.now();
+			} else if (!signalled && Date.now() - savedAt >= 10_000) {
+				signalled = true;
+				await runtime.execute(containerName, ['pkill', '-TERM', '-x', 'java']).catch(() => {}); // on failure, keep waiting
+			}
 		} else if (sawRunning) {
 			sawStopped = true;
 			if (!autoRestart) return 'stopped';

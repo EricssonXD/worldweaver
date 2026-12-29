@@ -36,7 +36,10 @@ case "$1" in
       printf '[{"Name":"/%s","State":{"Status":"stopped"},"Config":{"Labels":{}}}]\\n' "$container"
     fi
     ;;
-  logs) echo '[Server thread/INFO]: Done (1.0s)! For help' ;;
+  logs)
+    echo '[Server thread/INFO]: Done (1.0s)! For help'
+    [ -f "$state_dir/saved" ] && printf 'Stopping server\\nThreadedAnvilChunkStorage: All dimensions are saved\\n'
+    ;;
   stats) printf '%s\\n' '{"CPUPerc":"100.0%","MemUsage":"1MiB / 2MiB","MemPerc":"0.1%"}' ;;
   ps)
     for state in "$state_dir"/ww-*; do
@@ -74,7 +77,8 @@ case "$1" in
     printf '{"state":"complete","message":"HTTPS settings applied."}\\n' > "$root/state/https-settings-status.json"
     ;;
   exec)
-    [ "$4" = "stop" ] && rm -f "$state_dir/$2"
+    if [ "$4" = "stop" ] && [ -f "$state_dir/lingers" ]; then touch "$state_dir/saved"
+    elif [ "$4" = "stop" ] || [ "$3" = "pkill" ]; then rm -f "$state_dir/$2" "$state_dir/saved"; fi
     printf 'fake docker %s\\n' "$*"
     ;;
   kill) rm -f "$state_dir/$4" ;;
@@ -575,13 +579,17 @@ describe('smoke tests', () => {
 				});
 				expect(restart.status).toBe(200);
 			}
+			// Level 1: the world is saved but Java stays alive until it is signalled.
+			if (level === 1) writeFileSync(`${FAKE_STATE_DIR}/lingers`, '');
 			const stop = await fetch(`${baseUrl}/shards/${shardId}?/stop`, {
 				method: 'POST',
-				headers,
+				headers: { ...headers, Accept: 'application/json' },
 				body: new URLSearchParams({ level: String(level) }),
 				redirect: 'manual'
 			});
 			expect(stop.status).toBe(200);
+			expect((await stop.json()).type).toBe('success');
+			rmSync(`${FAKE_STATE_DIR}/lingers`, { force: true });
 		}
 		const invalidStop = await fetch(`${baseUrl}/shards/${shardId}?/stop`, {
 			method: 'POST', headers, body: new URLSearchParams({ level: '4' })
@@ -627,7 +635,7 @@ describe('smoke tests', () => {
 		}
 		expect(cancelledHtml).toContain('Startup failed: Startup cancelled');
 		expect(cancelledHtml).toContain('data-state="stopped"');
-	}, 15000);
+	}, 40000);
 
 	it('covers bounded source filtering, release handoff, and provider IDs in the manifest', async () => {
 		const login = await loginPost('username=admin&password=admin');

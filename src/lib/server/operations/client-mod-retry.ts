@@ -112,9 +112,9 @@ export function containerOutcomeWaiter(
 }
 
 /** Log of the current run only: a stopped container keeps its old log, whose "Done (" or crash would be misread. */
-export function containerLogReader(runtime: Pick<ContainerRuntime, 'streamLogs' | 'inspect'>, containerName: string): () => Promise<string> {
+export function containerLogReader(runtime: Pick<ContainerRuntime, 'streamLogs' | 'inspect'>, containerName: string, from?: string): () => Promise<string> {
 	return async () => {
-		const since = (await runtime.inspect(containerName))?.startedAt;
+		const since = from ?? (await runtime.inspect(containerName))?.startedAt;
 		const reader = runtime.streamLogs(containerName, AbortSignal.timeout(30_000), { tail: '2000', since, follow: false }).getReader();
 		const decoder = new TextDecoder();
 		let text = '';
