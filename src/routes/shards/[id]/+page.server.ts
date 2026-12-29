@@ -22,7 +22,7 @@ import { writeAuditEvent } from '$lib/server/adapters/persistence/audit-store';
 import { reconcileShards } from '$lib/server/use-cases/shards/reconcile';
 import type { InconsistencyReason } from '$lib/server/core/reconcile';
 import { WorldweaverError } from '$lib/server/core/errors';
-import { minecraftImage, validateInitMemoryMb, validateJavaVersion, validateMemoryMb, validatePort } from '$lib/server/core/policies/validation';
+import { isSafeEnvToken, minecraftImage, validateInitMemoryMb, validateJavaVersion, validateMemoryMb, validatePort } from '$lib/server/core/policies/validation';
 import { readBackupManifest } from '$lib/server/adapters/backup/archive';
 import { shardFamily } from '$lib/server/core/shard';
 import { pinnedPack } from '$lib/server/core/pinned-pack';
@@ -121,6 +121,7 @@ export async function load({ params, isDataRequest, locals }) {
 			projectName: entry.manifest.runtime.projectName,
 			autoRestart: entry.manifest.runtime.autoRestart === true,
 			packVersionId: pinnedPack(entry.manifest)?.versionId ?? null,
+			dismissedPackVersionId: entry.manifest.game.dismissedPackVersionId as string | undefined,
 			// Modrinth shards expose the pinned pack IDs so the UI can offer updates.
 			modrinth:
 				entry.manifest.driver === 'minecraft.modrinth'
@@ -500,16 +501,22 @@ const shardActions = {
 	update: async ({ params, request }) => {
 		const data = await request.formData();
 		const targetVersionId = data.get('targetVersionId') as string;
+		// Explicit, so a stale tab that still offers the version just installed cannot reinstall it by accident.
+		const reinstall = data.get('reinstall') === 'true';
 
 		const root = resolveRoot();
 		const scan = scanManifests(root);
 		const entry = scan.valid.find(e => e.manifest.id === params.id);
 		if (!entry) return fail(404, { message: 'Shard not found' });
-		if (!pinnedPack(entry.manifest)) {
+		const pack = pinnedPack(entry.manifest);
+		if (!pack) {
 			return fail(400, { message: 'Updates need a modpack shard pinned to an exact version' });
 		}
 		if (!targetVersionId) {
 			return fail(400, { message: 'Select a target version' });
+		}
+		if (reinstall !== (targetVersionId === pack.versionId)) {
+			return fail(409, { message: 'The installed version has changed. Reload the page and try again' });
 		}
 
 		const inconsistent = await mutationBlocked(entry.manifest);
@@ -520,15 +527,30 @@ const shardActions = {
 		const operationId = crypto.randomUUID();
 		createOperation(db, operationId, 'UPDATE_SHARD', entry.manifest.id, shardFamily(entry.manifest.driver), entry.manifest.slug);
 		db.run('UPDATE operations SET details_json = ? WHERE id = ?', [
-			JSON.stringify({ targetVersionId }),
+			JSON.stringify({ targetVersionId, ...(reinstall ? { reinstall } : {}) }),
 			operationId
 		]);
 		writeAuditEvent(db, 'shard.update.requested', entry.manifest.slug, {
 			shardId: entry.manifest.id,
-			targetVersionId
+			targetVersionId,
+			reinstall
 		});
 
 		redirect(303, `/shards/${params.id}`);
+	},
+
+	dismissUpdate: async ({ params, request }) => {
+		const entry = scanManifests(resolveRoot()).valid.find((e) => e.manifest.id === params.id);
+		if (!entry) return fail(404, { message: 'Shard not found' });
+		if (!pinnedPack(entry.manifest)) return fail(400, { message: 'Updates need a modpack shard pinned to an exact version' });
+		const versionId = (await request.formData()).get('versionId');
+		if (!isSafeEnvToken(versionId)) return fail(400, { message: 'Select a version to dismiss' });
+
+		const inconsistent = await mutationBlocked(entry.manifest);
+		if (inconsistent) return inconsistent;
+
+		writeManifest(entry.shardRoot, { ...entry.manifest, game: { ...entry.manifest.game, dismissedPackVersionId: versionId } });
+		return { success: true };
 	},
 
 	toggleMod: async ({ params, request }) => {
@@ -734,6 +756,7 @@ export const actions = {
 	updatePort: guardedAction(shardActions.updatePort),
 	updateMemory: guardedAction(shardActions.updateMemory),
 	update: guardedAction(shardActions.update),
+	dismissUpdate: guardedAction(shardActions.dismissUpdate),
 	toggleMod: guardedAction(shardActions.toggleMod),
 	backup: guardedAction(shardActions.backup),
 	restore: guardedAction(shardActions.restore)

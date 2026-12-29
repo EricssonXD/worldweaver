@@ -61,6 +61,7 @@
 
 	let packVersionId = $derived(data.shard.packVersionId);
 	let packUpdate = $state<{ versionId: string; versionNumber: string; minecraftVersion: string | null } | null>(null);
+	let dismissedVersionId = $state((() => data.shard.dismissedPackVersionId)());
 	let packCheckError = $state<string | null>(null);
 	let updateError = $state<string | null>(null);
 	let updateOp = $state<{ status: string; message: string } | null>((() => data.updateOp)());
@@ -444,7 +445,7 @@
 				updateOp = op?.status === 'succeeded' ? null : op;
 				// Reload only once the update ends: reloading remounts the terminal.
 				if (finished) {
-					if (op?.status === 'succeeded') toast.success('Modpack updated');
+					if (op?.status === 'succeeded') toast.success(op.message);
 					void invalidateAll();
 				}
 			});
@@ -507,6 +508,11 @@
 			else await update({ reset: false, invalidateAll: false });
 		};
 	});
+
+	const submitDismiss = pending.enhance('dismissUpdate', ({ formData }) => async ({ result }) => {
+		// Kept local: reloading the page data remounts the terminal.
+		if (result.type === 'success') dismissedVersionId = formData.get('versionId') as string;
+	}, { success: 'Update dismissed. You can still install it from Settings' });
 
 	let portConflict = $state<{ id: string; name: string; port: number } | null>(null);
 
@@ -644,15 +650,23 @@
 						Modpack update did not finish: {updateError ?? (updateOp?.message || 'No reason was recorded')}
 					</p>
 				{/if}
-				{#if packUpdate}
-					<form method="post" action="?/update" use:enhance={submitUpdate} class="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-muted/20 p-3 text-sm">
-						<input type="hidden" name="targetVersionId" value={packUpdate.versionId} />
+				{#if packUpdate && packUpdate.versionId !== dismissedVersionId}
+					<div class="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-muted/20 p-3 text-sm">
 						<div class="min-w-0">
 							<p class="font-medium break-words">Modpack update available: {packUpdate.versionNumber}{packUpdate.minecraftVersion ? ` (Minecraft ${packUpdate.minecraftVersion})` : ''}</p>
 							<p class="text-muted-foreground">A backup is made first. A running server is stopped and restarted.</p>
 						</div>
-						<SubmitButton disabled={pending.current !== null || runtimeState === 'starting' || runtimeState === 'inconsistent' || !!inconsistency || isActive(backupOp)} pending={pending.is('update')} pendingLabel="Requesting…">Update modpack</SubmitButton>
-					</form>
+						<div class="flex flex-wrap items-center gap-2">
+							<form method="post" action="?/dismissUpdate" use:enhance={submitDismiss}>
+								<input type="hidden" name="versionId" value={packUpdate.versionId} />
+								<SubmitButton variant="ghost" disabled={pending.current !== null} pending={pending.is('dismissUpdate')} pendingLabel="Dismissing…">Dismiss</SubmitButton>
+							</form>
+							<form method="post" action="?/update" use:enhance={submitUpdate}>
+								<input type="hidden" name="targetVersionId" value={packUpdate.versionId} />
+								<SubmitButton disabled={pending.current !== null || runtimeState === 'starting' || runtimeState === 'inconsistent' || !!inconsistency || isActive(backupOp)} pending={pending.is('update')} pendingLabel="Requesting…">Update modpack</SubmitButton>
+							</form>
+						</div>
+					</div>
 				{:else if packCheckError}
 					<p class="mt-3 text-sm text-muted-foreground">Could not check for modpack updates: {packCheckError}</p>
 				{/if}

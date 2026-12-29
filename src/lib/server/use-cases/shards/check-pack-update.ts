@@ -1,5 +1,5 @@
 import type { Catalog, CatalogPlatform, CatalogVersion } from '$lib/server/contracts/catalog';
-import { minecraftRelease, pinnedPack } from '$lib/server/core/pinned-pack';
+import { minecraftRelease, pinnedPack, type PinnedPack } from '$lib/server/core/pinned-pack';
 import type { ShardManifestV1 } from '$lib/server/core/shard';
 
 export interface PackUpdate {
@@ -47,15 +47,55 @@ export function selectPackUpdate(versions: CatalogVersion[], installed: CatalogV
 	return best;
 }
 
-export async function checkPackUpdate(catalogs: Record<CatalogPlatform, Catalog>, manifest: ShardManifestV1): Promise<PackUpdate | null> {
-	const pack = pinnedPack(manifest);
-	if (!pack) return null;
+async function loadPackVersions(catalogs: Record<CatalogPlatform, Catalog>, pack: PinnedPack) {
 	const catalog = catalogs[pack.platform];
 	const projectId = (await catalog.resolveProjectId?.(pack.project)) ?? pack.project;
 	const versions = await catalog.getVersions(projectId);
 	// Old or withdrawn versions drop out of the list; without a date nothing can be called newer.
 	const installed = versions.find((version) => version.versionId === pack.versionId)
 		?? await catalog.getVersion(pack.versionId, projectId).catch(() => null);
+	return { versions, installed };
+}
+
+export interface PackVersion extends PackUpdate {
+	installed: boolean;
+	/** Neither released before the installed version nor for an older Minecraft; false when that is unknown. */
+	newer: boolean;
+	/** The version the automatic check offers. */
+	recommended: boolean;
+}
+
+/** Every version the owner may install, newest first, including the installed one. */
+export async function listPackVersions(catalogs: Record<CatalogPlatform, Catalog>, manifest: ShardManifestV1): Promise<PackVersion[]> {
+	const pack = pinnedPack(manifest);
+	if (!pack) return [];
+	const { versions, installed } = await loadPackVersions(catalogs, pack);
+	const installable = versions.filter((version) => version.versionId !== pack.versionId && !version.archived
+		&& (version.platform !== 'modrinth' || version.downloadUrl.includes('.mrpack')));
+	if (installed) installable.push(installed);
+	const installedAt = Date.parse(installed?.releaseDate ?? '');
+	const installedParts = releaseParts(installed ? minecraftRelease(installed.gameVersions) : undefined) ?? releaseParts(manifest.game.version as string | undefined);
+	const recommended = installed && selectPackUpdate(versions, installed, manifest.game.version as string | undefined);
+	return installable
+		.sort((left, right) => (Date.parse(right.releaseDate) || 0) - (Date.parse(left.releaseDate) || 0))
+		.map((version) => {
+			const minecraftVersion = minecraftRelease(version.gameVersions) ?? null;
+			const parts = releaseParts(minecraftVersion ?? undefined);
+			return {
+				versionId: version.versionId,
+				versionNumber: version.versionNumber,
+				minecraftVersion,
+				installed: version.versionId === pack.versionId,
+				recommended: version.versionId === recommended?.versionId,
+				newer: Date.parse(version.releaseDate) > installedAt && !!parts && !!installedParts && !isLower(parts, installedParts)
+			};
+		});
+}
+
+export async function checkPackUpdate(catalogs: Record<CatalogPlatform, Catalog>, manifest: ShardManifestV1): Promise<PackUpdate | null> {
+	const pack = pinnedPack(manifest);
+	if (!pack) return null;
+	const { versions, installed } = await loadPackVersions(catalogs, pack);
 	const update = installed && selectPackUpdate(versions, installed, manifest.game.version as string | undefined);
 	return update
 		? { versionId: update.versionId, versionNumber: update.versionNumber, minecraftVersion: minecraftRelease(update.gameVersions) ?? null }

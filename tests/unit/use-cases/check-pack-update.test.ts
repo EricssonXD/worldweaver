@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { CatalogVersion } from '../../../src/lib/server/contracts/catalog';
 import { pinnedPack } from '../../../src/lib/server/core/pinned-pack';
-import { checkPackUpdate, selectPackUpdate } from '../../../src/lib/server/use-cases/shards/check-pack-update';
+import { checkPackUpdate, listPackVersions, selectPackUpdate } from '../../../src/lib/server/use-cases/shards/check-pack-update';
 
 const version = (versionId: string, day: number, extra: Partial<CatalogVersion> = {}): CatalogVersion => ({
 	platform: 'curseforge', projectId: '1', versionId, versionNumber: versionId, gameVersions: ['1.20.1'], loaders: ['forge'],
@@ -71,6 +71,17 @@ describe('checkPackUpdate', () => {
 	it('offers nothing when the installed version cannot be dated', async () => {
 		const missing = catalogs({ getVersion: async () => { throw new Error('gone'); } });
 		expect(await checkPackUpdate(missing, manifest({ curseforgeSlug: 'pack', curseforgeFileId: 'old' }))).toBeNull();
+	});
+
+	it('lists the installed and older versions newest first, marking what is newer', async () => {
+		const versions = [version('older', 9), version('new', 11), version('gone', 13, { archived: true }), version('lower', 12, { gameVersions: ['1.19.2'] }), version('undated', 12, { releaseDate: '' })];
+		const found = catalogs({ getVersions: async () => versions, getVersion: async () => version('old', 10, { archived: true }) });
+		const list = await listPackVersions(found, manifest({ curseforgeSlug: 'pack', curseforgeFileId: 'old' }));
+		expect(list.map((entry) => entry.versionId)).toEqual(['lower', 'new', 'old', 'older', 'undated']);
+		expect(list.filter((entry) => entry.newer).map((entry) => entry.versionId)).toEqual(['new']);
+		expect(list.filter((entry) => entry.recommended).map((entry) => entry.versionId)).toEqual(['new']);
+		expect(list.filter((entry) => entry.installed).map((entry) => entry.versionId)).toEqual(['old']);
+		expect(await listPackVersions({} as any, manifest({ curseforgeSlug: 'pack' }))).toEqual([]);
 	});
 
 	it('treats unpinned packs and other servers as having nothing to update', async () => {

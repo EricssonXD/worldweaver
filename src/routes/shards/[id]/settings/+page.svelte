@@ -14,11 +14,13 @@
 	import TypedConfirmDialog from '$lib/components/typed-confirm-dialog.svelte';
 	import SubmitButton from '$lib/components/submit-button.svelte';
 	import { FormPending } from '$lib/client/form-pending.svelte';
+	import { confirmDialog } from '$lib/client/confirm.svelte';
 	import { JAVA_VERSION_OPTIONS } from '$lib/shared/constants';
 
 	let { data } = $props();
 	let shard = $derived(data.shard);
 	let shardId = $derived(data.shard.id);
+	let packPinned = $derived(data.shard.packPinned);
 	let modsOpen = $state(false);
 	let modData = $state<{ mods: { filename: string; disabled: boolean }[]; extraMods: { enabled: boolean; files: string[]; pack: { minecraft: string; loader: string } | null; error: string; awaitingCleanup: boolean; curseforge: boolean } } | null>(null);
 	let modsLoading = $state(false);
@@ -32,10 +34,11 @@
 		modData = null;
 		modsLoading = false;
 		modsError = '';
-		updateVersions = null;
+		packVersions = null;
 		versionsLoading = false;
 		targetVersionId = undefined;
-		updateError = null;
+		versionsError = null;
+		if (packPinned) void loadPackVersions();
 		return () => { modController?.abort(); versionsController?.abort(); };
 	});
 
@@ -75,35 +78,32 @@
 	const restartToast = { success: () => 'Saved. Restart the server to apply', error: false as const };
 	const savedToast = { success: (data?: Record<string, unknown>) => (data?.restarted ? 'Saved and restarted the server' : 'Saved'), error: false as const };
 	const javaLabel = (version: string) => (version === 'auto' ? 'Auto (recommended)' : `Java ${version}`);
-	const versionLabel = (version: { versionNumber: string; loader: string | null; gameVersions: string[] }) => `${version.versionNumber} · ${version.loader ?? 'auto'} · MC ${version.gameVersions?.[0] ?? '?'}`;
+	type PackVersion = { versionId: string; versionNumber: string; minecraftVersion: string | null; installed: boolean; newer: boolean; recommended: boolean };
+	const versionLabel = (version: PackVersion) => `${version.versionNumber} · MC ${version.minecraftVersion ?? '?'}${version.installed ? ' (installed)' : ''}`;
 	let errorMessage = $state<string | null>(null);
-	let updateVersions = $state<{ versionId: string; versionNumber: string; gameVersions: string[]; loader: string | null }[] | null>(null);
+	let packVersions = $state<PackVersion[] | null>(null);
 	let versionsLoading = $state(false);
-	let updateError = $state<string | null>(null);
+	let versionsError = $state<string | null>(null);
+	let targetVersion = $derived(packVersions?.find((version) => version.versionId === targetVersionId));
+	let packBlocked = $derived(modData ? modData.extraMods.files.length > 0 || modData.extraMods.awaitingCleanup : shard.packBlocked);
 
-	async function loadUpdateVersions() {
-		if (!shard.modrinth) return;
+	async function loadPackVersions() {
 		versionsController?.abort();
 		const controller = new AbortController();
 		versionsController = controller;
 		versionsLoading = true;
-		updateError = null;
+		versionsError = null;
 		try {
-			const response = await fetch(
-				`/shards/new/modrinth/versions?project=${encodeURIComponent(shard.modrinth.projectId)}&platform=modrinth`,
-				{ signal: controller.signal }
-			);
+			const response = await fetch(`/shards/${shardId}/pack-update?versions`, { cache: 'no-store', signal: controller.signal });
 			const body = await response.json();
 			if (controller.signal.aborted) return;
-			if (!response.ok) {
-				updateError = body.message ?? 'Could not load versions';
-				return;
-			}
-			updateVersions = body.filter(
-				(version: { versionId: string }) => version.versionId !== shard.modrinth?.currentVersionId
-			);
+			if (response.ok) {
+				const versions: PackVersion[] = body;
+				packVersions = versions;
+				targetVersionId = (versions.find((version) => version.recommended) ?? versions.find((version) => version.installed))?.versionId;
+			} else versionsError = body.message ?? 'Could not load versions';
 		} catch {
-			if (!controller.signal.aborted) updateError = 'Could not load versions — catalog unreachable';
+			if (!controller.signal.aborted) versionsError = 'Could not load versions — catalog unreachable';
 		} finally {
 			if (!controller.signal.aborted) versionsLoading = false;
 		}
@@ -125,6 +125,24 @@
 			await update({ reset: false, invalidateAll: true });
 		};
 	};
+
+	const submitPackVersion = pending.enhance('update', async ({ cancel }) => {
+		if (!targetVersion) return cancel();
+		const backup = 'A backup is made first. A running server is stopped and restarted.';
+		if (targetVersion.installed && !(await confirmDialog({
+			title: `Reinstall ${targetVersion.versionNumber}?`,
+			description: `The pack's mods are downloaded again and its config files return to the pack's defaults, so your edits to them are lost. Worlds, disabled mods and mods you added are kept. ${backup} A stopped server reinstalls on its next start.`,
+			confirmLabel: 'Reinstall',
+			destructive: true
+		}))) return cancel();
+		if (!targetVersion.installed && !targetVersion.newer && !(await confirmDialog({
+			title: `Install ${targetVersion.versionNumber}?`,
+			description: `This may be older than the installed version. An older pack or Minecraft version can damage a world saved by a newer one. ${backup}`,
+			confirmLabel: 'Install',
+			destructive: true
+		}))) return cancel();
+		return submitAction();
+	}, { success: 'Modpack installation started' });
 
 </script>
 
@@ -192,9 +210,39 @@
 		</Card.Root>
 	</section>
 
-	{#if shard.modrinth || shard.driver === 'minecraft.curseforge'}
+	{#if ['minecraft.modrinth', 'minecraft.curseforge', 'minecraft.ftb'].includes(shard.driver)}
 		<section aria-labelledby="mods-heading" class="mb-6 flex flex-col gap-4">
 			<h2 id="mods-heading" class="-mb-2 text-sm font-medium text-muted-foreground">Modpack</h2>
+			<Card.Root class="py-1">
+				<Card.Content class="divide-y">
+					<SettingsRow label="Pack version" for="packVersion" description={packPinned ? 'Update, reinstall or go back to an older version. A backup is made first.' : 'Choosing a version needs a server pinned to an exact pack version.'}>
+						{#if versionsLoading}
+							<span role="status" class="sr-only">Loading versions…</span><Skeleton class="h-8 w-48" />
+						{:else if versionsError}
+							<Button variant="outline" size="sm" onclick={loadPackVersions}>Retry</Button>
+						{:else if packVersions?.length}
+							<form method="post" action={`/shards/${shard.id}?/update`} use:enhance={submitPackVersion} class="flex flex-wrap items-center gap-2">
+								{#if targetVersion?.installed}<input type="hidden" name="reinstall" value="true" />{/if}
+								<Select.Root type="single" name="targetVersionId" items={packVersions.map((version) => ({ value: version.versionId, label: versionLabel(version) }))} bind:value={targetVersionId} required>
+									<Select.Trigger id="packVersion" class="w-64 max-w-full" aria-label="Pack version"><Select.Value placeholder="Select a version…" /></Select.Trigger>
+									<Select.Content>
+										{#each packVersions as version (version.versionId)}
+											<Select.Item value={version.versionId} label={versionLabel(version)}>{versionLabel(version)}</Select.Item>
+										{/each}
+									</Select.Content>
+								</Select.Root>
+								<SubmitButton size="sm" variant="outline" disabled={!targetVersion || packBlocked} pending={pending.is('update')} pendingLabel="Requesting…">{targetVersion?.installed ? 'Reinstall…' : targetVersion && !targetVersion.newer ? 'Install…' : 'Update'}</SubmitButton>
+							</form>
+						{/if}
+					</SettingsRow>
+					{#if versionsError}<p class="py-2 text-sm text-destructive" role="alert">{versionsError}</p>
+					{:else if packVersions?.length === 0}<p class="py-2 text-sm text-muted-foreground" role="status">No versions are available.</p>{/if}
+					{#if packPinned && packBlocked}
+						<p class="py-2 text-sm text-muted-foreground">Remove extra mods and resolve any unverified runtime copies before changing the pack version.</p>
+					{/if}
+				</Card.Content>
+			</Card.Root>
+			{#if shard.driver !== 'minecraft.ftb'}
 			<Button variant="outline" size="sm" class="self-start" aria-expanded={modsOpen} aria-controls="mod-management" onclick={toggleMods}>Modify mods…</Button>
 			<div id="mod-management" class="flex flex-col gap-4" class:hidden={!modsOpen}>
 			{#if modsLoading && !modData}
@@ -204,37 +252,6 @@
 				<p class="text-sm text-destructive" role="alert">{modsError}</p>
 				<Button variant="outline" size="sm" class="self-start" onclick={loadMods}>Retry</Button>
 			{:else if modData}
-			{#if shard.modrinth}
-				<Card.Root class="py-1">
-					<Card.Content class="divide-y">
-						<SettingsRow label="Update modpack" description="A pre-update backup is created automatically before installation.">
-							{#if versionsLoading}
-								<span role="status" class="sr-only">Checking versions…</span><Skeleton class="h-8 w-48" />
-							{:else if !updateVersions?.length}
-								<Button variant="outline" size="sm" onclick={loadUpdateVersions}>{updateError ? 'Retry' : 'Check versions'}</Button>
-							{:else}
-							<form method="post" action={`/shards/${shard.id}?/update`} use:enhance={pending.enhance('update', submitAction, { success: 'Modpack update started', error: false })} class="flex flex-wrap items-center gap-2">
-								<Select.Root type="single" name="targetVersionId" items={updateVersions.map((version) => ({ value: version.versionId, label: versionLabel(version) }))} bind:value={targetVersionId} required>
-									<Select.Trigger id="updateVersion" class="w-64 max-w-full" aria-label="Target version"><Select.Value placeholder="Select a version…" /></Select.Trigger>
-									<Select.Content>
-										{#each updateVersions as version (version.versionId)}
-											<Select.Item value={version.versionId} label={versionLabel(version)}>{versionLabel(version)}</Select.Item>
-										{/each}
-									</Select.Content>
-								</Select.Root>
-								<SubmitButton size="sm" variant="outline" disabled={modsLoading || !targetVersionId || modData.extraMods.files.length > 0 || modData.extraMods.awaitingCleanup} pending={pending.is('update')} pendingLabel="Updating…">Update</SubmitButton>
-							</form>
-							{/if}
-						</SettingsRow>
-						{#if updateError}<p class="py-2 text-sm text-destructive" role="alert">{updateError}</p>
-						{:else if !versionsLoading && updateVersions?.length === 0}<p class="py-2 text-sm text-muted-foreground" role="status">No other versions are available.</p>{/if}
-						{#if modData.extraMods.files.length || modData.extraMods.awaitingCleanup}
-							<p class="py-2 text-sm text-muted-foreground">Remove extra mods and resolve any unverified runtime copies before updating.</p>
-						{/if}
-					</Card.Content>
-				</Card.Root>
-			{/if}
-
 			<Card.Root size="sm">
 				<Card.Header>
 					<Card.Title>Pack mods</Card.Title>
@@ -261,6 +278,7 @@
 			</Card.Root>
 			{/if}
 			</div>
+			{/if}
 		</section>
 	{/if}
 

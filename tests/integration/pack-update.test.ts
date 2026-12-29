@@ -1,6 +1,6 @@
 // @ts-nocheck — integration test, not part of SvelteKit build
 import { describe, it, expect, beforeAll, afterAll } from 'bun:test';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeCurseforgeApiKey } from '../../src/lib/server/adapters/filesystem/curseforge-secret';
 import { buildAndSeed, login, openDb, postAction, seedShard, startServer, waitFor, writeFakeDocker } from '../helpers/prod-server';
@@ -136,6 +136,47 @@ describe('modpack update check and action', () => {
 		expect(readFileSync(CRASH_STATE, 'utf8')).toBe('running');
 	}, 30000);
 
+	it('remembers a dismissed version and still lists it in settings', async () => {
+		const manifest = () => JSON.parse(readFileSync(join(shardRoots.ftb, 'shard.json'), 'utf8'));
+		const before = manifest();
+		const dismiss = (shardId: string, versionId: string) => postAction(server.baseUrl, session, `/shards/${shardId}?/dismissUpdate`, { versionId });
+		expect((await dismiss(PACKS.ftb.id, 'bad id!')).status).toBe(400);
+		expect((await dismiss(UNPINNED.ftb, '200')).status).toBe(400);
+		expect(manifest()).toEqual(before);
+
+		expect((await dismiss(PACKS.ftb.id, '200')).status).toBe(200);
+		expect(manifest()).toEqual({ ...before, game: { ...before.game, dismissedPackVersionId: '200' } });
+		const headers = { Cookie: `session=${session}` };
+		expect(await (await fetch(`${server.baseUrl}/shards/${PACKS.ftb.id}`, { headers })).text()).toContain('dismissedPackVersionId:"200"');
+		const list = await (await fetch(`${server.baseUrl}/shards/${PACKS.ftb.id}/pack-update?versions`, { headers })).json();
+		expect(list).toMatchObject([{ versionId: '200', newer: true, installed: false }, { versionId: '100', newer: false, installed: true }]);
+	});
+
+	it('offers the version picker for every pack platform', async () => {
+		for (const shardId of [...Object.values(PACKS).map((pack) => pack.id), UNPINNED.ftb]) {
+			const res = await fetch(`${server.baseUrl}/shards/${shardId}/settings`, { headers: { Cookie: `session=${session}` } });
+			expect(res.status).toBe(200);
+			const html = await res.text();
+			expect(html).toContain('Pack version');
+			expect(html).not.toContain('Remove extra mods and resolve');
+			expect(html.includes('needs a server pinned to an exact pack version')).toBe(shardId === UNPINNED.ftb);
+		}
+	});
+
+	it('reinstalls the installed version only when asked to', async () => {
+		const marker = join(shardRoots.ftb, 'data', '.ftb-installed');
+		writeFileSync(marker, '100');
+		const post = (body: object) => postAction(server.baseUrl, session, `/shards/${PACKS.ftb.id}?/update`, body);
+		expect((await post({ targetVersionId: '100' })).status).toBe(409);
+		expect((await post({ targetVersionId: '200', reinstall: 'true' })).status).toBe(409);
+		expect(updates(PACKS.ftb.id)).toEqual([]);
+
+		expect((await post({ targetVersionId: '100', reinstall: 'true' })).status).toBe(303);
+		const op = await waitFor(() => !['queued', 'running'].includes(updates(PACKS.ftb.id)[0].status) && updates(PACKS.ftb.id)[0]);
+		expect(op).toMatchObject({ status: 'succeeded', message: 'Modpack will be reinstalled on the next start' });
+		expect(existsSync(marker)).toBe(false);
+	}, 30000);
+
 	for (const [name, pack] of Object.entries(PACKS)) {
 		it(`finds and queues the ${name} update`, async () => {
 			const res = await check(pack.id);
@@ -143,11 +184,11 @@ describe('modpack update check and action', () => {
 			expect(await res.json()).toMatchObject({ versionId: pack.next, minecraftVersion: '1.21.1' });
 
 			expect((await postAction(server.baseUrl, session, `/shards/${pack.id}?/update`, { targetVersionId: pack.next })).status).toBe(303);
-			const [op] = updates(pack.id);
+			const op = updates(pack.id).at(-1);
 			expect(JSON.parse(op.details_json)).toEqual({ targetVersionId: pack.next });
 			// Modrinth goes on to download the .mrpack from its real CDN, so only the others run to the end here.
 			if (name === 'modrinth') return;
-			expect(await waitFor(() => !['queued', 'running'].includes(updates(pack.id)[0].status) && updates(pack.id)[0])).toMatchObject({ status: 'succeeded' });
+			expect(await waitFor(() => !['queued', 'running'].includes(updates(pack.id).at(-1).status) && updates(pack.id).at(-1))).toMatchObject({ status: 'succeeded' });
 			expect(JSON.parse(readFileSync(join(shardRoots[name], 'shard.json'), 'utf8')).game).toMatchObject({ [pack.field]: pack.next, version: '1.21.1' });
 			expect(await (await check(pack.id)).json()).toBeNull();
 		}, 30000);

@@ -1,4 +1,7 @@
+import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
+import { pinnedPack } from '$lib/server/core/pinned-pack';
+import { assertExtraModsAllowPackUpdate } from '$lib/server/adapters/filesystem/extra-mods';
 import { defaultInitMemoryMb } from '$lib/server/core/policies/validation';
 import { resolveRoot } from '$lib/server/adapters/filesystem/root';
 import { scanManifests } from '$lib/server/adapters/filesystem/manifest-repo';
@@ -9,6 +12,9 @@ export function load({ params }: { params: { id: string } }) {
 	if (!entry) error(404, 'Shard not found');
 
 	const manifest = entry.manifest;
+	let packBlocked = false;
+	try { assertExtraModsAllowPackUpdate(join(entry.shardRoot, 'data'), manifest); }
+	catch { packBlocked = true; }
 
 	return {
 		shard: {
@@ -28,14 +34,8 @@ export function load({ params }: { params: { id: string } }) {
 				onlineMode: manifest.game.onlineMode as boolean | undefined,
 				whitelistEnabled: manifest.game.whitelistEnabled as boolean | undefined
 			},
-			modrinth:
-				manifest.driver === 'minecraft.modrinth'
-					? {
-						projectId: manifest.game.modpackProjectId as string,
-						currentVersionId: manifest.game.modpackVersionId as string,
-						minecraftVersion: manifest.game.version as string
-					}
-					: null
+			packPinned: pinnedPack(manifest) !== null,
+			packBlocked
 		}
 	};
 }

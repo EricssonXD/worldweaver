@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { WorldweaverError } from '$lib/server/core/errors';
 import { EXTRA_MODS_DIRECTORY, EXTRA_MODS_COPY_MANIFEST, MAX_EXTRA_MOD_BYTES, isModFilename, supportsExtraMods, type PackCompatibility, type ModLoader } from '$lib/server/core/extra-mods';
@@ -56,14 +56,20 @@ function readModManifest(path: string): (Record<string, unknown> & { files: stri
 	throw conflict('Installed mod ownership could not be verified');
 }
 
-export function installedExtraModPack(dataDir: string, shard: ShardManifestV1): PackCompatibility & { files: string[] } {
-	if (!supportsExtraMods(shard)) throw conflict('Extra mods require a pinned Modrinth or CurseForge pack on the managed Minecraft image');
+/** The image's own install record; null unless it describes the exact pack version the shard is pinned to. */
+function readInstalledPack(dataDir: string, shard: ShardManifestV1) {
 	const isModrinth = shard.driver === 'minecraft.modrinth';
 	const installed = readModManifest(join(dataDir, isModrinth ? '.modrinth-modpack-manifest.json' : '.curseforge-manifest.json'));
 	if (!installed || (isModrinth ? installed.versionId !== shard.game.modpackVersionId :
-		String(installed.fileId) !== shard.game.curseforgeFileId || installed.slug !== shard.game.curseforgeSlug)) {
-		throw conflict('Start the pinned pack once to install it, then stop the shard before adding mods');
-	}
+		String(installed.fileId) !== shard.game.curseforgeFileId || installed.slug !== shard.game.curseforgeSlug)) return null;
+	return installed;
+}
+
+export function installedExtraModPack(dataDir: string, shard: ShardManifestV1): PackCompatibility & { files: string[] } {
+	if (!supportsExtraMods(shard)) throw conflict('Extra mods require a pinned Modrinth or CurseForge pack on the managed Minecraft image');
+	const isModrinth = shard.driver === 'minecraft.modrinth';
+	const installed = readInstalledPack(dataDir, shard);
+	if (!installed) throw conflict('Start the pinned pack once to install it, then stop the shard before adding mods');
 	const deps = installed.dependencies as Record<string, unknown> | undefined;
 	const minecraft = isModrinth ? deps?.minecraft : installed.minecraftVersion;
 	const loaders = isModrinth
@@ -176,6 +182,31 @@ export function prepareExtraModsMount(dataDir: string, shard: ShardManifestV1): 
 export function assertExtraModsAllowPackUpdate(dataDir: string, shard: ShardManifestV1): void {
 	if (listExtraMods(dataDir).length || trackedExtraMods(dataDir, shard).length) {
 		throw conflict('Remove extra mods and resolve any unverified runtime copies before updating the pack');
+	}
+}
+
+/**
+ * Make the image install the pinned pack version again on its next start: it only does so when a file it
+ * recorded is missing. Deletes nothing the image did not install; the shard must be stopped and backed up.
+ */
+export function resetInstalledPack(dataDir: string, shard: ShardManifestV1): void {
+	if (shard.driver === 'minecraft.ftb') {
+		const marker = join(dataDir, '.ftb-installed');
+		assertNoSymlinkComponents(marker);
+		rmSync(marker, { force: true });
+		return;
+	}
+	const installed = readInstalledPack(dataDir, shard);
+	if (!installed) throw conflict('The installed pack files could not be verified. Start the server once to finish installing the pack, then try again');
+	// The image ignores missing disabled jars, so they cannot trigger the install.
+	const disabled = new Set(reservedMods(shard).map(normalized));
+	const packJars = installed.files.filter((file) => /^mods\/[^/\\\0]+\.jar$/i.test(file) && !disabled.has(normalized(file)));
+	if (!packJars.length) throw conflict('The installed pack lists no enabled mods to reinstall');
+	const urlJars = (copyManifest(dataDir, shard)?.urlFiles ?? []).filter((file) => /^[^/\\\0]+\.jar$/i.test(file)).map((file) => `mods/${file}`);
+	assertNoSymlinkComponents(join(dataDir, 'mods'));
+	for (const file of new Set([...packJars, ...urlJars])) {
+		try { unlinkSync(join(dataDir, file)); }
+		catch (err) { if (!missing(err)) throw err; }
 	}
 }
 

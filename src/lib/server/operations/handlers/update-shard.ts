@@ -6,7 +6,7 @@ import type { Catalog, CatalogPlatform } from '$lib/server/contracts/catalog';
 import { readManifest, writeManifest } from '$lib/server/adapters/filesystem/manifest-repo';
 import { writeTextAtomic } from '$lib/server/adapters/filesystem/atomic';
 import { formatEnvFile, renderCompose } from '$lib/server/adapters/compose/render';
-import { assertExtraModsAllowPackUpdate, prepareExtraModsMount } from '$lib/server/adapters/filesystem/extra-mods';
+import { assertExtraModsAllowPackUpdate, prepareExtraModsMount, resetInstalledPack } from '$lib/server/adapters/filesystem/extra-mods';
 import { validateDeploymentSpec } from '$lib/server/adapters/compose/policy';
 import { createBackupArchive, type CreatedBackup } from '$lib/server/adapters/backup/archive';
 import { updateOperationStage, completeOperation } from '$lib/server/adapters/persistence/operation-store';
@@ -26,9 +26,10 @@ import { shardStorageRoot } from '$lib/server/adapters/filesystem/root';
  * UPDATE_SHARD operation handler (WW-084).
  *
  * Flow: validate target version → mandatory pre-update backup → stop →
- * render candidate config in tmp → validate candidate Compose → atomically
- * publish → start → verify readiness. A failure after the stop puts the previous
- * version back; a server that is only slow to load keeps the new version.
+ * render candidate config in tmp → validate candidate Compose → (reinstall only)
+ * reset the installed pack files → atomically publish → start → verify readiness.
+ * A failure after the stop puts the previous version back; a server that is only
+ * slow to load keeps the new version.
  */
 type OutcomeWaiterFactory = (manifest: ShardManifestV1) => () => Promise<StartOutcome>;
 
@@ -96,9 +97,9 @@ async function executeUpdate(
 	}
 
 	// Stage: validate target version
-	let details: { targetVersionId?: unknown; targetMinecraftVersion?: unknown };
+	let details: { targetVersionId?: unknown; reinstall?: unknown };
 	try {
-		details = JSON.parse(op.detailsJson) as { targetVersionId?: unknown; targetMinecraftVersion?: unknown };
+		details = JSON.parse(op.detailsJson) as { targetVersionId?: unknown; reinstall?: unknown };
 	} catch {
 		details = {};
 	}
@@ -108,8 +109,13 @@ async function executeUpdate(
 		completeOperation(db, op.id, 'failed', 'No target version in operation details');
 		return;
 	}
-	if (targetVersionId === currentVersionId) {
+	const reinstall = details.reinstall === true;
+	if (!reinstall && targetVersionId === currentVersionId) {
 		completeOperation(db, op.id, 'failed', 'Target version is the currently installed version');
+		return;
+	}
+	if (reinstall && targetVersionId !== currentVersionId) {
+		completeOperation(db, op.id, 'failed', 'Only the currently installed version can be reinstalled');
 		return;
 	}
 
@@ -123,7 +129,9 @@ async function executeUpdate(
 		const catalog = catalogs[pack.platform];
 		const projectId = (await catalog.resolveProjectId?.(pack.project)) ?? pack.project;
 		const versions = await catalog.getVersions(projectId);
-		const target = versions.find((v) => v.versionId === targetVersionId && !v.archived);
+		// Withdrawn versions are no update target, but one that is already installed can be installed again.
+		const target = versions.find((v) => v.versionId === targetVersionId && (reinstall || !v.archived))
+			?? (reinstall ? await catalog.getVersion(targetVersionId, projectId) : undefined);
 		if (!target) {
 			completeOperation(db, op.id, 'failed', 'Target version does not exist for this modpack');
 			return;
@@ -146,7 +154,8 @@ async function executeUpdate(
 		return { path, mode, content: existsSync(path) ? readFileSync(path, 'utf8') : null };
 	});
 	let backup: CreatedBackup | undefined;
-	let startAttempted = false;
+	/** From here on the data directory may differ from the backup. */
+	let dataTouched = false;
 	let timedOut = false;
 	try {
 		if (wasRunning) {
@@ -210,6 +219,12 @@ async function executeUpdate(
 		updateOperationStage(db, op.id, 'validate-candidate', 'Validating candidate configuration');
 		await runtime.validateCompose(candidateComposePath, manifest.runtime.projectName);
 
+		if (reinstall) {
+			updateOperationStage(db, op.id, 'reset-pack', 'Removing installed pack files');
+			dataTouched = true;
+			resetInstalledPack(join(shardRoot, 'data'), manifest);
+		}
+
 		// Stage: atomically publish configuration.
 		updateOperationStage(db, op.id, 'publish', 'Publishing new configuration');
 		writeManifest(shardRoot, candidateManifest);
@@ -222,7 +237,7 @@ async function executeUpdate(
 			prepareExtraModsMount(join(shardRoot, 'data'), candidateManifest);
 			const waitForOutcome = (waitOutcome ?? ((m) => containerOutcomeWaiter(runtime, m, { readLog: containerLogReader(runtime, m.runtime.containerName), timeoutMs: readinessTimeoutMs })))(candidateManifest);
 			let outcome: StartOutcome;
-			startAttempted = true;
+			dataTouched = true;
 			if (pack.platform === 'modrinth') {
 				// A client-only jar in the new pack version can crash the server while loading; exclude it and retry.
 				try {
@@ -252,15 +267,16 @@ async function executeUpdate(
 
 	if (timedOut) {
 		// Not rolled back: a big pack can just be slow, and the running server may already be changing the world.
-		throw new WorldweaverError('READINESS_TIMEOUT', `The new version is installed, but the server had not finished loading in time. It was left running. Pre-update backup: ${backup.backupId}`);
+		throw new WorldweaverError('READINESS_TIMEOUT', `The selected version is installed, but the server had not finished loading in time. It was left running. Pre-update backup: ${backup.backupId}`);
 	}
 
 	updateOperationStage(db, op.id, 'completed', 'Update complete');
-	completeOperation(db, op.id, 'succeeded', 'Modpack updated');
+	completeOperation(db, op.id, 'succeeded', !reinstall ? 'Modpack updated' : wasRunning ? 'Modpack reinstalled' : 'Modpack will be reinstalled on the next start');
 	writeAuditEvent(db, 'shard.update.succeeded', manifest.slug, {
 		shardId: manifest.id,
 		previousVersionId: currentVersionId,
 		targetVersionId,
+		reinstall,
 		preUpdateBackupId: backup.backupId,
 		previousManifestHash: backup.backupManifest.manifestHash
 	});
@@ -272,7 +288,7 @@ async function executeUpdate(
 		try {
 			updateOperationStage(db, op.id, 'rollback', 'Update failed; restoring the previous version');
 			// World before configuration: a crash in between must never leave new-version data under the old version.
-			if (startAttempted && backup) {
+			if (dataTouched && backup) {
 				// down() times out at the 30s stop grace period, so a hung server must be stopped first.
 				await runtime.stop(composeFile, manifest!.runtime.projectName, 30);
 				await runtime.down(composeFile, manifest!.runtime.projectName);
@@ -295,7 +311,7 @@ async function executeUpdate(
 			console.warn(`[update] could not remove ${failedDir}:`, reason(error));
 		}
 
-		const restored = startAttempted ? 'The previous version was restored' : 'The previous version was kept';
+		const restored = dataTouched ? 'The previous version was restored' : 'The previous version was kept';
 		if (!wasRunning) return `${restored}.`;
 		try {
 			await runtime.up(composeFile, manifest!.runtime.projectName);

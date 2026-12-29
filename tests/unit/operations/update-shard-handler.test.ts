@@ -11,6 +11,7 @@ import { ModrinthDriver } from '../../../src/lib/server/drivers/minecraft-modrin
 import { CurseForgeDriver, FtbDriver } from '../../../src/lib/server/drivers/minecraft-mod-platform';
 import { renderCompose } from '../../../src/lib/server/adapters/compose/render';
 import { writeTextAtomic } from '../../../src/lib/server/adapters/filesystem/atomic';
+import { EXTRA_MODS_COPY_MANIFEST } from '../../../src/lib/server/core/extra-mods';
 import { isPtyTerminalEnabled } from '../../../src/lib/server/terminal/config';
 
 const ROOT = '/tmp/worldweaver-test-update';
@@ -422,6 +423,95 @@ describe('UPDATE recovery', () => {
 		expect(readFileSync(join(aside, 'world', 'level.dat'), 'utf8')).toBe('new-version-world');
 		expect(readFileSync(LEVEL, 'utf8')).toBe('world-data');
 		expect(runtime.upCalls).toBe(1);
+	});
+});
+
+describe('UPDATE reinstall', () => {
+	const DATA = join(SHARD_ROOT, 'data');
+	const MODS = join(DATA, 'mods');
+	const url = 'https://edge.forgecdn.net/files/1/2/url.jar';
+	const mods = () => readdir(MODS).sort();
+	const all = ['off.jar.disabled', 'pack.jar', 'player.jar', 'url.jar'];
+	const run = async (targetVersionId: string, options?: Parameters<typeof makeHandler>[0]) => {
+		await makeHandler({ resolveMissingMods: async () => [url], ...options })(db, enqueueOp(db, 'op-re', { targetVersionId, reinstall: true }));
+		return getOp(db, 'op-re');
+	};
+	const seed = (driver: string) => {
+		const manifest = readManifest(SHARD_ROOT)!;
+		const modrinth = driver === 'minecraft.modrinth';
+		const game = modrinth ? manifest.game : { version: '1.21.1', onlineMode: true, whitelistEnabled: false, curseforgeSlug: 'pack', curseforgeFileId: '100' };
+		writeManifest(SHARD_ROOT, { ...manifest, driver, game: { ...game, disabledMods: ['mods/off.jar'], ...(modrinth ? { missingModUrls: [url] } : {}) } } as any);
+		mkdirSync(MODS);
+		for (const name of all) writeFileSync(join(MODS, name), name);
+		mkdirSync(join(DATA, 'config'));
+		writeFileSync(join(DATA, 'config', 'pack.toml'), 'edited');
+		const files = ['mods/pack.jar', 'mods/off.jar', 'config/pack.toml', 'mods/../world/level.dat'];
+		writeFileSync(join(DATA, modrinth ? '.modrinth-modpack-manifest.json' : '.curseforge-manifest.json'), JSON.stringify(modrinth ? { versionId: 'ver-old', files } : { fileId: 100, slug: 'pack', files }));
+		if (modrinth) writeFileSync(join(MODS, EXTRA_MODS_COPY_MANIFEST), JSON.stringify({ files: ['url.jar'] }));
+	};
+
+	beforeEach(() => {
+		// Withdrawn, yet installed: still reinstallable.
+		catalog.versions = ['ver-old', '100'].map((versionId) => ({ versionId, loaders: ['fabric'], gameVersions: ['1.21.1'], archived: true }));
+	});
+
+	for (const driver of ['minecraft.modrinth', 'minecraft.curseforge']) {
+		it(`removes only installer-owned jars of a ${driver} pack before starting`, async () => {
+			seed(driver);
+			let atStart: string[] = [];
+			runtime.up = async () => { atStart = mods().filter((name) => !name.startsWith('.')); };
+			expect(await run(driver === 'minecraft.modrinth' ? 'ver-old' : '100')).toMatchObject({ status: 'succeeded', message: 'Modpack reinstalled' });
+			expect(atStart).toEqual(driver === 'minecraft.modrinth' ? ['off.jar.disabled', 'player.jar'] : ['off.jar.disabled', 'player.jar', 'url.jar']);
+			expect(readFileSync(join(DATA, 'world', 'level.dat'), 'utf8')).toBe('world-data');
+			expect(readdir(join(SHARD_ROOT, 'backups')).some((name) => name.endsWith('.json'))).toBe(true);
+		});
+	}
+
+	it('clears the FTB install marker and leaves a stopped server stopped', async () => {
+		writeManifest(SHARD_ROOT, { ...readManifest(SHARD_ROOT)!, driver: 'minecraft.ftb', game: { version: '1.21.1', ftbModpackId: '126', ftbVersionId: '100' } } as any);
+		writeFileSync(join(DATA, '.ftb-installed'), '100');
+		runtime.state = 'exited';
+		expect(await run('100')).toMatchObject({ status: 'succeeded', message: 'Modpack will be reinstalled on the next start' });
+		expect(existsSync(join(DATA, '.ftb-installed'))).toBe(false);
+		expect(runtime.upCalls).toBe(0);
+	});
+
+	it('puts the jars back when the reinstalled server dies', async () => {
+		seed('minecraft.modrinth');
+		const before = mods();
+		runtime.up = async () => { runtime.state = ++runtime.upCalls > 1 ? 'running' : 'exited'; };
+		const op = await run('ver-old');
+		expect(op.status).toBe('failed');
+		expect(op.message).toContain('The previous version was restored');
+		expect(mods()).toEqual(before);
+	});
+
+	it('puts the jars back when a stopped server fails after the reset', async () => {
+		seed('minecraft.modrinth');
+		const before = mods();
+		runtime.state = 'exited';
+		// Publishing cannot replace a directory.
+		runtime.validateCompose = async () => {
+			rmSync(join(SHARD_ROOT, '.env'));
+			mkdirSync(join(SHARD_ROOT, '.env', 'blocker'), { recursive: true });
+		};
+		expect((await run('ver-old')).status).toBe('failed');
+		expect(mods()).toEqual(before);
+		expect(runtime.upCalls).toBe(0);
+	});
+
+	it('deletes nothing when the installed files belong to another version', async () => {
+		seed('minecraft.modrinth');
+		writeFileSync(join(DATA, '.modrinth-modpack-manifest.json'), JSON.stringify({ versionId: 'other', files: ['mods/pack.jar'] }));
+		const op = await run('ver-old');
+		expect(op.status).toBe('failed');
+		expect(op.message).toContain('could not be verified');
+		expect(mods()).toContain('pack.jar');
+	});
+
+	it('refuses to reinstall a version that is not installed', async () => {
+		expect((await run('ver-new')).message).toContain('Only the currently installed version');
+		expect(runtime.stopCalls).toBe(0);
 	});
 });
 
