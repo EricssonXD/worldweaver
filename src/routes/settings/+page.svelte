@@ -255,7 +255,7 @@
 			<SettingsRow label="Running version" description="The version currently running.">{data.version === 'unknown' ? 'Unknown' : data.version}</SettingsRow>
 			<SettingsRow label="Worldweaver updates" description={release?.available ? `Official release ${release.latest} is available. Updates pull your configured image; pinned or custom images may not receive it.` : release?.error ? 'Could not check for updates for this build.' : release ? 'No newer published image is available.' : 'Checking for updates…'}>
 				<form method="post" action="?/update" use:enhance={pending.enhance('update', submitUpdate, { error: false })}>
-					<SubmitButton size="sm" variant="outline" pending={pending.is('update') || updateState === 'updating' || updateState === 'restarting'} pendingLabel={updateState === 'restarting' ? 'Restarting…' : updateState === 'updating' ? 'Downloading…' : 'Starting update…'}>Update Worldweaver</SubmitButton>
+					<SubmitButton size="sm" variant="outline" disabled={!release?.available} pending={pending.is('update') || updateState === 'updating' || updateState === 'restarting'} pendingLabel={updateState === 'restarting' ? 'Restarting…' : updateState === 'updating' ? 'Downloading…' : 'Starting update…'}>{release?.available ? `Update to ${release.latest}` : release?.error ? 'Update check failed' : release ? 'Up to date' : 'Checking…'}</SubmitButton>
 				</form>
 			</SettingsRow>
 		</Card.Content></Card.Root>
